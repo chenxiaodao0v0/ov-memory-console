@@ -14,6 +14,20 @@ const state = {
 
 const PAGES = {};   // tab -> async render()
 
+/* 被提炼产出过的记忆 URI（来自台账），用于在列表里打标 */
+const distillOutputs = new Set();
+
+async function loadDistillOutputs(user) {
+    distillOutputs.clear();
+    if (!user) return;
+    try {
+        const data = await api(`/api/distill/outputs?user=${encodeURIComponent(user)}`);
+        (data.uris || []).forEach((u) => distillOutputs.add(u));
+    } catch (error) {
+        /* 台账不可用不影响主流程 */
+    }
+}
+
 const el = (id) => document.getElementById(id);
 const esc = (text) => String(text ?? "").replace(/[&<>"]/g, (ch) => (
     { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]
@@ -171,6 +185,8 @@ async function selectUser(userId) {
         setPreviewText("点击中间条目查看正文");
     }
     el("publishBtn").disabled = true;
+    // 先把该用户的提炼产出集合取回来，列表才能打标
+    await loadDistillOutputs(userId);
     const category = el("categorySel").value;
     try {
         const team = (typeof teamState !== "undefined") ? teamState.current : null;
@@ -198,7 +214,7 @@ function renderMemories() {
         return `<div class="mem-row" data-uri="${esc(m.uri)}">
             <input type="checkbox" data-check="${esc(m.uri)}">
             <div class="mem-main">
-                <div class="mem-name">${esc(baseName(m.uri))}</div>
+                <div class="mem-name">${esc(baseName(m.uri))}${distillOutputs.has(m.uri) ? '<span class="distill-badge" title="由记忆提炼生成或改写">提炼产物</span>' : ""}</div>
                 <div class="mem-meta">${esc(m.category)}${stamp ? " · " + esc(stamp) : ""}</div>
             </div>
             <button class="pill${m.shared ? " is-shared" : ""}" data-pill="${esc(m.uri)}">${m.shared ? "已共享" : "私有"}</button>

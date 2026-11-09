@@ -193,3 +193,17 @@
     .col-users { max-height: 160px; }
     .col-list { max-height: 260px; }
 }
+
+/* 记忆列表：提炼产物标识 */
+.distill-badge {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: var(--r-sm);
+    background: var(--brand-light);
+    color: var(--brand);
+    font-size: var(--fs-xs);
+    line-height: 16px;
+    font-weight: 500;
+    vertical-align: middle;
+}

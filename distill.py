@@ -280,3 +280,20 @@ def route_distill_history(client: OVClient, query: dict[str, list[str]],
     if store is None:
         return {"runs": []}
     return {"runs": [r.to_dict() for r in store.recent(user, limit)]}
+
+
+def route_distill_outputs(client: OVClient, query: dict[str, list[str]],
+                          body: dict[str, Any] | None) -> dict[str, Any]:
+    """返回某用户历史上被提炼产出（新增/更新）过的所有 URI。
+
+    界面用它给记忆条目打「已提炼」标识——不改文件内容，
+    因为 front-matter 由 memory schema 控制，强插字段会被校验拒绝。
+    """
+    user = _require((query.get("user") or [""])[0], "user")
+    store = getattr(client, "distill_store", None)
+    if store is None:
+        return {"user": user, "uris": []}
+    merged: set[str] = set()
+    for category in DISTILL_CATEGORIES:
+        merged |= store.all_output_uris(user, category)
+    return {"user": user, "uris": sorted(merged)}
