@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS distill_runs (
   error        TEXT,
   instruction  TEXT,
   output_uris  TEXT,
+  added_uris   TEXT,
+  updated_uris TEXT,
   created_at   TEXT NOT NULL,
   finished_at  TEXT
 );
@@ -103,6 +105,10 @@ class DistillStore:
             cols = {r[1] for r in conn.execute("PRAGMA table_info(distill_runs)").fetchall()}
             if "output_uris" not in cols:
                 conn.execute("ALTER TABLE distill_runs ADD COLUMN output_uris TEXT")
+            if "added_uris" not in cols:
+                conn.execute("ALTER TABLE distill_runs ADD COLUMN added_uris TEXT")
+            if "updated_uris" not in cols:
+                conn.execute("ALTER TABLE distill_runs ADD COLUMN updated_uris TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10)
@@ -131,13 +137,19 @@ class DistillStore:
 
     def finish(self, run_id: str, *, status: str, adds: int = 0, updates: int = 0,
                deletes: int = 0, error: str | None = None,
-               output_uris: list[str] | None = None) -> None:
+               added_uris: list[str] | None = None,
+               updated_uris: list[str] | None = None) -> None:
+        added = list(added_uris or [])
+        updated = list(updated_uris or [])
+        union = added + updated
         with self._connect() as conn:
             conn.execute(
                 "UPDATE distill_runs SET status=?, adds=?, updates=?, deletes=?, error=?,"
-                " output_uris=?, finished_at=? WHERE run_id=?",
+                " output_uris=?, added_uris=?, updated_uris=?, finished_at=? WHERE run_id=?",
                 (status, adds, updates, deletes, (error or None),
-                 json.dumps(output_uris or [], ensure_ascii=False) if output_uris else None,
+                 json.dumps(union, ensure_ascii=False) if union else None,
+                 json.dumps(added, ensure_ascii=False) if added else None,
+                 json.dumps(updated, ensure_ascii=False) if updated else None,
                  utc_now(), run_id),
             )
 
@@ -190,6 +202,28 @@ class DistillStore:
                 (user_id, category, STATUS_COMPLETED),
             ).fetchone()
         return self._row_to_run(row) if row else None
+
+    def all_uris_by_kind(self, user_id: str) -> tuple[set[str], set[str]]:
+        """返回 (新增过的 URI 集合, 仅被改写的 URI 集合)，跨所有分类。"""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT added_uris, updated_uris, output_uris FROM distill_runs"
+                " WHERE user_id=? AND status=?",
+                (user_id, STATUS_COMPLETED),
+            ).fetchall()
+        added: set[str] = set()
+        updated: set[str] = set()
+        legacy: set[str] = set()
+        for row in rows:
+            a = set(_split_uris(row["added_uris"]))
+            u = set(_split_uris(row["updated_uris"]))
+            if a or u:
+                added |= a
+                updated |= u
+            else:
+                legacy |= set(_split_uris(row["output_uris"]))
+        # 新增过的一律算产物；其余（改写或旧记录）算改写
+        return added, (updated | legacy) - added
 
     def all_output_uris(self, user_id: str, category: str) -> set[str]:
         """历史上所有产出的 URI，增量提炼时要排除它们（否则会把自己的产物当新记忆）。"""

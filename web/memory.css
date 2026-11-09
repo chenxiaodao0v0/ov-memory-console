@@ -195,6 +195,11 @@
 }
 
 /* 记忆列表：提炼产物标识 */
+.distill-badge.is-rewritten {
+    background: var(--bg-subtle);
+    color: var(--text-2);
+    border: 1px solid var(--border);
+}
 .distill-badge {
     display: inline-block;
     margin-left: 6px;

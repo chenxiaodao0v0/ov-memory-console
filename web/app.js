@@ -14,15 +14,18 @@ const state = {
 
 const PAGES = {};   // tab -> async render()
 
-/* 被提炼产出过的记忆 URI（来自台账），用于在列表里打标 */
-const distillOutputs = new Set();
+/* 提炼产出的两类标记：新增的整合文档 / 被改写过的原始记忆 */
+const distillAdded = new Set();
+const distillUpdated = new Set();
 
 async function loadDistillOutputs(user) {
-    distillOutputs.clear();
+    distillAdded.clear();
+    distillUpdated.clear();
     if (!user) return;
     try {
         const data = await api(`/api/distill/outputs?user=${encodeURIComponent(user)}`);
-        (data.uris || []).forEach((u) => distillOutputs.add(u));
+        (data.added || []).forEach((u) => distillAdded.add(u));
+        (data.updated || []).forEach((u) => distillUpdated.add(u));
     } catch (error) {
         /* 台账不可用不影响主流程 */
     }
@@ -214,7 +217,7 @@ function renderMemories() {
         return `<div class="mem-row" data-uri="${esc(m.uri)}">
             <input type="checkbox" data-check="${esc(m.uri)}">
             <div class="mem-main">
-                <div class="mem-name">${esc(baseName(m.uri))}${distillOutputs.has(m.uri) ? '<span class="distill-badge" title="由记忆提炼生成或改写">提炼产物</span>' : ""}</div>
+                <div class="mem-name">${esc(baseName(m.uri))}${distillAdded.has(m.uri) ? '<span class="distill-badge" title="记忆提炼新生成的整合文档">提炼产出</span>' : distillUpdated.has(m.uri) ? '<span class="distill-badge is-rewritten" title="原始记忆被提炼过程改写">提炼改写</span>' : ""}</div>
                 <div class="mem-meta">${esc(m.category)}${stamp ? " · " + esc(stamp) : ""}</div>
             </div>
             <button class="pill${m.shared ? " is-shared" : ""}" data-pill="${esc(m.uri)}">${m.shared ? "已共享" : "私有"}</button>

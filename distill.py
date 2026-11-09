@@ -258,7 +258,8 @@ def route_distill_status(client: OVClient, query: dict[str, list[str]],
                 updates=len(result.get("updates") or []),
                 deletes=len(result.get("deletes") or []),
                 error=error,
-                output_uris=[*(result.get("adds") or []), *(result.get("updates") or [])],
+                added_uris=result.get("adds") or [],
+                updated_uris=result.get("updates") or [],
             )
 
     return {
@@ -293,7 +294,8 @@ def route_distill_outputs(client: OVClient, query: dict[str, list[str]],
     store = getattr(client, "distill_store", None)
     if store is None:
         return {"user": user, "uris": []}
-    merged: set[str] = set()
-    for category in DISTILL_CATEGORIES:
-        merged |= store.all_output_uris(user, category)
-    return {"user": user, "uris": sorted(merged)}
+    added, updated = store.all_uris_by_kind(user)
+    return {"user": user,
+            "added": sorted(added),
+            "updated": sorted(updated),
+            "uris": sorted(added | updated)}
