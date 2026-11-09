@@ -215,10 +215,11 @@ async function publishToTeam(user, teamId, uris) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ user, team_id: teamId, uris }),
         });
-        return (data.published || []).length;
+        return { published: (data.published || []).length,
+                 skipped: (data.skipped || []).length };
     } catch (error) {
         setStatus(`发布到团队失败：${error.message}`, "err");
-        return 0;
+        return { published: 0, skipped: 0, failed: true };
     }
 }
 
@@ -414,15 +415,28 @@ async function pollDistillOnce(me, category) {
             const adds = (res.adds || []).length;
             const updates = (res.updates || []).length;
             let published = 0;
+            let failed = false;
             const teamId = el("distillTeam") ? el("distillTeam").value : "";
-            if (teamId && (res.adds || []).length) {
-                published = await publishToTeam(user, teamId, res.adds || []);
+            // 新增的整合文档和被改写的记忆都算提炼产物，一起发布
+            const candidates = [...new Set([...(res.adds || []), ...(res.updates || [])])];
+            let suffix = "";
+            if (teamId) {
+                if (!candidates.length) {
+                    suffix = "，无可发布内容";
+                } else {
+                    const result = await publishToTeam(user, teamId, candidates);
+                    published = result.published;
+                    failed = result.failed;
+                    suffix = failed
+                        ? "，团队发布失败"
+                        : published
+                            ? `，已发布 ${published} 篇到团队`
+                            : "，产出已过期（文件已被后续提炼改名），未发布";
+                }
             }
-            const suffix = teamId
-                ? (published ? `，已发布 ${published} 篇到团队` : "，团队发布失败")
-                : "";
             if (total === 1) {
-                setStatus(`提炼完成：新增 ${adds} 篇、更新 ${updates} 篇${suffix}`, published || !teamId ? "ok" : "err");
+                setStatus(`提炼完成：新增 ${adds} 篇、更新 ${updates} 篇${suffix}`,
+                    failed ? "err" : "ok");
             } else {
                 setStatus(`第 ${distillDone}/${total} 段完成（新增 ${adds}、更新 ${updates}）${suffix}`, "ok");
             }
