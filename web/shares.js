@@ -29,17 +29,23 @@ const STATUS_META = {
 };
 
 let shareCategory = "all";
+let shareView = "grouped";   // grouped=按团队分组 | current=只看当前空间
 
 async function renderSharesPage() {
     let data;
     try {
         const team = (typeof teamState !== "undefined") ? teamState.current : null;
-        const teamParam = team ? `&team_id=${encodeURIComponent(team.team_id)}` : "";
+        // 分组模式要看到所有空间，故不按 team_id 过滤
+        const teamParam = (shareView === "current" && team)
+            ? `&team_id=${encodeURIComponent(team.team_id)}` : "";
         // 普通成员只显示自己的共享
         const me = (typeof currentUserId === "function") ? currentUserId() : null;
         const admin = (typeof isAdmin === "function") ? isAdmin() : true;
         const ownerParam = (!admin && me) ? `&owner=${encodeURIComponent(me)}` : "";
         data = await api(`/api/shares?include_revoked=1&category=${encodeURIComponent(shareCategory)}${teamParam}${ownerParam}`);
+        if (shareView === "grouped" && typeof loadTeams === "function") {
+            await loadTeams();   // 分组标题要团队名与成员数
+        }
     } catch (error) {
         renderPage("shares", `<div class="notice err">加载失败：${esc(error.message)}</div>`);
         return;
@@ -60,25 +66,55 @@ async function renderSharesPage() {
             ${esc(tab.label)}<span class="chip-n">${n}</span></button>`;
     }).join("");
 
-    const activeCount = (data.shares || []).filter((s) => s.status !== "revoked").length;
+    const shares = data.shares || [];
+    const activeCount = shares.filter((s) => s.status !== "revoked").length;
     const team = (typeof teamState !== "undefined") ? teamState.current : null;
     const scope = team ? `团队「${team.name}」` : "全员共享区";
     const orphanHtml = await buildOrphanNotice(team);
-    const rows = (data.shares || []).map(shareRowHtml).join("");
+
+    const views = [
+        { value: "grouped", label: "按团队分组" },
+        { value: "current", label: team ? `只看「${team.name}」` : "只看全员共享区" },
+    ].map((v) => `<button class="view-btn${shareView === v.value ? " is-active" : ""}"
+        data-view-mode="${v.value}">${esc(v.label)}</button>`).join("");
+
+    let contentHtml;
+    let summary;
+    if (shareView === "grouped") {
+        const groups = groupShares(shares, (typeof teamState !== "undefined" ? teamState.teams : []) || []);
+        const collapsed = readGroupCollapsed();
+        summary = `${groups.length} 个空间 · ${shares.length} 条 · 生效 ${activeCount} 条`;
+        contentHtml = groups.length
+            ? groups.map((g) => shareGroupHtml(g, Boolean(collapsed[g.key]))).join("")
+            : '<div class="empty">该分类下还没有共享记录</div>';
+    } else {
+        summary = `${esc(scope)} · ${shares.length} 条 · 生效 ${activeCount} 条`;
+        contentHtml = shares.length
+            ? shares.map(shareRowHtml).join("")
+            : '<div class="empty">该分类下还没有共享记录</div>';
+    }
 
     renderPage("shares", `
         ${orphanHtml}
         <div class="panel">
             <div class="panel-head">
-                <span class="panel-title">${esc(scope)} · 当前分类 ${(data.shares || []).length} 条 · 生效 ${activeCount} 条</span>
+                <span class="panel-title">${summary}</span>
+                <span class="grow"></span>
+                <div class="view-toggle">${views}</div>
                 <button class="btn btn-sm" id="refreshShares">刷新</button>
             </div>
             <div class="tab-chips">${chips}</div>
-            ${rows || '<div class="empty">该分类下还没有共享记录</div>'}
+            ${contentHtml}
         </div>`);
 
     el("refreshShares").onclick = () => renderSharesPage();
-    el("genericBody").querySelectorAll("button.chip").forEach((btn) => {
+    el("genericBody").querySelectorAll("[data-view-mode]").forEach((btn) => {
+        btn.onclick = () => { shareView = btn.dataset.viewMode; renderSharesPage(); };
+    });
+    el("genericBody").querySelectorAll("[data-toggle-group]").forEach((btn) => {
+        btn.onclick = () => toggleShareGroup(btn);
+    });
+    el("genericBody").querySelectorAll("button.chip[data-cat]").forEach((btn) => {
         btn.onclick = () => { shareCategory = btn.dataset.cat; renderSharesPage(); };
     });
     el("genericBody").querySelectorAll("button[data-view]").forEach((btn) => {

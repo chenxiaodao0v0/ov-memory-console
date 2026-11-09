@@ -597,3 +597,64 @@
     white-space: pre-wrap;
     word-break: break-word;
 }
+
+/* ---------- 共享清单：按团队分组 ---------- */
+.view-toggle { display: flex; gap: 4px; margin-right: 8px; }
+.view-btn {
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--bg-panel);
+    color: var(--text-2);
+    font-size: var(--fs-sm);
+    cursor: pointer;
+}
+.view-btn:hover { background: var(--bg-hover); color: var(--text-1); }
+.view-btn.is-active {
+    background: var(--bg-active);
+    border-color: var(--border-strong);
+    color: var(--text-1);
+    font-weight: 500;
+}
+
+.share-group { border-top: 1px solid var(--border); }
+.share-group:first-of-type { border-top: none; }
+
+.share-group-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 10px 4px;
+    border: none;
+    background: transparent;
+    color: var(--text-1);
+    font-size: var(--fs-md);
+    text-align: left;
+    cursor: pointer;
+}
+.share-group-head:hover { background: var(--bg-hover); }
+.share-group-chevron {
+    flex-shrink: 0;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    transition: transform var(--dur) var(--ease);
+}
+.share-group-head[aria-expanded="false"] .share-group-chevron { transform: rotate(-90deg); }
+.share-group-name { font-weight: 600; white-space: nowrap; }
+.share-group-sub {
+    font-size: var(--fs-sm);
+    color: var(--text-3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.share-group-count {
+    flex-shrink: 0;
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+}
+.share-group-body { padding-bottom: 8px; }
+.share-group-body[hidden] { display: none; }
