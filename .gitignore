@@ -1,0 +1,33 @@
+# ---- 数据与运行时产物（不进版本库）----
+shares.db
+shares.company.db
+audit.log
+audit.company.log
+audit.local.log
+*.db
+*.db-journal
+*.db-wal
+
+# ---- 本地配置（含密钥/环境差异，按机器生成）----
+# config.example.json / config.company.json 进库；真实密钥一律走环境变量
+config.local.json
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# ---- 备份与临时 ----
+*.bak
+*.old
+*.tmp
+_*.py
+_*_*.py
+
+# ---- 编辑器与系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

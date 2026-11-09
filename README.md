@@ -1,0 +1,112 @@
+# OpenViking 共享记忆控制台
+
+外挂式控制台：以管理员视角读取**全员的个人记忆**，批量挑选后把副本写进团队共享区（`viking://resources/`），让团队语义召回得到同一份经验。
+
+> **文档索引**
+> - 本文 = 当前已实现版本（v1，管理员模式）
+> - [`docs/DESIGN-shared-slots.md`](docs/DESIGN-shared-slots.md) = 下一版设计（v2，owner 模式 + 提炼阶梯），**未实施**
+
+## 为什么需要它
+
+OpenViking 当前版本（v0.5.2 / v0.5.3）没有"共享个人记忆"的原语，不是权限没开，而是架构上没有：
+
+1. 可见范围只有三个根：`viking://resources`、`viking://agent`、自己的 `viking://user/<id>/`（`core/namespace.py: visible_roots`）。
+2. ACL 只对 `viking://resources` 生效（`storage/acl.py: is_acl_uri`），个人记忆**不可授权**，纯靠 owner 隔离。
+3. skills 有 `viking://agent/skills` 共享位，memories 没有。
+
+所以"共享记忆"唯一实现方式是**把内容复制进 resources**。本工具就是补这个缺失的 promote 操作。
+
+## 三种身份，各管一段（务必按此分工，否则 403）
+
+| 操作 | 使用身份 | 原因 |
+| --- | --- | --- |
+| 列账号 / 列用户 / 取 user key | **root key** | 只有 root 能访问 `/api/v1/admin/**` |
+| 列某个人的记忆、读其正文 | **该用户自己的 key** | root 被硬禁数据面；admin 也读不到别人的个人记忆 |
+| 写共享区、设置 ACL | **admin key** | `has_implicit_manage` 要求 `role == admin` |
+
+root key 与各用户 key 只在服务端进程内使用，浏览器拿不到任何密钥。控制台只监听 `127.0.0.1`。
+
+## 运行
+
+```powershell
+cd ov-memory-console
+$env:OV_ROOT_KEY = "<root key>"          # 或写进 config.json 的 root_key
+python app.py
+# 打开 http://127.0.0.1:8765/
+```
+
+配置文件：`config.json`，当前指向本地实例（`http://localhost:1933`，账号 `demo`）。换成别的部署时改 `server_url` / `account_id` 即可，模板见 `config.example.json`；`OV_CONSOLE_CONFIG` 可指定其他配置文件。
+
+## 使用流程
+
+1. 左侧选成员 → 中间列出该成员全部记忆（含 events 的 `年/月/日` 深层目录）
+2. 每条记忆右侧有一个状态开关：
+   - **私有**（灰色）——点一下即共享
+   - **已共享**（绿色）——点一下即收回
+3. 也可以先用复选框多选，再点「共享选中项」批量共享
+4. 列表顶部会显示 `已共享 N` 计数，一眼看出这个人的经验共享了多少
+
+共享后其他成员做正常语义检索即可召回（实测跨用户命中 score 0.90+）。
+
+其他按钮：
+
+- **共享清单**：查看所有共享（含已撤销）。每条支持：
+  - **查看** —— 就地展开副本正文（已撤销的显示"副本已删除"）
+  - **撤销** —— 删除副本并置 revoked
+- **对账**：比对源记忆与共享副本的**正文 hash**（默认 dry-run，只报告不写入）
+
+### 撤销
+
+删镜像文件即可，**不需要 reindex、不需要 admin**。但要注意：实测撤销后检索要**约 1 分钟**才完全归零（期间残留的是父目录摘要 `.overview.md`，不是副本正文）。
+
+### 对账说明
+
+记忆文件会被反复重写（实测 experiences 有 91% 更新到 v2 以上，最高 v9），但**主要变的是元数据**（`links`/`backlinks`，占文件体积中位数约 49%）。所以对账**只算正文 hash**，避免 backlink 抖动导致共享副本被无意义重写。
+
+每条共享副本都带溯源 front-matter：
+
+```yaml
+---
+share_id: <id>
+owner: <来源用户>
+src_uri: viking://user/<id>/memories/...
+src_hash: <正文 sha256>
+src_version: <源的经验版本号>
+shared_at: <首次共享时间>
+synced_at: <最近同步时间>
+synced_by: ov-memory-console
+---
+```
+
+## 接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/health` | 服务端/账号/共享区/ACL 状态 |
+| GET | `/api/users` | 成员清单（不含任何 key） |
+| GET | `/api/memories?user=&category=` | 某成员的记忆文件（管理员可看全员） |
+| GET | `/api/content?user=&uri=` | 读正文，只允许该用户自己的 `memories/` 路径 |
+| POST | `/api/share` | `{user, uris[], policy?}` 共享到 `resources/share/<user>/` |
+| POST | `/api/share/revoke` | `{share_id}` 撤销（删副本并置 revoked） |
+| GET | `/api/shares?owner=&include_revoked=` | 共享清单 |
+| POST | `/api/resync` | `{share_id?, dry_run?}` 对账 |
+| POST | `/api/share/acl` | `{target?}` 收紧共享区为全员只读 |
+| GET | `/api/audit?limit=` | 审计日志（每次读取与发布都留痕） |
+
+## 已知约束（都是实测结论，不是猜测）
+
+1. **只读共享需要账号启用 ACL**，默认情况下共享区全员可读写（本项目默认走这条，测试环境足够）。若要只读：先把 `share_readonly` 设为 `true`，再用 root key 开启账号 ACL：
+   `PATCH /api/v1/admin/accounts/<账号>/settings`，body `{"acl":{"enabled":true}}`。
+2. **写入要用 `wait=false`**。`wait=true` 会同步等语义处理，客户端必然超时。
+3. **上锁很紧**：服务端 pathlock 超时只有十几毫秒，写入后立刻删/改同一路径会返回 `409 Resource is being processed`。控制台对 409 有重试。
+4. **tag 不可靠**：文件刚写入时语义记录尚未生成，`set_tags` 会被 skip，因此不依赖 tag，溯源写在正文 front-matter 里（可被检索）。
+5. **复制即漂移**：没有"引用/链接"原语，副本与本人后续更新脱钩。`src_hash` 可用于对账，但未自动同步。
+6. **语义索引依赖上游**：若部署实例的 Embedding/VLM 不通（队列大量 Errors + Requeued），写入会长期停在进行中、路径一直被锁，且共享内容只能靠 `fs/ls`/`grep` 找到，语义召回不生效。
+
+## 治理提示
+
+这个工具默认具备"读取全员私人记忆"的能力，因为跨用户读取必须有对方 key。建议：
+
+- 只在管理员机器上运行，且 `audit.log` 保留；
+- 读取范围按需缩小（`config.json` 的 `categories`）；
+- 若只想要团队召回、不需要扫私人记忆，改走 TeamAI 事实源同步链路更干净。

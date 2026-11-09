@@ -1,0 +1,368 @@
+/* OpenViking 共享记忆控制台 —— 核心：状态、API、Tab 路由、顶栏
+ *
+ * 页面按 Tab 分离：memory / shares / teams / acl / resync
+ * 各页面把自己的渲染函数注册到 PAGES，由 switchTab 统一调度。
+ */
+
+const state = {
+    user: null,
+    memories: [],
+    selected: new Set(),
+    config: null,
+    tab: "memory",
+};
+
+const PAGES = {};   // tab -> async render()
+
+const el = (id) => document.getElementById(id);
+const esc = (text) => String(text ?? "").replace(/[&<>"]/g, (ch) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]
+));
+
+function setStatus(text, kind) {
+    const node = el("status");
+    if (!node) return;
+    node.textContent = text || "";
+    node.className = kind ? `status ${kind}` : "status";
+}
+
+function setPickerStatus(text, isError) {
+    const node = el("pickerStatus");
+    if (!node) return;
+    node.textContent = text || "";
+    node.className = isError ? "err" : "ok";
+}
+
+async function api(path, options) {
+    const response = await fetch(path, options);
+    const payload = await response.json().catch(() => ({ error: "响应不是 JSON" }));
+    if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+    return payload;
+}
+
+function baseName(uri) {
+    const name = String(uri || "").split("/").pop() || String(uri || "");
+    return name.replace(/\.md$/, "");
+}
+
+/* ---------- Tab 路由 ---------- */
+
+const TAB_META = {
+    memory: { title: "记忆库", subtitle: "" },
+    shares: { title: "共享清单", subtitle: "查看、对账与撤销已共享的记忆" },
+    teams: { title: "团队", subtitle: "创建团队、管理成员与团队内共享" },
+    acl: { title: "权限", subtitle: "设置每个目录谁能查看与使用" },
+    resync: { title: "对账", subtitle: "比对源记忆与共享副本的正文差异" },
+};
+
+async function switchTab(tab) {
+    if (!PAGES[tab]) return;
+    state.tab = tab;
+    document.querySelectorAll(".nav-item").forEach((btn) => {
+        btn.classList.toggle("is-active", btn.dataset.tab === tab);
+    });
+    const memoryPage = document.querySelector('[data-page="memory"]');
+    const genericPage = document.querySelector('[data-page="__generic"]');
+    const isMemory = tab === "memory";
+    memoryPage.hidden = !isMemory;
+    genericPage.hidden = isMemory;
+    if (!isMemory) {
+        el("genericBody").innerHTML = '<div class="empty">加载中…</div>';
+    }
+    try {
+        await PAGES[tab]();
+    } catch (error) {
+        if (isMemory) return;
+        el("genericBody").innerHTML = `<div class="notice err">加载失败：${esc(error.message)}</div>`;
+    }
+}
+
+/** 通用页面外壳：标题 + 副标 + 右侧操作 + 内容 */
+function pageShell(tabKey, bodyHtml, actionsHtml) {
+    const meta = TAB_META[tabKey] || { title: "", subtitle: "" };
+    return `<div class="page-head">
+            <div class="page-head-main">
+                <h2 class="page-title">${esc(meta.title)}</h2>
+                ${meta.subtitle ? `<p class="page-desc">${esc(meta.subtitle)}</p>` : ""}
+            </div>
+            <div class="row-actions">${actionsHtml || ""}</div>
+        </div>${bodyHtml}`;
+}
+
+/** 通用页面渲染入口：各页面调用它把 HTML 放进内容区 */
+function renderPage(tabKey, bodyHtml, actionsHtml) {
+    el("genericBody").innerHTML = pageShell(tabKey, bodyHtml, actionsHtml);
+}
+
+/* ---------- 顶栏 ---------- */
+
+async function loadHealth() {
+    try {
+        const data = await api("/api/health");
+        state.config = data;
+        el("connText").textContent = `${data.account} · 已连接`;
+                el("pickerEnv").textContent = `${data.account} · 写入身份 ${data.admin_user}`;
+        el("targetRoot").value = data.share_root || data.publish_root || "";
+        el("appVersion").textContent = `v${data.version || "?"}`
+            + (data.commit ? ` · ${data.commit}` : "");
+        await loadUsers();
+    } catch (error) {
+        el("connText").textContent = "连接失败";
+        document.querySelector(".conn-dot")?.classList.add("off");
+        setStatus(error.message, "err");
+    }
+}
+
+/* ---------- 成员列 ---------- */
+
+async function loadUsers() {
+    const data = await api("/api/users");
+    const inTeam = (typeof teamState !== "undefined") && teamState.detail;
+    const roleOf = {};
+    let users = data.users || [];
+
+    // 普通成员只能看到自己：控制台不鉴权，但界面按身份收敛
+    const me = (typeof currentUserId === "function") ? currentUserId() : null;
+    const admin = (typeof isAdmin === "function") ? isAdmin() : true;
+    if (!admin && me) {
+        users = users.filter((u) => u.user_id === me);
+    }
+    if (inTeam) {
+        const members = teamState.detail.members || [];
+        members.forEach((m) => { roleOf[m.user_id] = m.role; });
+        const ids = new Set(members.map((m) => m.user_id));
+        users = users.filter((u) => ids.has(u.user_id));
+    }
+    el("userColTitle").textContent = inTeam ? "团队成员" : "账号成员";
+    const box = el("users");
+    box.innerHTML = users.length
+        ? users.map((u) => {
+            const tag = inTeam
+                ? (roleOf[u.user_id] === "owner" ? "owner" : "")
+                : (u.role || "");
+            return `<div class="user-row" data-user="${esc(u.user_id)}" role="button" tabindex="0">
+                <span>${esc(u.user_id)}</span>
+                <span class="user-role">${esc(tag)}</span>
+            </div>`;
+        }).join("")
+        : '<div class="empty">该空间暂无成员</div>';
+    el("userCount").textContent = users.length;
+    box.querySelectorAll(".user-row").forEach((row) => {
+        const go = () => selectUser(row.dataset.user);
+        row.onclick = go;
+        row.onkeydown = (event) => {
+            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); go(); }
+        };
+        row.classList.toggle("is-active", row.dataset.user === state.user);
+    });
+}
+
+/* ---------- 记忆列表 ---------- */
+
+async function selectUser(userId) {
+    state.user = userId;
+    state.selected.clear();
+    document.querySelectorAll(".user-row").forEach((node) => {
+        node.classList.toggle("is-active", node.dataset.user === userId);
+    });
+    el("memories").innerHTML = '<div class="empty">加载中…</div>';
+    if (!(typeof teamState !== "undefined" && teamState.current)) {
+        setPreviewText("点击中间条目查看正文");
+    }
+    el("publishBtn").disabled = true;
+    const category = el("categorySel").value;
+    try {
+        const team = (typeof teamState !== "undefined") ? teamState.current : null;
+        const teamParam = team ? `&team_id=${encodeURIComponent(team.team_id)}` : "";
+        const data = await api(`/api/memories?user=${encodeURIComponent(userId)}`
+            + `&category=${encodeURIComponent(category)}${teamParam}`);
+        state.memories = data.memories || [];
+        el("linkHint").textContent = category === "cases" ? "共享 case 会带上关联经验" : "";
+        renderMemories();
+    } catch (error) {
+        el("memories").innerHTML = `<div class="empty">${esc(error.message)}</div>`;
+    }
+}
+
+function renderMemories() {
+    const box = el("memories");
+    updateMemCount();
+    el("checkAll").checked = false;
+    if (!state.memories.length) {
+        box.innerHTML = '<div class="empty">该成员没有可读取的记忆</div>';
+        return;
+    }
+    box.innerHTML = state.memories.map((m) => {
+        const stamp = (m.mod_time || "").slice(0, 16).replace("T", " ");
+        return `<div class="mem-row" data-uri="${esc(m.uri)}">
+            <input type="checkbox" data-check="${esc(m.uri)}">
+            <div class="mem-main">
+                <div class="mem-name">${esc(baseName(m.uri))}</div>
+                <div class="mem-meta">${esc(m.category)}${stamp ? " · " + esc(stamp) : ""}</div>
+            </div>
+            <button class="pill${m.shared ? " is-shared" : ""}" data-pill="${esc(m.uri)}">${m.shared ? "已共享" : "私有"}</button>
+        </div>`;
+    }).join("");
+    box.querySelectorAll(".mem-row").forEach((row) => {
+        const uri = row.dataset.uri;
+        const memory = state.memories.find((m) => m.uri === uri);
+        const checkbox = row.querySelector("input");
+        const pill = row.querySelector(".pill");
+        checkbox.onclick = (event) => {
+            event.stopPropagation();
+            toggleSelect(uri, checkbox.checked);
+        };
+        pill.onclick = (event) => {
+            event.stopPropagation();
+            toggleShare(memory, pill);
+        };
+        row.onclick = (event) => {
+            if (event.target === checkbox || event.target === pill) return;
+            previewMemory(uri, row);
+        };
+    });
+}
+
+function updateMemCount() {
+    const shared = state.memories.filter((m) => m.shared).length;
+    el("memCount").innerHTML = `${state.memories.length} 条`
+        + (shared ? ` · <span style="color:var(--success);font-weight:600">已共享 ${shared}</span>` : "");
+}
+
+/* ---------- 单条共享开关 ---------- */
+
+async function toggleShare(memory, pill) {
+    if (!memory) return;
+    pill.classList.add("is-busy");
+    const wasShared = memory.shared;
+    setStatus(wasShared ? "收回中…" : "共享中…");
+    try {
+        if (wasShared) {
+            await api("/api/share/revoke", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ share_id: memory.share_id }),
+            });
+            memory.shared = false;
+            memory.share_id = null;
+            setStatus("已收回：内容已删除，搜索索引约 1 分钟后清理完毕", "ok");
+        } else {
+            const payload = { user: state.user, uris: [memory.uri] };
+            const team = (typeof teamState !== "undefined") ? teamState.current : null;
+            if (team) payload.team_id = team.team_id;
+            const data = await api("/api/share", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload),
+            });
+            const result = (data.results || [])[0] || {};
+            if (!result.ok) throw new Error(result.error || "共享失败");
+            memory.shared = true;
+            memory.share_id = result.share_id;
+            const linked = (data.auto_linked || []).length;
+            const where = team ? `团队「${team.name}」` : "全员共享区";
+            setStatus(linked ? `已共享到${where}（另带上 ${linked} 条关联经验）` : `已共享到${where}`, "ok");
+        }
+        pill.textContent = memory.shared ? "已共享" : "私有";
+        pill.classList.toggle("is-shared", memory.shared);
+        updateMemCount();
+    } catch (error) {
+        setStatus(`操作失败：${error.message}`, "err");
+    } finally {
+        pill.classList.remove("is-busy");
+    }
+}
+
+function toggleSelect(uri, checked) {
+    if (checked) state.selected.add(uri); else state.selected.delete(uri);
+    syncPublishButton();
+}
+
+function syncPublishButton() {
+    const button = el("publishBtn");
+    const count = state.selected.size;
+    if (!button) return;
+    button.disabled = count === 0;
+    button.textContent = count ? `共享选中项 (${count})` : "共享选中项";
+}
+
+/* ---------- 预览 ---------- */
+
+function setPreviewText(text) {
+    const node = el("preview");
+    node.className = "col-body col-preview is-empty";
+    node.textContent = text;
+}
+
+async function previewMemory(uri, row) {
+    document.querySelectorAll(".mem-row").forEach((node) => node.classList.remove("is-active"));
+    if (row) row.classList.add("is-active");
+    const node = el("preview");
+    node.className = "col-body col-preview";
+    node.textContent = "读取中…";
+    try {
+        const data = await api(`/api/content?user=${encodeURIComponent(state.user)}`
+            + `&uri=${encodeURIComponent(uri)}`);
+        node.textContent = data.content;
+    } catch (error) {
+        node.textContent = `读取失败：${error.message}`;
+    }
+}
+
+/* ---------- 批量共享 ---------- */
+
+async function publishSelected() {
+    const uris = Array.from(state.selected);
+    if (!uris.length) return;
+    const team = (typeof teamState !== "undefined") ? teamState.current : null;
+    const where = team ? `团队「${team.name}」` : "全员共享区";
+    if (!window.confirm(`即将把 ${state.user} 的 ${uris.length} 条记忆共享到 ${where}，确认？`)) return;
+    const button = el("publishBtn");
+    button.disabled = true;
+    setStatus("共享中…");
+    try {
+        const payload = { user: state.user, uris };
+        if (team) payload.team_id = team.team_id;
+        const data = await api("/api/share", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+        });
+        let message = `成功 ${data.ok} 条，失败 ${data.failed} 条`;
+        const autoCount = (data.auto_linked || []).length;
+        if (autoCount) message += `（另带上 ${autoCount} 条关联经验）`;
+        const failed = (data.results || []).filter((x) => !x.ok);
+        if (failed.length) message += ` ｜ 首个失败：${failed[0].error || ""}`;
+        state.selected.clear();
+        syncPublishButton();
+        await selectUser(state.user);
+        setStatus(message, failed.length ? "err" : "ok");
+    } catch (error) {
+        setStatus(`共享失败：${error.message}`, "err");
+        button.disabled = false;
+    }
+}
+
+/* ---------- 启动 ---------- */
+
+el("checkAll").onchange = (event) => {
+    document.querySelectorAll(".mem-row input[type=checkbox]").forEach((box) => {
+        box.checked = event.target.checked;
+        toggleSelect(box.dataset.check, event.target.checked);
+    });
+};
+el("publishBtn").onclick = publishSelected;
+el("categorySel").onchange = () => { if (state.user) selectUser(state.user); };
+document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.onclick = () => switchTab(btn.dataset.tab);
+});
+
+// 启动：有身份直接进空间选择，没有则先登录
+loadHealth().then(() => {
+    if (identity) {
+        applyIdentity();
+        showSpacePicker();
+    } else {
+        renderLogin();
+    }
+});

@@ -1,0 +1,24 @@
+{
+    "server_url": "https://intra-dev-openviking-memory.exexm.com",
+    "root_key": "",
+    "account_id": "default",
+    "admin_user": "",
+    "publish_root": "viking://resources/team-memory",
+    "share_root": "viking://resources/share",
+    "categories": [
+        "experiences",
+        "cases",
+        "events",
+        "entities",
+        "preferences"
+    ],
+    "http_host": "127.0.0.1",
+    "http_port": 8766,
+    "request_timeout_seconds": 90,
+    "retry_attempts": 6,
+    "retry_delay_seconds": 0.5,
+    "tls_verify": true,
+    "share_readonly": false,
+    "audit_log": "audit.company.log",
+    "share_db": "shares.company.db"
+}

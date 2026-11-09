@@ -1,0 +1,116 @@
+/* 登录（身份选择）与顶栏身份徽章样式。从 app.css 拆出，保持单文件 ≤ 700 行。 */
+
+/* ==================== 登录（身份选择） ==================== */
+
+.login-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 120;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: var(--bg-page);
+}
+.login-screen[hidden] { display: none; }
+
+.login-card {
+    width: 100%;
+    max-width: 400px;
+    padding: 28px 26px 22px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-lg);
+}
+.login-brand { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.login-brand .brand-text { font-size: var(--fs-base); font-weight: 600; }
+.login-sub {
+    margin: 0 0 20px;
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+    color: var(--text-2);
+}
+.login-field { display: block; margin-bottom: 14px; }
+.login-label {
+    display: block;
+    margin-bottom: 6px;
+    font-size: var(--fs-sm);
+    color: var(--text-3);
+}
+.login-select {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-panel);
+    font-size: var(--fs-base);
+}
+.login-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 52px;
+    margin-bottom: 18px;
+    padding: 10px 12px;
+    border-radius: var(--r-md);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+}
+.login-preview .badge { align-self: flex-start; }
+.login-scope {
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+    color: var(--text-2);
+}
+.login-btn { width: 100%; padding: 9px 12px; font-size: var(--fs-base); }
+.login-foot {
+    margin-top: 12px;
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+    color: var(--danger);
+    min-height: 18px;
+}
+
+/* ==================== 顶栏身份徽章 ==================== */
+
+.user-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    max-width: 220px;
+    padding: 0 8px 0 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-panel);
+    color: var(--text-1);
+    cursor: pointer;
+}
+.user-chip:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+.user-avatar {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: var(--text-3);
+    color: #fff;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+}
+.user-chip.is-admin .user-avatar { background: var(--brand); }
+.user-meta { display: flex; flex-direction: column; min-width: 0; text-align: left; }
+.user-name {
+    font-size: var(--fs-sm);
+    line-height: var(--lh-xs);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.user-role {
+    font-size: var(--fs-xs);
+    line-height: var(--lh-xs);
+    color: var(--text-3);
+}
