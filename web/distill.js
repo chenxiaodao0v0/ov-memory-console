@@ -468,9 +468,18 @@ async function toggleDistillRecord(runId, head) {
             run.error ? `错误：${run.error}` : "",
         ].filter(Boolean);
         const outputs = run.output_uris || [];
+        // 指令可能很长（历史记录里还带过文件清单），默认截断，可展开
+        const rawInstruction = String(run.instruction || "").split("\n")[0].trim();
+        const shortInstruction = rawInstruction.length > 80
+            ? rawInstruction.slice(0, 80) + "…" : rawInstruction;
+        const instructionHtml = rawInstruction
+            ? `<div class="hint distill-instruction" title="${esc(rawInstruction)}">
+                  指令：<span class="distill-instruction-text">${esc(shortInstruction)}</span>
+                  ${rawInstruction.length > 80 ? '<button class="btn btn-sm distill-instruction-toggle">展开</button>' : ""}
+               </div>` : "";
         body.innerHTML = `<div class="distill-detail-empty">
             ${lines.map((x) => `<div>${esc(x)}</div>`).join("")}
-            ${run.instruction ? `<div class="hint" style="margin-top:6px">指令：${esc(run.instruction)}</div>` : ""}
+            ${instructionHtml}
         </div>
         ${outputs.length ? `<div class="distill-detail-group">
             <div class="distill-detail-title">本次产出 ${outputs.length} 篇（点开看正文）</div>
@@ -479,6 +488,16 @@ async function toggleDistillRecord(runId, head) {
                 <span class="distill-file-hint">查看</span>
             </button>`).join("")}
         </div><div class="distill-preview" hidden></div>` : ""}`;
+        const toggle = body.querySelector(".distill-instruction-toggle");
+        if (toggle) {
+            toggle.onclick = () => {
+                const span = body.querySelector(".distill-instruction-text");
+                const expanded = toggle.dataset.expanded === "1";
+                span.textContent = expanded ? shortInstruction : rawInstruction;
+                toggle.textContent = expanded ? "展开" : "收起";
+                toggle.dataset.expanded = expanded ? "0" : "1";
+            };
+        }
         body.querySelectorAll("[data-uri]").forEach((btn) => {
             btn.onclick = () => previewRunOutput(run, btn.dataset.uri, btn, body.querySelector(".distill-preview"));
         });

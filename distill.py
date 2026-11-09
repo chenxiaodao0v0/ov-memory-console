@@ -256,10 +256,12 @@ def route_distill(client: OVClient, query: dict[str, list[str]],
     accepted = client.compile_memory(client.user_key(user), target, instruction)
     task_id = accepted.get("task_id")
     if store is not None:
+        # 只存用户自己填的指令：系统追加的文件清单很长，存了只会让记录难读
         store.create(user_id=user, category=category,
                      since=since_dt.isoformat(timespec="minutes") if since_dt else None,
                      until=until_dt.isoformat(timespec="minutes") if until_dt else None,
-                     file_count=len(files), task_id=task_id, instruction=instruction)
+                     file_count=len(files), task_id=task_id,
+                     instruction=base_instruction or None)
     audit(client.config.audit_log, {"action": "distill", "user": user, "target": target,
                                     "window": window, "files": len(files), "task_id": task_id})
     return {"target": target, "category": category, "window": window,

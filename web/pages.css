@@ -683,3 +683,17 @@
     color: var(--warning);
     background: var(--warning-bg, var(--bg-subtle));
 }
+
+/* 提炼记录：指令截断显示 */
+.distill-instruction {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin-top: 6px;
+    flex-wrap: wrap;
+}
+.distill-instruction-text {
+    word-break: break-all;
+    white-space: normal;
+}
+.distill-instruction-toggle { flex-shrink: 0; padding: 0 6px; height: 20px; }
