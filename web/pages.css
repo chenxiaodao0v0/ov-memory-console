@@ -569,10 +569,10 @@
 }
 .distill-file-hint { font-size: var(--fs-xs); color: var(--brand); flex-shrink: 0; }
 .distill-detail-empty { padding: 8px 0; font-size: var(--fs-sm); color: var(--text-3); }
-.distill-preview {
-    margin-top: 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-md);
+.distill-inline-preview {
+    margin: 2px 0 8px 10px;
+    border-left: 2px solid var(--brand);
+    border-radius: 0 var(--r-md) var(--r-md) 0;
     overflow: hidden;
 }
 .distill-preview-head {

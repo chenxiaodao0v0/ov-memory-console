@@ -487,7 +487,7 @@ async function toggleDistillRecord(runId, head) {
                 <span class="distill-file-name">${esc(uri.split("/").pop())}</span>
                 <span class="distill-file-hint">查看</span>
             </button>`).join("")}
-        </div><div class="distill-preview" hidden></div>` : ""}`;
+        </div>` : ""}`;
         const toggle = body.querySelector(".distill-instruction-toggle");
         if (toggle) {
             toggle.onclick = () => {
@@ -499,21 +499,37 @@ async function toggleDistillRecord(runId, head) {
             };
         }
         body.querySelectorAll("[data-uri]").forEach((btn) => {
-            btn.onclick = () => previewRunOutput(run, btn.dataset.uri, btn, body.querySelector(".distill-preview"));
+            btn.onclick = () => previewRunOutput(run, btn.dataset.uri, btn);
         });
     } catch (error) {
         body.innerHTML = `<div class="hint">读取失败：${esc(error.message)}</div>`;
     }
 }
 
-/** 预览某次提炼的产出文件正文 */
-async function previewRunOutput(run, uri, button, box) {
-    if (!box) return;
-    box.hidden = false;
-    box.innerHTML = '<div class="hint">读取中…</div>';
-    box.parentElement.querySelectorAll(".distill-file.is-picked")
-        .forEach((b) => b.classList.remove("is-picked"));
+/** 预览产出正文：直接在所点的文件下方就地展开，再点一次收起 */
+async function previewRunOutput(run, uri, button) {
+    const group = button.closest(".distill-detail-group") || button.parentElement;
+    const wasOpen = button.dataset.open === "1";
+    // 先收起同组里已展开的
+    group.querySelectorAll(".distill-inline-preview").forEach((n) => n.remove());
+    group.querySelectorAll(".distill-file.is-picked").forEach((b) => {
+        b.classList.remove("is-picked");
+        delete b.dataset.open;
+    });
+    if (wasOpen) return;
+
     button.classList.add("is-picked");
+    button.dataset.open = "1";
+
+    const box = document.createElement("div");
+    box.className = "distill-inline-preview";
+    button.after(box);
+
+    if ((run.uris?.deletes || []).includes(uri)) {
+        box.innerHTML = '<div class="hint">该文件已被删除，无正文可看</div>';
+        return;
+    }
+    box.innerHTML = '<div class="hint">读取中…</div>';
     try {
         const data = await api(`/api/content?user=${encodeURIComponent(run.user_id)}&uri=${encodeURIComponent(uri)}`);
         box.innerHTML = `<div class="distill-preview-head">
@@ -522,7 +538,11 @@ async function previewRunOutput(run, uri, button, box) {
             </div>
             <pre class="distill-preview-body">${esc(data.content || "")}</pre>`;
         const close = box.querySelector("[data-close]");
-        if (close) close.onclick = () => { box.hidden = true; };
+        if (close) close.onclick = () => {
+            box.remove();
+            button.classList.remove("is-picked");
+            delete button.dataset.open;
+        };
     } catch (error) {
         box.innerHTML = `<div class="notice err">读取失败：${esc(error.message)}</div>`;
     }
