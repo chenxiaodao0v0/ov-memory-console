@@ -124,3 +124,31 @@
     color: var(--text-2);
 }
 .login-cancel[hidden] { display: none; }
+
+/* 顶栏：切换身份按钮（需要明显，否则容易看不见） */
+.switch-id {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--brand);
+    border-radius: var(--r-md);
+    background: var(--brand-light);
+    color: var(--brand);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.switch-id:hover { background: var(--brand); color: #fff; }
+.switch-id svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
