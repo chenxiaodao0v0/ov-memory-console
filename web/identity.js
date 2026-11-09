@@ -139,5 +139,6 @@ async function switchIdentity() {
 
 /* ---------- 启动 ---------- */
 
+// 注意：本文件在 app.js 之前加载，el()/api() 尚未定义，
+// 顶层不要碰 DOM，绑定统一放到 app.js 的启动块里。
 loadIdentity();
-el("userChip").onclick = switchIdentity;

@@ -359,6 +359,7 @@ document.querySelectorAll(".nav-item").forEach((btn) => {
 });
 
 // 启动：有身份直接进空间选择，没有则先登录
+el("userChip").onclick = switchIdentity;
 loadHealth().then(() => {
     if (identity) {
         applyIdentity();
