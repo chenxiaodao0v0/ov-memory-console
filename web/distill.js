@@ -269,7 +269,18 @@ async function loadDistillPreview(me) {
                 ? `<div class="hint">上次提炼：${esc(String(data.baseline.at).slice(0, 16).replace("T", " "))}`
                   + `（产出 ${data.baseline.outputs} 篇，本次已排除）</div>`
                 : "";
-            if (data.need_baseline) {
+            // 首次提炼没有增量基线：自动退回「不限」，避免按钮死锁
+        if (data.need_baseline && !loadDistillPreview._fellBack) {
+            loadDistillPreview._fellBack = true;
+            const winSel = el("distillWindow");
+            if (winSel && winSel.value === "incremental") {
+                winSel.value = "all";
+                await loadDistillPreview(me);
+                return;
+            }
+        }
+        loadDistillPreview._fellBack = false;
+        if (data.need_baseline) {
                 box.className = "distill-scope is-over";
                 box.innerHTML = esc(data.message || "还没有成功的提炼记录，无法增量。");
             } else if (segments.length) {

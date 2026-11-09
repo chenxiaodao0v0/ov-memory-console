@@ -73,19 +73,17 @@ def resolve_window(window: str, since: str | None, until: str | None,
 
 
 def list_category_files(client: OVClient, user: str, category: str) -> list[dict[str, Any]]:
-    """列出某记忆类型下的文件及其修改时间。"""
-    admin_key, _ = client.admin_key()
-    uri = f"viking://user/{user}/memories/{category}"
+    """列出某用户某个记忆类型下的文件（含修改时间）。
+
+    必须用「该用户自己的 key」读：admin key 读不到别人的私有记忆，
+    用 admin 会得到 Access denied，表现为预检永远是 0 条。
+    list_memories 内部已按用户 key 取 fs/tree，这里直接复用。
+    """
     try:
-        nodes = client.list_tree(admin_key, uri)
+        items = client.list_memories(user, category)
     except OVError:
         return []
-    files = []
-    for node in nodes:
-        if node.get("isDir"):
-            continue
-        files.append({"uri": node.get("uri"), "mod_time": node.get("modTime") or node.get("mod_time")})
-    return files
+    return [{"uri": item.get("uri"), "mod_time": item.get("mod_time")} for item in items]
 
 
 def filter_by_window(files: list[dict[str, Any]], since: datetime | None,
