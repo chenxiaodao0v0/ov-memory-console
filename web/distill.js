@@ -197,13 +197,20 @@ async function pollDistillOnce() {
             saveDistillHistory({
                 at: new Date().toISOString(), user, target: distillState.target,
                 status: "completed", adds: adds, updates: updates,
-                files: (res.adds || []).map((u) => u.split("/").pop()),
+                taskId,
+                seconds: data.processing_seconds || null,
+                uris: {
+                    adds: res.adds || [],
+                    updates: res.updates || [],
+                    deletes: res.deletes || [],
+                },
             });
         } else {
             setStatus(`提炼失败：${data.error || "未知原因"}`, "err");
             saveDistillHistory({
                 at: new Date().toISOString(), user, target: distillState.target,
                 status: "failed", error: data.error || "未知原因",
+                taskId, seconds: data.processing_seconds || null,
             });
         }
         distillState.taskId = null;
@@ -272,30 +279,121 @@ function renderDistillHistory() {
     if (!box) return;
     const list = readDistillHistory();
     if (!list.length) { box.innerHTML = ""; return; }
-    const rows = list.map((e) => `
-        <div class="row">
-            <div class="row-main">
-                <div class="row-title">
-                    <span class="badge ${e.status === "completed" ? "ok" : "err"}">${e.status === "completed" ? "完成" : "失败"}</span>
-                    <span class="hint">${esc((e.target || "").replace("viking://user/", ""))}</span>
-                </div>
-                <div class="row-sub">${esc(new Date(e.at).toLocaleString("zh-CN"))}
-                    ${e.adds !== undefined ? ` · 新增 ${e.adds} 篇、更新 ${e.updates} 篇` : ""}
-                    ${e.error ? ` · ${esc(e.error)}` : ""}</div>
-            </div>
-        </div>`).join("");
+
+    const rows = list.map((e, index) => {
+        const ok = e.status === "completed";
+        const meta = [
+            new Date(e.at).toLocaleString("zh-CN"),
+            e.seconds ? `${Math.round(e.seconds)} 秒` : "",
+            ok ? `新增 ${e.adds ?? 0} · 更新 ${e.updates ?? 0}` : "",
+            e.error ? esc(e.error) : "",
+        ].filter(Boolean).join(" · ");
+        return `<div class="distill-record" data-index="${index}">
+            <button class="distill-record-head" data-toggle="${index}">
+                <span class="badge ${ok ? "ok" : "err"}">${ok ? "完成" : "失败"}</span>
+                <span class="distill-record-target">${esc((e.target || "").replace("viking://user/", "~/"))}</span>
+                <span class="distill-record-meta">${meta}</span>
+                <span class="distill-record-chevron" aria-hidden="true">▾</span>
+            </button>
+            <div class="distill-record-body" id="distillBody${index}" hidden></div>
+        </div>`;
+    }).join("");
+
     box.innerHTML = `<div class="panel">
         <div class="panel-head">
-            <span class="panel-title">本机提炼记录</span>
+            <span class="panel-title">提炼记录</span>
+            <span class="hint">共 ${list.length} 次，点开可看每次产出了什么</span>
+            <span class="grow"></span>
             <button class="btn btn-sm" id="distillClearHistory">清空</button>
         </div>
         ${rows}
     </div>`;
+
+    box.querySelectorAll("[data-toggle]").forEach((btn) => {
+        btn.onclick = () => toggleDistillRecord(Number(btn.dataset.toggle));
+    });
     const clear = el("distillClearHistory");
     if (clear) clear.onclick = () => {
+        if (!window.confirm("清空本机提炼记录？已产出的文档不受影响。")) return;
         localStorage.removeItem(DISTILL_MEMORY_KEY);
         renderDistillHistory();
     };
+}
+
+/** 展开某次提炼的详情：文件清单 + 点击预览正文 */
+function toggleDistillRecord(index) {
+    const body = el(`distillBody${index}`);
+    const head = document.querySelector(`[data-toggle="${index}"]`);
+    const record = readDistillHistory()[index];
+    if (!body || !record) return;
+    if (!body.hidden) {
+        body.hidden = true;
+        if (head) head.setAttribute("aria-expanded", "false");
+        return;
+    }
+    body.hidden = false;
+    if (head) head.setAttribute("aria-expanded", "true");
+
+    const uris = record.uris || {};
+    const groups = [
+        ["新增", uris.adds || [], "add"],
+        ["更新", uris.updates || [], "upd"],
+        ["删除", uris.deletes || [], "del"],
+    ].filter(([, items]) => items.length);
+
+    if (!groups.length) {
+        body.innerHTML = `<div class="distill-detail-empty">`
+            + (record.status === "completed"
+                ? "这次没有产生改动（该范围内容可能已经整合得足够好）"
+                : `失败原因：${esc(record.error || "未知")}`)
+            + (record.taskId ? `<div class="hint">任务 ${esc(record.taskId)}</div>` : "")
+            + `</div>`;
+        return;
+    }
+
+    body.innerHTML = groups.map(([label, items, kind]) => `
+        <div class="distill-detail-group">
+            <div class="distill-detail-title">${label} ${items.length} 篇</div>
+            ${items.map((uri) => `
+                <button class="distill-file" data-uri="${esc(uri)}" data-kind="${kind}">
+                    <span class="distill-file-name">${esc(uri.split("/").pop())}</span>
+                    <span class="distill-file-hint">查看</span>
+                </button>`).join("")}
+        </div>`).join("") + `
+        <div class="distill-preview" id="distillPreview${index}" hidden></div>`;
+
+    body.querySelectorAll("[data-uri]").forEach((btn) => {
+        btn.onclick = () => previewDistillFile(index, btn.dataset.uri, btn);
+    });
+}
+
+/** 预览某次提炼产出的文件正文 */
+async function previewDistillFile(index, uri, button) {
+    const box = el(`distillPreview${index}`);
+    if (!box) return;
+    const record = readDistillHistory()[index];
+    // 已被删除的文件读不到，直接提示
+    if ((record?.uris?.deletes || []).includes(uri)) {
+        box.hidden = false;
+        box.innerHTML = '<div class="hint">该文件已被删除，无正文可看</div>';
+        return;
+    }
+    box.hidden = false;
+    box.innerHTML = '<div class="hint">读取中…</div>';
+    document.querySelectorAll(".distill-file.is-picked").forEach((b) => b.classList.remove("is-picked"));
+    button.classList.add("is-picked");
+    try {
+        const data = await api(`/api/content?user=${encodeURIComponent(record.user)}&uri=${encodeURIComponent(uri)}`);
+        box.innerHTML = `<div class="distill-preview-head">
+                <span>${esc(uri.split("/").pop())}</span>
+                <button class="btn btn-sm" data-close="1">收起</button>
+            </div>
+            <pre class="distill-preview-body">${esc(data.content || "")}</pre>`;
+        const close = box.querySelector("[data-close]");
+        if (close) close.onclick = () => { box.hidden = true; };
+    } catch (error) {
+        box.innerHTML = `<div class="notice err">读取失败：${esc(error.message)}</div>`;
+    }
 }
 
 PAGES.distill = renderDistillPage;
