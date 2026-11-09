@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ovclient import OVClient, OVError, audit, load_config, tail_audit
+from memviews import route_memories
 from distill import (route_distill, route_distill_history, route_distill_outputs,
                      route_distill_preview, route_distill_status)
 from distill_store import DistillStore
@@ -102,32 +103,17 @@ def route_groups(client: OVClient, query: dict[str, list[str]], body: dict[str, 
     return {"groups": client.list_groups()}
 
 
-def route_memories(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    user = _require(_param(query, "user"), "user")
-    # 默认只列 case：case 是父、experience 挂在它下面，平铺混列会淹没有效信息
-    category = _param(query, "category") or DEFAULT_LIST_CATEGORY
-    if category == ALL_CATEGORIES:
-        category = None
-    # 当前空间：不传 team_id 表示全员共享区，传了就是团队空间
-    team_id = _param(query, "team_id") or None
-    memories = client.list_memories(user, category)
-    # 共享状态必须按「当前空间」判定，否则在团队里也显示全员共享的状态
-    shared = client.share_service.store.active_map(user, team_id)
-    for item in memories:
-        record = shared.get(item["uri"])
-        item["shared"] = record is not None
-        item["share_id"] = record.share_id if record else None
-        item["share_status"] = record.status if record else None
-        item["share_scope"] = "team" if (record and record.team_id) else ("all" if record else None)
-    audit(client.config.audit_log, {"action": "list_memories", "user": user, "category": category,
-                                    "team_id": team_id, "count": len(memories)})
-    return {
-        "user": user,
-        "category": category or ALL_CATEGORIES,
-        "team_id": team_id,
-        "memories": memories,
-        "shared_count": sum(1 for item in memories if item["shared"]),
-    }
+def _match_share_filter(scopes: list[dict[str, Any]], wanted: str) -> bool:
+    """共享状态筛选：private / global / team / shared。"""
+    if wanted == "private":
+        return not scopes
+    if wanted == "shared":
+        return bool(scopes)
+    if wanted == "global":
+        return any(s["kind"] == "all" for s in scopes)
+    if wanted == "team":
+        return any(s["kind"] == "team" for s in scopes)
+    return True
 
 
 def route_content(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:

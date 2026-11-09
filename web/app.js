@@ -194,8 +194,10 @@ async function selectUser(userId) {
     try {
         const team = (typeof teamState !== "undefined") ? teamState.current : null;
         const teamParam = team ? `&team_id=${encodeURIComponent(team.team_id)}` : "";
+        const shareVal = el("shareFilter") ? el("shareFilter").value : "";
+        const shareParam = shareVal ? `&share=${encodeURIComponent(shareVal)}` : "";
         const data = await api(`/api/memories?user=${encodeURIComponent(userId)}`
-            + `&category=${encodeURIComponent(category)}${teamParam}`);
+            + `&category=${encodeURIComponent(category)}${teamParam}${shareParam}`);
         state.memories = data.memories || [];
         el("linkHint").textContent = category === "cases" ? "共享 case 会带上关联经验" : "";
         renderMemories();
@@ -221,22 +223,24 @@ function renderMemories() {
                 <div class="mem-name">${esc(baseName(m.uri))}${distillAdded.has(m.uri) ? '<span class="distill-badge" title="记忆提炼新生成的整合文档">◆ 提炼产出</span>' : distillUpdated.has(m.uri) ? '<span class="distill-badge is-rewritten" title="原始记忆被提炼过程改写">◇ 提炼改写</span>' : ""}</div>
                 <div class="mem-meta">${esc(m.category)}${stamp ? " · " + esc(stamp) : ""}</div>
             </div>
-            <button class="pill${m.shared ? " is-shared" : ""}" data-pill="${esc(m.uri)}">${m.shared ? "已共享" : "私有"}</button>
+            ${scopePillsHtml(m)}
         </div>`;
     }).join("");
     box.querySelectorAll(".mem-row").forEach((row) => {
         const uri = row.dataset.uri;
         const memory = state.memories.find((m) => m.uri === uri);
         const checkbox = row.querySelector("input");
-        const pill = row.querySelector(".pill");
+        const pill = row.querySelector("[data-scope-menu]");
         checkbox.onclick = (event) => {
             event.stopPropagation();
             toggleSelect(uri, checkbox.checked);
         };
-        pill.onclick = (event) => {
-            event.stopPropagation();
-            toggleShare(memory, pill);
-        };
+        if (pill) {
+            pill.onclick = (event) => {
+                event.stopPropagation();
+                openScopeMenu(pill, memory);
+            };
+        }
         row.onclick = (event) => {
             if (event.target === checkbox || event.target === pill) return;
             previewMemory(uri, row);
@@ -374,6 +378,10 @@ el("checkAll").onchange = (event) => {
 };
 el("publishBtn").onclick = publishSelected;
 el("categorySel").onchange = () => { if (state.user) selectUser(state.user); };
+const shareFilterNode = el("shareFilter");
+if (shareFilterNode) {
+    shareFilterNode.onchange = () => { if (state.user) selectUser(state.user); };
+}
 document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.onclick = () => switchTab(btn.dataset.tab);
 });

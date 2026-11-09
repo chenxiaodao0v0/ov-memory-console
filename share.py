@@ -198,6 +198,24 @@ class ShareStore:
             ).fetchone()
         return ShareRecord.from_row(row) if row else None
 
+    def all_active(self, owner_user_id: str) -> dict[str, list[ShareRecord]]:
+        """某用户在所有空间（全员区 + 各团队）的未撤销共享，按源记忆分组。
+
+        与 active_map 的区别：不按空间过滤。列表页要显示一条记忆「共享到了哪」，
+        必须看全量——否则在团队空间里看不到它同时共享到了全员区。
+        """
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM shared_assets WHERE owner_user_id = ? AND status <> 'revoked'"
+                " ORDER BY shared_at ASC",
+                (owner_user_id,),
+            ).fetchall()
+        grouped: dict[str, list[ShareRecord]] = {}
+        for row in rows:
+            record = ShareRecord.from_row(row)
+            grouped.setdefault(record.src_uri, []).append(record)
+        return grouped
+
     def active_map(self, owner_user_id: str, team_id: str | None = None) -> dict[str, ShareRecord]:
         """一次取出某用户在「指定空间」的全部生效共享，供列表页标注状态。
 

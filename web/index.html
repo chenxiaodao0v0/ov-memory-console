@@ -151,6 +151,13 @@
                         <option value="entities">实体 entity</option>
                         <option value="all">全部</option>
                     </select>
+                    <select id="shareFilter" class="select-sm" title="按共享状态筛选">
+                        <option value="">全部共享状态</option>
+                        <option value="private">仅私有</option>
+                        <option value="global">已在全员区</option>
+                        <option value="team">已在团队</option>
+                        <option value="shared">已共享（任意空间）</option>
+                    </select>
                     <span class="hint" id="linkHint"></span>
                 </div>
                 <div class="col-body" id="memories"><div class="empty">先在左侧选择一位成员</div></div>
@@ -183,6 +190,7 @@
 <script src="memory.js?v=__ASSET_V__"></script>
 <script src="share-groups.js?v=__ASSET_V__"></script>
 <script src="shares.js?v=__ASSET_V__"></script>
+<script src="share-scopes.js?v=__ASSET_V__"></script>
 <script src="distill.js?v=__ASSET_V__"></script>
 <script src="teams.js?v=__ASSET_V__"></script>
 <script src="acl.js?v=__ASSET_V__"></script>
