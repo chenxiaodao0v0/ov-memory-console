@@ -33,6 +33,7 @@ let distillQueue = [];          // 待执行的分段
 let distillDone = 0;            // 已完成段数
 let distillBaseInstruction = "";
 let distillSegFailures = [];
+let distillTarget = null;       // 当前选中的目标成员（管理员可切换）
 
 /* ---------- 页面 ---------- */
 
@@ -44,6 +45,17 @@ async function renderDistillPage() {
     }
     const options = DISTILL_CATEGORIES.map((c) =>
         `<option value="${c.value}">${esc(c.label)}</option>`).join("");
+    const admin = (typeof isAdmin === "function") ? isAdmin() : false;
+    let userOptions = `<option value="${esc(me)}">${esc(me)}（我自己）</option>`;
+    if (admin) {
+        try {
+            const data = await api("/api/users");
+            const others = (data.users || []).filter((u) => u.user_id !== me);
+            userOptions += others.map((u) =>
+                `<option value="${esc(u.user_id)}">${esc(u.user_id)}</option>`).join("");
+        } catch (error) { /* 拉不到就只显示自己 */ }
+    }
+    distillTarget = me;
     const windowOptions = DISTILL_WINDOWS.map((w) =>
         `<option value="${w.value}"${w.value === "incremental" ? " selected" : ""}>${esc(w.label)}</option>`).join("");
     renderPage("distill", `
@@ -58,6 +70,15 @@ async function renderDistillPage() {
             </div>
 
             <div class="distill-form">
+                <label class="field">
+                    <span class="field-label">目标成员${admin ? "" : ' <span class="hint">只能整理自己</span>'}</span>
+                    <div class="field-control">
+                        <select id="distillUser"${admin ? "" : " disabled"}>${userOptions}</select>
+                    </div>
+                </label>
+                <div class="notice warn" id="distillOtherHint" hidden>
+                    正在整理<b>他人</b>的私有记忆：产出会写进对方的目录，请确认已获得同意。
+                </div>
                 <label class="field">
                     <span class="field-label">记忆类型</span>
                     <div class="field-control">
@@ -105,20 +126,29 @@ async function renderDistillPage() {
         <div id="distillHistory"></div>`);
 
     el("distillStart").onclick = startDistill;
-    el("distillCategory").onchange = () => loadDistillPreview(me);
+    const userSel = el("distillUser");
+    if (userSel) {
+        userSel.onchange = () => {
+            distillTarget = userSel.value;
+            const hint = el("distillOtherHint");
+            if (hint) hint.hidden = distillTarget === me;
+            loadDistillPreview(distillTarget);
+        };
+    }
+    el("distillCategory").onchange = () => loadDistillPreview(distillTargetUser());
     el("distillWindow").onchange = () => {
         const custom = el("distillWindow").value === "custom";
         const box = el("distillCustom");
         if (box) box.hidden = !custom;
-        loadDistillPreview(me);
+        loadDistillPreview(distillTargetUser());
     };
     ["distillSince", "distillUntil"].forEach((id) => {
         const node = el(id);
-        if (node) node.onchange = () => loadDistillPreview(me);
+        if (node) node.onchange = () => loadDistillPreview(distillTargetUser());
     });
     renderDistillPresets();
     renderDistillHistory();
-    loadDistillPreview(me);
+    loadDistillPreview(distillTargetUser());
     // 页面重进时若还有未完任务，继续轮询
     if (distillState.taskId && distillState.user === me) resumeDistillPolling();
 }
@@ -142,6 +172,12 @@ function renderDistillPresets() {
             btn.classList.add("is-picked");
         };
     });
+}
+
+/** 当前提炼目标：管理员切了别人就用别人，否则是自己 */
+function distillTargetUser() {
+    const sel = el("distillUser");
+    return (sel && sel.value) || distillTarget || currentUserId();
 }
 
 /* ---------- 预检：类型 + 时间窗 ---------- */
@@ -208,7 +244,7 @@ async function loadDistillPreview(me) {
 /* ---------- 触发 ---------- */
 
 async function startDistill() {
-    const me = (typeof currentUserId === "function") ? currentUserId() : null;
+    const me = distillTargetUser();
     if (!me) return;
     const category = el("distillCategory").value;
     const label = DISTILL_CATEGORIES.find((c) => c.value === category)?.label || category;
@@ -253,7 +289,7 @@ async function runNextSegment(me, category) {
     if (button) button.textContent = total > 1 ? `执行中 ${distillDone + 1}/${total}` : "提交中…";
     el("distillProgress").innerHTML = distillProgressHtml("pending", null, seg, distillDone, total);
     try {
-        const body = { user: me, category, window: "custom",
+        const body = { user: me, actor: currentUserId(), category, window: "custom",
                        since: seg.since || undefined, until: seg.until || undefined,
                        instruction: distillBaseInstruction || undefined };
         const data = await api("/api/distill", {
@@ -393,11 +429,11 @@ function distillProgressHtml(status, data, seg, doneCount, totalCount) {
 async function renderDistillHistory() {
     const box = el("distillHistory");
     if (!box) return;
-    const me = (typeof currentUserId === "function") ? currentUserId() : null;
-    const admin = (typeof isAdmin === "function") ? isAdmin() : true;
     try {
         const query = new URLSearchParams({ limit: "20" });
-        if (!admin && me) query.set("user", me);
+        // 记录只显示当前目标成员的，切人即切记录
+        const target = distillTargetUser();
+        if (target) query.set("user", target);
         const data = await api(`/api/distill/history?${query.toString()}`);
         const runs = data.runs || [];
         if (!runs.length) { box.innerHTML = ""; return; }
@@ -454,9 +490,8 @@ async function toggleDistillRecord(runId, head) {
     body.innerHTML = '<div class="hint">读取中…</div>';
     try {
         const query = new URLSearchParams({ limit: "50" });
-        const me = (typeof currentUserId === "function") ? currentUserId() : null;
-        const admin = (typeof isAdmin === "function") ? isAdmin() : true;
-        if (!admin && me) query.set("user", me);
+        const target = distillTargetUser();
+        if (target) query.set("user", target);
         const data = await api(`/api/distill/history?${query.toString()}`);
         const run = (data.runs || []).find((r) => r.run_id === runId);
         if (!run) { body.innerHTML = '<div class="hint">记录不存在</div>'; return; }

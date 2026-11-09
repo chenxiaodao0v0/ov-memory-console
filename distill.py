@@ -263,6 +263,7 @@ def route_distill(client: OVClient, query: dict[str, list[str]],
                      file_count=len(files), task_id=task_id,
                      instruction=base_instruction or None)
     audit(client.config.audit_log, {"action": "distill", "user": user, "target": target,
+                                    "actor": str(payload.get("actor") or user),
                                     "window": window, "files": len(files), "task_id": task_id})
     return {"target": target, "category": category, "window": window,
             "window_label": label, "file_count": len(files), **accepted}
