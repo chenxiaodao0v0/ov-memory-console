@@ -26,8 +26,11 @@
     /* 语义色（Studio 的 chart 色板，用于状态区分） */
     --success: #328574;          /* --home-token-output */
     --success-light: #e8f4f2;
+    --success-border: #b7e4c9;
+    --success-light-hover: #dcefea;
     --warning: #b57712;
     --warning-light: #fdf6e7;
+    --warning-light-hover: #fbf0da;
     --danger: #d64545;           /* --destructive */
     --danger-light: #fdf2f2;
     --info: #4679ae;             /* --home-token-input */
