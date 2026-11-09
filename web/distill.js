@@ -28,6 +28,11 @@ const DISTILL_WINDOWS = [
 const DISTILL_MEMORY_KEY = "ov-console-distill";
 
 let distillState = { taskId: null, user: null, target: null, timer: null, lastResult: null, runId: null };
+let distillSegments = [];       // 分段计划（来自预检）
+let distillQueue = [];          // 待执行的分段
+let distillDone = 0;            // 已完成段数
+let distillBaseInstruction = "";
+let distillSegFailures = [];
 
 /* ---------- 页面 ---------- */
 
@@ -173,25 +178,28 @@ async function loadDistillPreview(me) {
         }).join("");
 
         const selected = data.selected ?? 0;
-        const over = data.over_limit;
+        const segments = data.segments || [];
+        distillSegments = segments;
         if (box) {
+            const extra = data.baseline
+                ? `<div class="hint">上次提炼：${esc(String(data.baseline.at).slice(0, 16).replace("T", " "))}`
+                  + `（产出 ${data.baseline.outputs} 篇，本次已排除）</div>`
+                : "";
             if (data.need_baseline) {
                 box.className = "distill-scope is-over";
                 box.innerHTML = esc(data.message || "还没有成功的提炼记录，无法增量。");
-            } else if (over) {
+            } else if (segments.length) {
                 box.className = "distill-scope is-over";
-                box.innerHTML = `<b>${esc(data.window_label)}有 ${selected} 篇</b>，超过单次上限 ${data.safe_limit} 篇。请缩短时间范围。`;
+                box.innerHTML = `<b>${esc(data.window_label)}有 ${selected} 篇</b>，`
+                    + `将自动分 <b>${segments.length}</b> 段依次提炼（每段约 ${data.chunk_size} 篇）。`
+                    + `<div class="hint">分段的目的是防止一次处理过多导致失败。</div>${extra}`;
             } else {
                 box.className = "distill-scope";
-                const extra = data.baseline
-                    ? `<div class="hint">上次提炼：${esc(String(data.baseline.at).slice(0, 16).replace("T", " "))}`
-                      + `（产出 ${data.baseline.outputs} 篇，本次已排除）</div>`
-                    : "";
-                box.innerHTML = `<b>将处理 ${selected} 篇</b>（${esc(data.window_label)}，上限 ${data.safe_limit} 篇）${extra}`;
+                box.innerHTML = `<b>将处理 ${selected} 篇</b>（${esc(data.window_label)}）${extra}`;
             }
         }
         const btn = el("distillStart");
-        if (btn) btn.disabled = over || selected === 0;
+        if (btn) btn.disabled = data.need_baseline === true || selected === 0;
     } catch (error) {
         if (box) box.innerHTML = `<span class="hint">预检失败：${esc(error.message)}</span>`;
     }
@@ -207,99 +215,150 @@ async function startDistill() {
     const instruction = (el("distillInstruction").value || "").trim();
     const win = currentWindowParams();
     const windowLabel = DISTILL_WINDOWS.find((w) => w.value === win.window)?.label || win.window;
+    const segs = distillSegments || [];
 
-    const tip = `确认提炼 ${me} 的记忆？\n\n`
+    let tip = `确认提炼 ${me} 的记忆？\n\n`
         + (instruction ? "" : "提示：未填写整合意图时，模型可能判断无需改动而返回空结果。\n\n")
-        + `类型：${label}\n时间：${windowLabel}\n`
-        + (instruction ? `要求：${instruction}\n` : "")
-        + `\n提炼会改写你的私有记忆：可能新增整合文档、更新已有条目。\n`
-        + `此操作不可自动撤销，确认继续？`;
+        + `类型：${label}\n时间：${windowLabel}\n`;
+    if (segs.length) {
+        tip += `\n记忆较多，将自动分 ${segs.length} 段依次处理，总耗时可能较长。\n`;
+    }
+    tip += "\n提炼会改写你的私有记忆：可能新增整合文档、更新已有条目。\n确认继续？";
     if (!window.confirm(tip)) return;
 
+    // 组装待执行队列：有分段就按段跑，否则跑整段
+    distillBaseInstruction = instruction;
+    distillSegFailures = [];
+    distillDone = 0;
+    if (segs.length) {
+        distillQueue = segs.map((s) => ({ since: s.since, until: s.until, count: s.count, index: s.index }));
+    } else {
+        distillQueue = [{ since: win.since, until: win.until, count: null, index: 1 }];
+    }
     const button = el("distillStart");
     button.disabled = true;
-    button.textContent = "提交中…";
+    button.textContent = segs.length ? `执行中 1/${segs.length}` : "提交中…";
+    await runNextSegment(me, category);
+}
+
+/** 依次执行队列里的分段 */
+async function runNextSegment(me, category) {
+    const total = distillQueue.length ? (distillDone + distillQueue.length) : 1;
+    if (!distillQueue.length) {
+        finishAllSegments();
+        return;
+    }
+    const seg = distillQueue.shift();
+    const button = el("distillStart");
+    if (button) button.textContent = total > 1 ? `执行中 ${distillDone + 1}/${total}` : "提交中…";
+    el("distillProgress").innerHTML = distillProgressHtml("pending", null, seg, distillDone, total);
     try {
+        const body = { user: me, category, window: "custom",
+                       since: seg.since || undefined, until: seg.until || undefined,
+                       instruction: distillBaseInstruction || undefined };
         const data = await api("/api/distill", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                user: me, category, window: win.window,
-                since: win.since || undefined, until: win.until || undefined,
-                instruction: instruction || undefined,
-            }),
+            body: JSON.stringify(body),
         });
-        distillState = { taskId: data.task_id, user: me, target: data.target, timer: null, lastResult: null };
-        el("distillProgress").innerHTML = distillProgressHtml("pending", null);
-        setStatus("提炼已提交，正在后台执行…", "ok");
-        resumeDistillPolling();
+        distillState = { taskId: data.task_id, user: me, target: data.target,
+                         timer: null, lastResult: null, runId: null };
+        distillState.seg = seg;
+        distillState.segTotal = total;
+        distillState.segDone = distillDone;
+        resumeDistillPolling(me, category);
     } catch (error) {
-        setStatus(`提交失败：${error.message}`, "err");
-        button.disabled = false;
-        button.textContent = "开始提炼";
+        distillSegFailures.push(`第 ${seg.index} 段：${error.message}`);
+        distillDone += 1;
+        await runNextSegment(me, category);
     }
+}
+
+function finishAllSegments() {
+    const button = el("distillStart");
+    if (button) { button.disabled = false; button.textContent = "开始提炼"; }
+    const segmented = distillQueue.length === 0 && distillDone > 1;
+    if (distillSegFailures.length) {
+        setStatus(segmented
+            ? `分段提炼有 ${distillSegFailures.length} 段失败：${distillSegFailures[0]}`
+            : `提炼失败：${distillSegFailures[0]}`, "err");
+    } else if (segmented) {
+        setStatus(`分段提炼全部完成（共 ${distillDone} 段）`, "ok");
+    }
+    renderDistillHistory();
 }
 
 /* ---------- 轮询 ---------- */
 
-function resumeDistillPolling() {
+function resumeDistillPolling(me, category) {
     if (distillState.timer) clearInterval(distillState.timer);
-    pollDistillOnce();
-    distillState.timer = setInterval(pollDistillOnce, 3000);
+    pollDistillOnce(me, category);
+    distillState.timer = setInterval(() => pollDistillOnce(me, category), 3000);
 }
 
-async function pollDistillOnce() {
+async function pollDistillOnce(me, category) {
     const { taskId, user } = distillState;
     if (!taskId) return;
+    const total = distillState.segTotal || 1;
+    const done = distillState.segDone || 0;
     try {
         const data = await api(`/api/distill/status?user=${encodeURIComponent(user)}`
             + `&task_id=${encodeURIComponent(taskId)}`);
-        const done = ["completed", "failed", "cancelled"].includes(data.status);
-        el("distillProgress").innerHTML = distillProgressHtml(data.status, data);
-        if (!done) return;
+        const finished = ["completed", "failed", "cancelled"].includes(data.status);
+        el("distillProgress").innerHTML = distillProgressHtml(data.status, data,
+            distillState.seg, done, total);
+
+        if (!finished) return;
         clearInterval(distillState.timer);
         distillState.timer = null;
+        distillState.taskId = null;
+
+        const res = data.result || {};
+        distillDone = done + 1;
         if (data.status === "completed") {
-            const res = data.result || {};
             const adds = (res.adds || []).length;
             const updates = (res.updates || []).length;
-            setStatus(`提炼完成：新增 ${adds} 篇、更新 ${updates} 篇`, "ok");
-            saveDistillHistory({
-                at: new Date().toISOString(), user, target: distillState.target,
-                status: "completed", adds: adds, updates: updates,
-                taskId,
-                seconds: data.processing_seconds || null,
-                uris: {
-                    adds: res.adds || [],
-                    updates: res.updates || [],
-                    deletes: res.deletes || [],
-                },
-            });
+            if (total === 1) {
+                setStatus(`提炼完成：新增 ${adds} 篇、更新 ${updates} 篇`, "ok");
+            } else {
+                setStatus(`第 ${distillDone}/${total} 段完成（新增 ${adds}、更新 ${updates}）`, "ok");
+            }
         } else {
-            setStatus(`提炼失败：${data.error || "未知原因"}`, "err");
-            saveDistillHistory({
-                at: new Date().toISOString(), user, target: distillState.target,
-                status: "failed", error: data.error || "未知原因",
-                taskId, seconds: data.processing_seconds || null,
-            });
+            const reason = data.friendly_error || data.error || "未知原因";
+            distillSegFailures.push(`第 ${distillDone}/${total} 段：${reason}`);
+            if (total === 1) setStatus(`提炼失败：${reason}`, "err");
         }
-        distillState.taskId = null;
         renderDistillHistory();
-        const btn = el("distillStart");
-        if (btn) { btn.disabled = false; btn.textContent = "开始提炼"; }
+
+        // 还有下一段就继续
+        if (distillQueue.length) {
+            await runNextSegment(me, category);
+        } else {
+            const button = el("distillStart");
+            if (button) { button.disabled = false; button.textContent = "开始提炼"; }
+            if (distillSegFailures.length) finishAllSegments();
+        }
     } catch (error) {
         clearInterval(distillState.timer);
         distillState.timer = null;
         el("distillProgress").innerHTML = `<div class="notice err">查询进度失败：${esc(error.message)}</div>`;
+        const button = el("distillStart");
+        if (button) { button.disabled = false; button.textContent = "开始提炼"; }
     }
 }
 
-function distillProgressHtml(status, data) {
+function distillProgressHtml(status, data, seg, doneCount, totalCount) {
+    const segLabel = (totalCount || 1) > 1
+        ? `<span class="badge mute">第 ${(doneCount || 0) + 1}/${totalCount} 段</span>`
+        : "";
+    const segNote = (totalCount || 1) > 1 && seg && seg.count
+        ? `<div class="hint">本段 ${seg.count} 篇；分段执行期间请勿关闭页面</div>` : "";
     if (status === "pending" && !data) {
         return `<div class="panel"><div class="panel-head">
             <span class="panel-title">执行中</span>
+            ${segLabel}
             <span class="badge warn">排队中</span>
-        </div><div class="panel-note">已提交，等待 OpenViking 开始处理…</div></div>`;
+        </div><div class="panel-note">已提交，等待 OpenViking 开始处理…${segNote}</div></div>`;
     }
     const map = {
         pending: ["排队中", "warn"], running: ["执行中", "warn"],
@@ -313,6 +372,7 @@ function distillProgressHtml(status, data) {
     return `<div class="panel">
         <div class="panel-head">
             <span class="panel-title">执行状态</span>
+            ${segLabel}
             <span class="badge ${cls}">${esc(label)}</span>
             <span class="hint">${esc(secs)}</span>
         </div>

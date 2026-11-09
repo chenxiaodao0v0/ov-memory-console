@@ -22,7 +22,10 @@ from ovclient import OVClient, OVError, audit
 HTTP_BAD_REQUEST = 400
 
 DISTILL_CATEGORIES = ("experiences", "cases", "events", "entities", "preferences")
-DISTILL_SAFE_FILE_LIMIT = 120
+# 不再拦截，只用于分段：单段超过这个规模就切成多段依次跑
+DISTILL_CHUNK_SIZE = 120
+# 指令里最多列多少个文件名（避免指令过长）
+DISTILL_INSTRUCTION_FILE_CAP = 200
 TZ = timezone(timedelta(hours=8))
 
 # 时间窗预设：键 -> 天数（None 表示不限）
@@ -109,7 +112,29 @@ def count_by_category(client: OVClient, user: str) -> dict[str, Any]:
         counts[category] = n
         total += n
     return {"user": user, "counts": counts, "total": total,
-            "safe_limit": DISTILL_SAFE_FILE_LIMIT}
+            "chunk_size": DISTILL_CHUNK_SIZE}
+
+
+def build_segments(files: list[dict[str, Any]], chunk: int = DISTILL_CHUNK_SIZE) -> list[dict[str, Any]]:
+    """按修改时间升序把文件切成若干段，每段给一个时间区间。
+
+    OpenViking 的 memory 模式一次处理太多文件会耗尽模型迭代预算而失败
+    （实测 664 篇必挂）。与其拦着不让跑，不如切成多段依次提炼。
+    """
+    if len(files) <= chunk:
+        return []
+    ordered = sorted(files, key=lambda f: str(f.get("mod_time") or ""))
+    segments: list[dict[str, Any]] = []
+    for start in range(0, len(ordered), chunk):
+        part = ordered[start:start + chunk]
+        stamps = [str(f.get("mod_time") or "") for f in part if f.get("mod_time")]
+        segments.append({
+            "index": len(segments) + 1,
+            "count": len(part),
+            "since": min(stamps) if stamps else None,
+            "until": max(stamps) if stamps else None,
+        })
+    return segments
 
 
 def route_distill_preview(client: OVClient, query: dict[str, list[str]],
@@ -151,6 +176,7 @@ def route_distill_preview(client: OVClient, query: dict[str, list[str]],
                     "message": exc.message, "excluded": excluded}
         files = filter_by_window(files, since_dt, until_dt)
         selected = len(files)
+        segments = build_segments(files)
         data_extra = {"baseline": baseline_info, "excluded": excluded}
     else:
         since_dt, until_dt, label = resolve_window(
@@ -166,7 +192,9 @@ def route_distill_preview(client: OVClient, query: dict[str, list[str]],
         "since": since_dt.isoformat(timespec="minutes") if since_dt else None,
         "until": until_dt.isoformat(timespec="minutes") if until_dt else None,
         "selected": selected,
-        "over_limit": selected > DISTILL_SAFE_FILE_LIMIT,
+        "chunk_size": DISTILL_CHUNK_SIZE,
+        "segments": segments if category else [],
+        "over_limit": False,
         "need_baseline": False,
     }
 
@@ -203,17 +231,18 @@ def route_distill(client: OVClient, query: dict[str, list[str]],
     files = filter_by_window(all_files, since_dt, until_dt)
     if not files:
         raise OVError(HTTP_BAD_REQUEST, f"{label}内没有 {category} 记忆，请放宽时间范围。")
-    if len(files) > DISTILL_SAFE_FILE_LIMIT:
-        raise OVError(
-            HTTP_BAD_REQUEST,
-            f"{label}内有 {len(files)} 篇 {category}，超过单次上限 {DISTILL_SAFE_FILE_LIMIT} 篇。"
-            "请缩短时间范围后重试。",
-        )
+    # 不再按条数拦截：超量交给分段处理（前端按 segments 依次调用）
 
     target = f"viking://user/{user}/memories/{category}"
     base_instruction = str(payload.get("instruction") or "").strip()
     # 把时间约束写进指令：物理上仍在原目录，靠指令引导模型聚焦
-    scope_hint = f"本次只整合 {label}内（{len(files)} 篇）的记忆条目，其余未在范围内或更早的条目保持原样，不要改动。"
+    names = [str(f.get("uri") or "").split("/")[-1] for f in files][:DISTILL_INSTRUCTION_FILE_CAP]
+    listed = "\n".join(f"- {n}" for n in names)
+    more = "" if len(files) <= DISTILL_INSTRUCTION_FILE_CAP else f"\n（其余 {len(files) - DISTILL_INSTRUCTION_FILE_CAP} 个略）"
+    scope_hint = (
+        f"本次只整合 {label}内这 {len(files)} 个文件，其余文件不要读取、不要修改：\n"
+        f"{listed}{more}"
+    )
     instruction = f"{base_instruction}\n\n{scope_hint}" if base_instruction else scope_hint
 
     if store is not None:
@@ -235,6 +264,21 @@ def route_distill(client: OVClient, query: dict[str, list[str]],
                                     "window": window, "files": len(files), "task_id": task_id})
     return {"target": target, "category": category, "window": window,
             "window_label": label, "file_count": len(files), **accepted}
+
+
+def explain_error(raw: str | None) -> str | None:
+    """把 OpenViking 的内部错误翻成用户能照做的提示。"""
+    if not raw:
+        return None
+    text = str(raw)
+    if "parse_error" in text or "could not be parsed as operations" in text:
+        return ("本次记忆条目太多，模型没能在限定轮次内完成整理。"
+                "建议减少范围后重试：选更短的时间范围、换更小的分类，或等待系统分段处理。")
+    if "no context record" in text:
+        return "目录索引尚未就绪，请稍后重试。"
+    if "lock acquire timed out" in text or "ResourceBusyError" in text:
+        return "服务端正忙（路径锁冲突），请稍后重试。"
+    return text
 
 
 def route_distill_status(client: OVClient, query: dict[str, list[str]],
@@ -268,6 +312,7 @@ def route_distill_status(client: OVClient, query: dict[str, list[str]],
         "stage": task.get("stage"),
         "processing_seconds": task.get("processing_seconds"),
         "error": error,
+        "friendly_error": explain_error(error),
         "result": result,
     }
 
