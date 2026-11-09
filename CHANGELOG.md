@@ -8,6 +8,20 @@
 
 ---
 
+## 0.3.1 — 2026-11-09
+
+### 修复
+
+- **前端改动不生效**：静态文件没有缓存控制，浏览器会继续用旧 JS/CSS，
+  表现为「代码已改但界面没变」。现在两层保证：
+  - 静态响应加 `Cache-Control: no-store, must-revalidate`
+  - 首页资源 URL 带版本串 `?v=<VERSION>`，发版后必然重新拉取
+- **登录页卡在「加载中」**：`identity.js` 在 `app.js` 之前加载，末尾却调用
+  `el("userChip").onclick`，此时 `el()` 未定义而抛错，导致 `renderLogin()` 从未执行。
+  改为顶层只做 `loadIdentity()`，DOM 绑定移入 `app.js` 启动块
+
+---
+
 ## 0.3.0 — 2026-11-09
 
 ### 新增

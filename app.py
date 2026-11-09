@@ -551,7 +551,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         query = urllib.parse.parse_qs(parsed.query)
         if method == "GET" and parsed.path in ("/", "/index.html"):
-            self._send_file(WEB_DIR / "index.html", "text/html; charset=utf-8")
+            self._send_index()
             return
         if method == "GET" and self._send_static(parsed.path):
             return
@@ -602,6 +602,26 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _send_index(self) -> None:
+        """返回 index.html，并把资源版本占位符换成真实版本。
+
+        资源 URL 带 ?v=<版本>：发版后浏览器必然重新拉取，
+        不用再让人 Ctrl+F5。
+        """
+        index = WEB_DIR / "index.html"
+        if not index.exists():
+            self._send_json(HTTP_NOT_FOUND, {"error": "缺少前端首页 index.html"})
+            return
+        version = read_version()["version"]
+        html = index.read_text(encoding="utf-8").replace("__ASSET_V__", version)
+        data = html.encode("utf-8")
+        self.send_response(HTTP_OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store, must-revalidate")
+        self.end_headers()
+        self.wfile.write(data)
+
     def _send_file(self, path: Path, content_type: str) -> None:
         if not path.exists():
             self._send_json(HTTP_NOT_FOUND, {"error": f"缺少前端文件 {path.name}"})
@@ -610,6 +630,11 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         self.send_response(HTTP_OK)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
+        # 无构建步骤，前端改动必须立即生效；否则浏览器会拿旧 JS，
+        # 出现「改了没反应、要 Ctrl+F5」的假故障。
+        self.send_header("Cache-Control", "no-store, must-revalidate")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
         self.end_headers()
         self.wfile.write(data)
 
