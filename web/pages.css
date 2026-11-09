@@ -460,3 +460,37 @@
     background: var(--bg-subtle);
 }
 .board.is-missing .board-folder { color: var(--text-2); }
+
+/* ---------- 提炼页 ---------- */
+.distill-form { display: flex; flex-direction: column; gap: 4px; margin: 14px 0 4px; }
+.distill-form .field { margin-bottom: 10px; }
+.distill-form .field-control select,
+.distill-form .field-control input[type="text"] { width: 100%; }
+.distill-warn { margin-top: 14px; margin-bottom: 0; display: block; }
+.distill-block { margin-top: 10px; }
+.distill-block-title {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--text-2);
+    margin-bottom: 4px;
+}
+
+/* 提炼页：指令预设与必填标记 */
+.preset-row { display: flex; flex-wrap: wrap; gap: 6px; margin: -2px 0 10px; }
+.chip-btn {
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    cursor: pointer;
+    font-size: var(--fs-sm);
+}
+.chip-btn:hover { border-color: var(--brand); color: var(--brand); }
+.chip-btn.is-picked {
+    border-color: var(--brand);
+    background: var(--brand-light);
+    color: var(--brand);
+}
+.field-label .req {
+    margin-left: 4px;
+    font-size: var(--fs-xs);
+    color: var(--warning);
+}

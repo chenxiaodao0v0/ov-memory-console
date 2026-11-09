@@ -319,6 +319,25 @@ class OVClient(AclOpsMixin):
         nodes = (payload or {}).get("result")
         return nodes if isinstance(nodes, list) else []
 
+    # ---- 记忆提炼（OpenViking 原生 memory 模式编译）----
+
+    def compile_memory(self, key: str, to: str, instruction: str | None = None) -> dict[str, Any]:
+        """对记忆目录做原地提炼（`compile --skill memory`）。
+
+        实测：OpenViking 用自身的 ExtractLoop + MemoryUpdater 整合目录内经验，
+        模型会自行 ls/search/read 后产出 add/update/delete。
+        限制：`to` 必须落在 `viking://user/<id>/memories/**`，resources 会被拒绝。
+        会修改用户私有记忆，调用方必须先确认。
+        """
+        body: dict[str, Any] = {"to": raw_uri(to), "skill": "memory"}
+        if instruction:
+            body["instruction"] = instruction
+        return self._request("POST", "/api/v1/compile", key, body=body) or {}
+
+    def get_task(self, key: str, task_id: str) -> dict[str, Any]:
+        """查异步任务（compile/reindex 等）状态与结果。"""
+        return self._request("GET", f"/api/v1/tasks/{task_id}", key) or {}
+
     def reindex(self, key: str, uri: str, mode: str = "semantic_and_vectors", wait: bool = False) -> dict[str, Any]:
         """重建索引，让 ACL 变更同步到检索层。
 

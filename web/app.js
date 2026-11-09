@@ -49,6 +49,7 @@ function baseName(uri) {
 
 const TAB_META = {
     memory: { title: "记忆库", subtitle: "" },
+    distill: { title: "提炼", subtitle: "把零散经验整合成更完整的结构化文档" },
     shares: { title: "共享清单", subtitle: "查看、对账与撤销已共享的记忆" },
     teams: { title: "团队", subtitle: "创建团队、管理成员与团队内共享" },
     acl: { title: "权限", subtitle: "设置每个目录谁能查看与使用" },

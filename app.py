@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ovclient import OVClient, OVError, audit, load_config, tail_audit
+from distill import (route_distill, route_distill_preview,
+                     route_distill_status)
 from share import ShareService, ShareStore
 from teams import TeamService, TeamStore
 
@@ -515,6 +517,9 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/acl/boards"): route_acl_boards,
     ("POST", "/api/acl/prepare"): route_acl_prepare,
     ("GET", "/api/preflight"): route_preflight,
+    ("GET", "/api/distill/preview"): route_distill_preview,
+    ("POST", "/api/distill"): route_distill,
+    ("GET", "/api/distill/status"): route_distill_status,
     ("POST", "/api/resync"): route_resync,
     ("POST", "/api/share/acl"): route_share_acl,
     ("GET", "/api/audit"): route_audit,
