@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import uuid
 from dataclasses import dataclass
@@ -40,11 +41,22 @@ CREATE TABLE IF NOT EXISTS distill_runs (
   deletes      INTEGER NOT NULL DEFAULT 0,
   error        TEXT,
   instruction  TEXT,
+  output_uris  TEXT,
   created_at   TEXT NOT NULL,
   finished_at  TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_distill_user ON distill_runs(user_id, created_at DESC);
 """
+
+
+def _split_uris(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    return [str(x) for x in data] if isinstance(data, list) else []
 
 
 def utc_now() -> str:
@@ -66,6 +78,7 @@ class DistillRun:
     deletes: int
     error: str | None
     instruction: str | None
+    output_uris: str | None
     created_at: str
     finished_at: str | None
 
@@ -76,6 +89,7 @@ class DistillRun:
             "task_id": self.task_id, "status": self.status,
             "adds": self.adds, "updates": self.updates, "deletes": self.deletes,
             "error": self.error, "instruction": self.instruction,
+            "output_uris": _split_uris(self.output_uris),
             "created_at": self.created_at, "finished_at": self.finished_at,
         }
 
@@ -86,6 +100,9 @@ class DistillStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(distill_runs)").fetchall()}
+            if "output_uris" not in cols:
+                conn.execute("ALTER TABLE distill_runs ADD COLUMN output_uris TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10)
@@ -99,7 +116,8 @@ class DistillStore:
             run_id=uuid.uuid4().hex, user_id=user_id, category=category,
             since=since, until=until, file_count=file_count, task_id=task_id,
             status=STATUS_PENDING, adds=0, updates=0, deletes=0,
-            error=None, instruction=instruction, created_at=utc_now(), finished_at=None,
+            error=None, instruction=instruction, output_uris=None,
+            created_at=utc_now(), finished_at=None,
         )
         with self._connect() as conn:
             conn.execute(
@@ -112,12 +130,15 @@ class DistillStore:
         return run
 
     def finish(self, run_id: str, *, status: str, adds: int = 0, updates: int = 0,
-               deletes: int = 0, error: str | None = None) -> None:
+               deletes: int = 0, error: str | None = None,
+               output_uris: list[str] | None = None) -> None:
         with self._connect() as conn:
             conn.execute(
                 "UPDATE distill_runs SET status=?, adds=?, updates=?, deletes=?, error=?,"
-                " finished_at=? WHERE run_id=?",
-                (status, adds, updates, deletes, (error or None), utc_now(), run_id),
+                " output_uris=?, finished_at=? WHERE run_id=?",
+                (status, adds, updates, deletes, (error or None),
+                 json.dumps(output_uris or [], ensure_ascii=False) if output_uris else None,
+                 utc_now(), run_id),
             )
 
     def get(self, run_id: str) -> DistillRun | None:
@@ -156,6 +177,33 @@ class DistillStore:
             ).fetchone()
         return self._row_to_run(row) if row else None
 
+    def last_completed(self, user_id: str, category: str) -> "DistillRun | None":
+        """最近一次「真正产出过」的提炼，作为增量基线。
+
+        必须要求 adds+updates>0：某次跑了但没产出（模型判断无需整合）时，
+        若把它的时间当作新基线，那批记忆就永远不会再被提炼。
+        """
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM distill_runs WHERE user_id=? AND category=? AND status=?"
+                " AND (adds + updates) > 0 ORDER BY created_at DESC LIMIT 1",
+                (user_id, category, STATUS_COMPLETED),
+            ).fetchone()
+        return self._row_to_run(row) if row else None
+
+    def all_output_uris(self, user_id: str, category: str) -> set[str]:
+        """历史上所有产出的 URI，增量提炼时要排除它们（否则会把自己的产物当新记忆）。"""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT output_uris FROM distill_runs WHERE user_id=? AND category=?"
+                " AND output_uris IS NOT NULL",
+                (user_id, category),
+            ).fetchall()
+        out: set[str] = set()
+        for row in rows:
+            out.update(_split_uris(row[0]))
+        return out
+
     @staticmethod
     def _row_to_run(row: sqlite3.Row) -> DistillRun:
         return DistillRun(
@@ -164,5 +212,6 @@ class DistillStore:
             task_id=row["task_id"], status=row["status"],
             adds=row["adds"], updates=row["updates"], deletes=row["deletes"],
             error=row["error"], instruction=row["instruction"],
+            output_uris=row["output_uris"],
             created_at=row["created_at"], finished_at=row["finished_at"],
         )

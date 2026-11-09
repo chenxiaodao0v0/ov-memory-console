@@ -16,6 +16,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from distill_store import _split_uris as _split
 from ovclient import OVClient, OVError, audit
 
 HTTP_BAD_REQUEST = 400
@@ -25,7 +26,8 @@ DISTILL_SAFE_FILE_LIMIT = 120
 TZ = timezone(timedelta(hours=8))
 
 # 时间窗预设：键 -> 天数（None 表示不限）
-DISTILL_WINDOWS = {"all": None, "today": 1, "3d": 3, "7d": 7, "30d": 30, "custom": None}
+DISTILL_WINDOWS = {"all": None, "today": 1, "3d": 3, "7d": 7, "30d": 30, "custom": None,
+                    "incremental": None}
 
 
 def _require(value: str, field_name: str) -> str:
@@ -45,9 +47,17 @@ def _parse_iso(text: str | None) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=TZ)
 
 
-def resolve_window(window: str, since: str | None, until: str | None) -> tuple[datetime | None, datetime | None, str]:
-    """把窗口选项解析成起止时间。返回 (since_dt, until_dt, 标签)。"""
+def resolve_window(window: str, since: str | None, until: str | None,
+                   baseline: datetime | None = None) -> tuple[datetime | None, datetime | None, str]:
+    """把窗口选项解析成起止时间。返回 (since_dt, until_dt, 标签)。
+
+    incremental 需要调用方先查到基线时间并传入 baseline。
+    """
     now = datetime.now(TZ)
+    if window == "incremental":
+        if baseline is None:
+            raise OVError(HTTP_BAD_REQUEST, "还没有成功的提炼记录，无法增量。请先选一个时间范围跑一次。")
+        return baseline, None, f"增量（{baseline.strftime('%m-%d %H:%M')} 之后）"
     if window == "custom":
         return _parse_iso(since), _parse_iso(until), "自定义"
     days = DISTILL_WINDOWS.get(window)
@@ -112,16 +122,44 @@ def route_distill_preview(client: OVClient, query: dict[str, list[str]],
     data = count_by_category(client, user)
     category = (query.get("category") or [""])[0] or None
     window = (query.get("window") or ["today"])[0]
-    since_dt, until_dt, label = resolve_window(
-        window, (query.get("since") or [None])[0], (query.get("until") or [None])[0])
+    store = getattr(client, "distill_store", None)
+    baseline = None
+    baseline_info = None
+    if window == "incremental" and store is not None and category:
+        last = store.last_completed(user, category)
+        if last is not None:
+            baseline = _parse_iso(last.finished_at or last.created_at)
+            baseline_info = {"at": last.finished_at or last.created_at,
+                             "outputs": len(_split(last.output_uris))}
 
     selected = 0
+    excluded = 0
     if category and category in DISTILL_CATEGORIES:
-        files = filter_by_window(list_category_files(client, user, category), since_dt, until_dt)
+        files = list_category_files(client, user, category)
+        if window == "incremental" and store is not None:
+            produced = store.all_output_uris(user, category)
+            kept = [f for f in files if f.get("uri") not in produced]
+            excluded = len(files) - len(kept)
+            files = kept
+        try:
+            since_dt, until_dt, label = resolve_window(
+                window, (query.get("since") or [None])[0], (query.get("until") or [None])[0], baseline)
+        except OVError as exc:
+            return {**data, "category": category, "window": window,
+                    "window_label": "增量", "selected": 0, "over_limit": False,
+                    "need_baseline": True, "baseline": None,
+                    "message": exc.message, "excluded": excluded}
+        files = filter_by_window(files, since_dt, until_dt)
         selected = len(files)
+        data_extra = {"baseline": baseline_info, "excluded": excluded}
+    else:
+        since_dt, until_dt, label = resolve_window(
+            window, (query.get("since") or [None])[0], (query.get("until") or [None])[0], baseline)
+        data_extra = {}
 
     return {
         **data,
+        **data_extra,
         "category": category,
         "window": window,
         "window_label": label,
@@ -129,6 +167,7 @@ def route_distill_preview(client: OVClient, query: dict[str, list[str]],
         "until": until_dt.isoformat(timespec="minutes") if until_dt else None,
         "selected": selected,
         "over_limit": selected > DISTILL_SAFE_FILE_LIMIT,
+        "need_baseline": False,
     }
 
 
@@ -146,10 +185,22 @@ def route_distill(client: OVClient, query: dict[str, list[str]],
         raise OVError(HTTP_BAD_REQUEST, f"category 必须是 {DISTILL_CATEGORIES} 之一")
 
     window = str(payload.get("window") or "today")
-    since_dt, until_dt, label = resolve_window(
-        window, payload.get("since"), payload.get("until"))
+    store = getattr(client, "distill_store", None)
+    baseline = None
+    if window == "incremental":
+        last = store.last_completed(user, category) if store is not None else None
+        if last is None:
+            raise OVError(HTTP_BAD_REQUEST, "还没有成功的提炼记录，无法增量。请先选一个时间范围跑一次。")
+        baseline = _parse_iso(last.finished_at or last.created_at)
 
-    files = filter_by_window(list_category_files(client, user, category), since_dt, until_dt)
+    since_dt, until_dt, label = resolve_window(
+        window, payload.get("since"), payload.get("until"), baseline)
+
+    all_files = list_category_files(client, user, category)
+    if store is not None:
+        produced = store.all_output_uris(user, category)
+        all_files = [f for f in all_files if f.get("uri") not in produced]
+    files = filter_by_window(all_files, since_dt, until_dt)
     if not files:
         raise OVError(HTTP_BAD_REQUEST, f"{label}内没有 {category} 记忆，请放宽时间范围。")
     if len(files) > DISTILL_SAFE_FILE_LIMIT:
@@ -165,7 +216,6 @@ def route_distill(client: OVClient, query: dict[str, list[str]],
     scope_hint = f"本次只整合 {label}内（{len(files)} 篇）的记忆条目，其余未在范围内或更早的条目保持原样，不要改动。"
     instruction = f"{base_instruction}\n\n{scope_hint}" if base_instruction else scope_hint
 
-    store = getattr(client, "distill_store", None)
     if store is not None:
         existing = store.last_run_within(user, category, minutes=10)
         if existing is not None:
@@ -208,6 +258,7 @@ def route_distill_status(client: OVClient, query: dict[str, list[str]],
                 updates=len(result.get("updates") or []),
                 deletes=len(result.get("deletes") or []),
                 error=error,
+                output_uris=[*(result.get("adds") or []), *(result.get("updates") or [])],
             )
 
     return {

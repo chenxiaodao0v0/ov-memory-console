@@ -16,6 +16,7 @@ const DISTILL_CATEGORIES = [
 ];
 
 const DISTILL_WINDOWS = [
+    { value: "incremental", label: "增量（自上次提炼）" },
     { value: "today", label: "今天" },
     { value: "3d", label: "最近 3 天" },
     { value: "7d", label: "最近 7 天" },
@@ -39,7 +40,7 @@ async function renderDistillPage() {
     const options = DISTILL_CATEGORIES.map((c) =>
         `<option value="${c.value}">${esc(c.label)}</option>`).join("");
     const windowOptions = DISTILL_WINDOWS.map((w) =>
-        `<option value="${w.value}"${w.value === "today" ? " selected" : ""}>${esc(w.label)}</option>`).join("");
+        `<option value="${w.value}"${w.value === "incremental" ? " selected" : ""}>${esc(w.label)}</option>`).join("");
     renderPage("distill", `
         <div class="panel">
             <div class="panel-head">
@@ -174,10 +175,20 @@ async function loadDistillPreview(me) {
         const selected = data.selected ?? 0;
         const over = data.over_limit;
         if (box) {
-            box.className = over ? "distill-scope is-over" : "distill-scope";
-            box.innerHTML = over
-                ? `<b>${data.window_label}内有 ${selected} 篇</b>，超过单次上限 ${data.safe_limit} 篇。请缩短时间范围。`
-                : `<b>将处理 ${selected} 篇</b>（${esc(data.window_label)}，上限 ${data.safe_limit} 篇）`;
+            if (data.need_baseline) {
+                box.className = "distill-scope is-over";
+                box.innerHTML = esc(data.message || "还没有成功的提炼记录，无法增量。");
+            } else if (over) {
+                box.className = "distill-scope is-over";
+                box.innerHTML = `<b>${esc(data.window_label)}有 ${selected} 篇</b>，超过单次上限 ${data.safe_limit} 篇。请缩短时间范围。`;
+            } else {
+                box.className = "distill-scope";
+                const extra = data.baseline
+                    ? `<div class="hint">上次提炼：${esc(String(data.baseline.at).slice(0, 16).replace("T", " "))}`
+                      + `（产出 ${data.baseline.outputs} 篇，本次已排除）</div>`
+                    : "";
+                box.innerHTML = `<b>将处理 ${selected} 篇</b>（${esc(data.window_label)}，上限 ${data.safe_limit} 篇）${extra}`;
+            }
         }
         const btn = el("distillStart");
         if (btn) btn.disabled = over || selected === 0;
@@ -396,12 +407,45 @@ async function toggleDistillRecord(runId, head) {
             run.finished_at ? `完成：${new Date(run.finished_at).toLocaleString("zh-CN")}` : "",
             run.error ? `错误：${run.error}` : "",
         ].filter(Boolean);
+        const outputs = run.output_uris || [];
         body.innerHTML = `<div class="distill-detail-empty">
             ${lines.map((x) => `<div>${esc(x)}</div>`).join("")}
             ${run.instruction ? `<div class="hint" style="margin-top:6px">指令：${esc(run.instruction)}</div>` : ""}
-        </div>`;
+        </div>
+        ${outputs.length ? `<div class="distill-detail-group">
+            <div class="distill-detail-title">本次产出 ${outputs.length} 篇（点开看正文）</div>
+            ${outputs.map((uri) => `<button class="distill-file" data-uri="${esc(uri)}">
+                <span class="distill-file-name">${esc(uri.split("/").pop())}</span>
+                <span class="distill-file-hint">查看</span>
+            </button>`).join("")}
+        </div><div class="distill-preview" hidden></div>` : ""}`;
+        body.querySelectorAll("[data-uri]").forEach((btn) => {
+            btn.onclick = () => previewRunOutput(run, btn.dataset.uri, btn, body.querySelector(".distill-preview"));
+        });
     } catch (error) {
         body.innerHTML = `<div class="hint">读取失败：${esc(error.message)}</div>`;
+    }
+}
+
+/** 预览某次提炼的产出文件正文 */
+async function previewRunOutput(run, uri, button, box) {
+    if (!box) return;
+    box.hidden = false;
+    box.innerHTML = '<div class="hint">读取中…</div>';
+    box.parentElement.querySelectorAll(".distill-file.is-picked")
+        .forEach((b) => b.classList.remove("is-picked"));
+    button.classList.add("is-picked");
+    try {
+        const data = await api(`/api/content?user=${encodeURIComponent(run.user_id)}&uri=${encodeURIComponent(uri)}`);
+        box.innerHTML = `<div class="distill-preview-head">
+                <span>${esc(uri.split("/").pop())}</span>
+                <button class="btn btn-sm" data-close="1">收起</button>
+            </div>
+            <pre class="distill-preview-body">${esc(data.content || "")}</pre>`;
+        const close = box.querySelector("[data-close]");
+        if (close) close.onclick = () => { box.hidden = true; };
+    } catch (error) {
+        box.innerHTML = `<div class="notice err">读取失败：${esc(error.message)}</div>`;
     }
 }
 
