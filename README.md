@@ -110,3 +110,20 @@ synced_by: ov-memory-console
 - 只在管理员机器上运行，且 `audit.log` 保留；
 - 读取范围按需缩小（`config.json` 的 `categories`）；
 - 若只想要团队召回、不需要扫私人记忆，改走 TeamAI 事实源同步链路更干净。
+
+## 版本管理
+
+版本号写在 `VERSION`，变更记录在 `CHANGELOG.md`，界面底栏显示 `v<版本> · <commit>`。
+
+```powershell
+git log --oneline          # 看历史
+git tag                    # 看发布点
+
+.\release.ps1 0.2.1 "修复 xxx"   # 升版本 + 提交 + 打 tag
+```
+
+版本规则：主版本 = 破坏性变更（接口/表结构），次版本 = 新增功能，修订号 = 修复与微调。
+
+**密钥不进仓库**：`config*.json` 的 `root_key` 一律留空，真实密钥走环境变量
+（`OV_LOCAL_ROOT_KEY` / `OV_COMPANY_ROOT_KEY`）。`shares*.db`、`audit*.log`、`__pycache__/`
+已在 `.gitignore` 中排除。
