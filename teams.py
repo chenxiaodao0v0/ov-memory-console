@@ -378,8 +378,13 @@ class TeamService:
         return {"rows": rows}
 
     def target_uri_for(self, team_id: str, owner_user_id: str, category: str, slug: str) -> str:
-        """共享到团队时的落点：team-memory/<team>/<owner>/<category>/<name>.md"""
+        """共享到团队时的落点：team-memory/<team>/<owner>/<category>/<name>.md
+
+        必须校验成员资格：若把某个成员的记忆共享到他不在的团队，
+        等于绕开本人同意把内容开放给该团队，属于越权。
+        """
         team = self._require(team_id)
+        # 成员资格由 ShareService.share() 统一校验（入口处一次，避免重复读库）
         return f"{self.member_uri(team.slug, owner_user_id)}/{category}/{slug}.md"
 
     def _require(self, team_id: str) -> Team:

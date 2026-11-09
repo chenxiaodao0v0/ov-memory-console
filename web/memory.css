@@ -34,7 +34,8 @@
 .col-toolbar {
     display: flex;
     align-items: center;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 6px;
     padding: 6px 12px;
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
@@ -96,9 +97,12 @@
 .mem-row {
     position: relative;
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 8px;
-    padding: 7px 12px;
+    /* 固定行高：文件名单行省略，徽章与标签不会把行撑高，
+       避免列表高度参差 */
+    height: 52px;
+    padding: 0 12px;
     cursor: pointer;
 }
 .mem-row + .mem-row::after {
@@ -224,7 +228,8 @@
     display: inline-flex;
     align-items: center;
     margin-left: 6px;
-    padding: 1px 7px;
+    height: 16px;
+    padding: 0 7px;
     border-radius: 9px;
     background: var(--success);
     color: #fff;
@@ -305,3 +310,27 @@
 .scope-menu-item:hover { background: var(--bg-hover); }
 .scope-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scope-menu-sub { font-size: var(--fs-xs); color: var(--text-3); }
+
+/* 工具栏下拉：按容器宽度均分，避免原生宽度把工具栏撑变形 */
+.col-toolbar .select-sm {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+}
+.col-toolbar .hint {
+    flex: 1 0 100%;
+    margin-left: 0;
+}
+
+/* 记忆条目：文件名单行省略，状态标签右对齐 */
+.mem-name {
+    word-break: normal;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.mem-row > .pill,
+.mem-row > .pill-group {
+    margin-left: auto;
+    align-self: center;
+}

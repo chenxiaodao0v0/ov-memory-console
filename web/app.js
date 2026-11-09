@@ -10,6 +10,7 @@ const state = {
     selected: new Set(),
     config: null,
     tab: "memory",
+    teamOptions: [],
 };
 
 const PAGES = {};   // tab -> async render()
@@ -199,6 +200,7 @@ async function selectUser(userId) {
         const data = await api(`/api/memories?user=${encodeURIComponent(userId)}`
             + `&category=${encodeURIComponent(category)}${teamParam}${shareParam}`);
         state.memories = data.memories || [];
+        state.teamOptions = data.team_options || [];
         el("linkHint").textContent = category === "cases" ? "共享 case 会带上关联经验" : "";
         renderMemories();
     } catch (error) {
@@ -220,7 +222,7 @@ function renderMemories() {
         return `<div class="mem-row${distillKind ? " " + distillKind : ""}" data-uri="${esc(m.uri)}">
             <input type="checkbox" data-check="${esc(m.uri)}">
             <div class="mem-main">
-                <div class="mem-name">${esc(baseName(m.uri))}${distillAdded.has(m.uri) ? '<span class="distill-badge" title="记忆提炼新生成的整合文档">◆ 提炼产出</span>' : distillUpdated.has(m.uri) ? '<span class="distill-badge is-rewritten" title="原始记忆被提炼过程改写">◇ 提炼改写</span>' : ""}</div>
+                <div class="mem-name" title="${esc(baseName(m.uri))}">${esc(baseName(m.uri))}${distillAdded.has(m.uri) ? '<span class="distill-badge" title="记忆提炼新生成的整合文档">◆ 提炼产出</span>' : distillUpdated.has(m.uri) ? '<span class="distill-badge is-rewritten" title="原始记忆被提炼过程改写">◇ 提炼改写</span>' : ""}</div>
                 <div class="mem-meta">${esc(m.category)}${stamp ? " · " + esc(stamp) : ""}</div>
             </div>
             ${scopePillsHtml(m)}

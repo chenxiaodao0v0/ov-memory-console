@@ -72,7 +72,10 @@ def route_memories(client: OVClient, query: dict[str, list[str]],
     memories = client.list_memories(user, category)
 
     grouped = client.share_service.store.all_active(user)
-    team_names = {t["team_id"]: t["name"] for t in client.team_service.list_teams(None)}
+    all_teams = client.team_service.list_teams(None)
+    team_names = {t["team_id"]: t["name"] for t in all_teams}
+    # 只能把某人的记忆共享到「他本人所在」的团队，菜单据此过滤
+    member_teams = client.team_service.list_teams(user)
 
     for item in memories:
         scopes = build_scopes(grouped.get(item["uri"]) or [], team_names)
@@ -103,4 +106,8 @@ def route_memories(client: OVClient, query: dict[str, list[str]],
         "share": share_filter,
         "memories": memories,
         "shared_count": sum(1 for item in memories if item["shared"]),
+        "team_options": [
+            {"team_id": t["team_id"], "name": t["name"], "member_count": t["member_count"]}
+            for t in member_teams
+        ],
     }

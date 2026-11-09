@@ -4,9 +4,13 @@
  * 列表里用一组 pill 表示，点任意 pill 弹出空间菜单，可一次勾选多个空间。
  */
 
-/** 当前成员参与的团队（用于菜单选项） */
+/** 菜单选项：全员区 + 该成员「本人所在」的团队
+ *
+ * 只列他所在的团队——把某人的记忆共享到他不在的团队属于越权，
+ * 后端也会拒绝。
+ */
 function scopeChoices() {
-    const teams = (typeof teamState !== "undefined" && teamState.teams) ? teamState.teams : [];
+    const teams = state.teamOptions || [];
     return [
         { kind: "all", key: "all", label: "全员共享区" },
         ...teams.map((t) => ({
@@ -63,6 +67,9 @@ async function openScopeMenu(anchor, memory) {
                 ${c.sub ? `<span class="scope-menu-sub">${esc(c.sub)}</span>` : ""}
             </label>`).join("");
 
+    if (!(state.teamOptions || []).length) {
+        box.innerHTML += `<div class="scope-menu-note">${esc(state.user)} 不在任何团队，只能共享到全员区</div>`;
+    }
     document.body.appendChild(box);
     const rect = anchor.getBoundingClientRect();
     const width = 220;
