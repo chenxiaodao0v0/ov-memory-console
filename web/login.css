@@ -114,3 +114,13 @@
     line-height: var(--lh-xs);
     color: var(--text-3);
 }
+
+/* 登录页：取消返回（仅切换身份时出现） */
+.login-cancel {
+    width: 100%;
+    margin-top: 8px;
+    padding: 8px 12px;
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+}
+.login-cancel[hidden] { display: none; }

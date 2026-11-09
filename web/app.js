@@ -360,6 +360,7 @@ document.querySelectorAll(".nav-item").forEach((btn) => {
 
 // 启动：有身份直接进空间选择，没有则先登录
 el("userChip").onclick = switchIdentity;
+el("switchIdentityBtn").onclick = switchIdentity;
 loadHealth().then(() => {
     if (identity) {
         // 老用户：必须显式关掉登录页，否则它会盖在空间选择器上

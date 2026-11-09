@@ -44,10 +44,22 @@ function currentUserId() {
 
 /* ---------- 登录页 ---------- */
 
-async function renderLogin() {
+async function renderLogin(fromSwitch = false) {
     el("loginScreen").hidden = false;
+    // 从控制台切换过来时，底下的界面先留着，取消可原样返回
     el("spacePicker").hidden = true;
     el("console").hidden = true;
+
+    // 仅在"切换身份"场景给返回入口，首次进入没有可返回的地方
+    const cancel = el("loginCancel");
+    if (cancel) {
+        cancel.hidden = !fromSwitch;
+        cancel.onclick = () => {
+            el("loginScreen").hidden = true;
+            applyIdentity();
+            showSpacePicker();
+        };
+    }
 
     try {
         const data = await api("/api/users");
@@ -131,10 +143,9 @@ function applyIdentity() {
 
 /* ---------- 切换身份 ---------- */
 
+/** 返回登录页重新选身份。登录页上有「返回控制台」可反悔，故不再弹确认框。 */
 async function switchIdentity() {
-    const label = `${identity?.user_id || ""}（${isAdmin() ? "管理员" : "成员"}）`;
-    if (!window.confirm(`当前身份：${label}\n\n要切换身份吗？将返回登录页。`)) return;
-    await renderLogin();
+    await renderLogin(true);
 }
 
 /* ---------- 启动 ---------- */
