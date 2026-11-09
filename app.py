@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime
