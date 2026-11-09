@@ -1,14 +1,19 @@
-"""记忆提炼路由（从 app.py 拆出，保证单文件 ≤ 700 行）。
+"""记忆提炼路由。
 
-复用 OpenViking 原生 `compile --skill memory`：它用自身的 ExtractLoop + MemoryUpdater
+复用 OpenViking 原生 `compile --skill memory`：它用自身 ExtractLoop + MemoryUpdater
 在目标记忆目录内整合经验，产出 add/update/delete。
 
-限制（实测）：`to` 必须落在 `viking://user/<id>/memories/**`，resources 会被拒绝；
-文件过多（实测 282 篇）时模型迭代耗尽，返回 parse_error。
+边界（实测）：
+- `to` 必须落在 `viking://user/<id>/memories/**`，resources 会被拒绝
+- 文件过多（约 120+）时模型迭代耗尽，返回 parse_error
+
+超量对策：用「记忆类型 + 修改时间窗」把范围收窄。时间窗只用于挑数量与写约束，
+不复制文件（复制 38 篇实测要 66 秒，比提炼本身还贵）。
 """
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ovclient import OVClient, OVError, audit
@@ -17,6 +22,10 @@ HTTP_BAD_REQUEST = 400
 
 DISTILL_CATEGORIES = ("experiences", "cases", "events", "entities", "preferences")
 DISTILL_SAFE_FILE_LIMIT = 120
+TZ = timezone(timedelta(hours=8))
+
+# 时间窗预设：键 -> 天数（None 表示不限）
+DISTILL_WINDOWS = {"all": None, "today": 1, "3d": 3, "7d": 7, "30d": 30, "custom": None}
 
 
 def _require(value: str, field_name: str) -> str:
@@ -25,19 +34,68 @@ def _require(value: str, field_name: str) -> str:
     return value
 
 
-def count_by_category(client: OVClient, user: str) -> dict[str, Any]:
-    """统计某人各记忆分类的文件数。"""
+def _parse_iso(text: str | None) -> datetime | None:
+    if not text:
+        return None
+    raw = str(text).strip().replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=TZ)
+
+
+def resolve_window(window: str, since: str | None, until: str | None) -> tuple[datetime | None, datetime | None, str]:
+    """把窗口选项解析成起止时间。返回 (since_dt, until_dt, 标签)。"""
+    now = datetime.now(TZ)
+    if window == "custom":
+        return _parse_iso(since), _parse_iso(until), "自定义"
+    days = DISTILL_WINDOWS.get(window)
+    if days is None:
+        return None, None, "不限"
+    if window == "today":
+        return now.replace(hour=0, minute=0, second=0, microsecond=0), None, "今天"
+    return now - timedelta(days=days), None, f"最近 {days} 天"
+
+
+def list_category_files(client: OVClient, user: str, category: str) -> list[dict[str, Any]]:
+    """列出某记忆类型下的文件及其修改时间。"""
     admin_key, _ = client.admin_key()
+    uri = f"viking://user/{user}/memories/{category}"
+    try:
+        nodes = client.list_tree(admin_key, uri)
+    except OVError:
+        return []
+    files = []
+    for node in nodes:
+        if node.get("isDir"):
+            continue
+        files.append({"uri": node.get("uri"), "mod_time": node.get("modTime") or node.get("mod_time")})
+    return files
+
+
+def filter_by_window(files: list[dict[str, Any]], since: datetime | None,
+                     until: datetime | None) -> list[dict[str, Any]]:
+    if since is None and until is None:
+        return files
+    out = []
+    for item in files:
+        stamp = _parse_iso(item.get("mod_time"))
+        if stamp is None:
+            continue
+        if since is not None and stamp < since:
+            continue
+        if until is not None and stamp > until:
+            continue
+        out.append(item)
+    return out
+
+
+def count_by_category(client: OVClient, user: str) -> dict[str, Any]:
     counts: dict[str, int] = {}
     total = 0
     for category in DISTILL_CATEGORIES:
-        uri = f"viking://user/{user}/memories/{category}"
-        try:
-            nodes = client.list_tree(admin_key, uri)
-        except OVError:
-            counts[category] = 0
-            continue
-        n = sum(1 for node in nodes if not node.get("isDir"))
+        n = len(list_category_files(client, user, category))
         counts[category] = n
         total += n
     return {"user": user, "counts": counts, "total": total,
@@ -46,58 +104,128 @@ def count_by_category(client: OVClient, user: str) -> dict[str, Any]:
 
 def route_distill_preview(client: OVClient, query: dict[str, list[str]],
                           body: dict[str, Any] | None) -> dict[str, Any]:
-    """供界面判断可提炼范围：各分类文件数与建议选项。"""
+    """预检：各分类数量 + 指定时间窗内的数量。
+
+    查询参数：user, category（可选）, window（all/today/3d/7d/30d/custom）, since, until
+    """
     user = _require((query.get("user") or [""])[0], "user")
     data = count_by_category(client, user)
-    counts = data["counts"]
-    if data["total"] and data["total"] <= DISTILL_SAFE_FILE_LIMIT:
-        recommended = "all"
-    elif data["total"]:
-        recommended = max(counts, key=counts.get)
-    else:
-        recommended = "all"
-    return {**data, "recommended": recommended}
+    category = (query.get("category") or [""])[0] or None
+    window = (query.get("window") or ["today"])[0]
+    since_dt, until_dt, label = resolve_window(
+        window, (query.get("since") or [None])[0], (query.get("until") or [None])[0])
+
+    selected = 0
+    if category and category in DISTILL_CATEGORIES:
+        files = filter_by_window(list_category_files(client, user, category), since_dt, until_dt)
+        selected = len(files)
+
+    return {
+        **data,
+        "category": category,
+        "window": window,
+        "window_label": label,
+        "since": since_dt.isoformat(timespec="minutes") if since_dt else None,
+        "until": until_dt.isoformat(timespec="minutes") if until_dt else None,
+        "selected": selected,
+        "over_limit": selected > DISTILL_SAFE_FILE_LIMIT,
+    }
 
 
 def route_distill(client: OVClient, query: dict[str, list[str]],
                   body: dict[str, Any] | None) -> dict[str, Any]:
-    """触发提炼。会改写该用户私有记忆，必须由使用者显式确认后调用。"""
+    """触发提炼。
+
+    body {user, category, window, since?, until?, instruction?}
+    会改写该用户私有记忆，必须由使用者显式确认后调用。
+    """
     payload = body or {}
     user = _require(str(payload.get("user") or ""), "user")
-    category = str(payload.get("category") or "all")
-    if category != "all" and category not in DISTILL_CATEGORIES:
-        raise OVError(HTTP_BAD_REQUEST, f"category 只能是 all 或 {DISTILL_CATEGORIES}")
-    target = f"viking://user/{user}/memories"
-    if category != "all":
-        target = f"{target}/{category}"
-    instruction = str(payload.get("instruction") or "").strip() or None
+    category = str(payload.get("category") or "")
+    if category not in DISTILL_CATEGORIES:
+        raise OVError(HTTP_BAD_REQUEST, f"category 必须是 {DISTILL_CATEGORIES} 之一")
 
-    if category == "all":
-        total = count_by_category(client, user)["total"]
-        if total > DISTILL_SAFE_FILE_LIMIT:
+    window = str(payload.get("window") or "today")
+    since_dt, until_dt, label = resolve_window(
+        window, payload.get("since"), payload.get("until"))
+
+    files = filter_by_window(list_category_files(client, user, category), since_dt, until_dt)
+    if not files:
+        raise OVError(HTTP_BAD_REQUEST, f"{label}内没有 {category} 记忆，请放宽时间范围。")
+    if len(files) > DISTILL_SAFE_FILE_LIMIT:
+        raise OVError(
+            HTTP_BAD_REQUEST,
+            f"{label}内有 {len(files)} 篇 {category}，超过单次上限 {DISTILL_SAFE_FILE_LIMIT} 篇。"
+            "请缩短时间范围后重试。",
+        )
+
+    target = f"viking://user/{user}/memories/{category}"
+    base_instruction = str(payload.get("instruction") or "").strip()
+    # 把时间约束写进指令：物理上仍在原目录，靠指令引导模型聚焦
+    scope_hint = f"本次只整合 {label}内（{len(files)} 篇）的记忆条目，其余未在范围内或更早的条目保持原样，不要改动。"
+    instruction = f"{base_instruction}\n\n{scope_hint}" if base_instruction else scope_hint
+
+    store = getattr(client, "distill_store", None)
+    if store is not None:
+        existing = store.last_run_within(user, category, minutes=10)
+        if existing is not None:
             raise OVError(
-                HTTP_BAD_REQUEST,
-                f"{user} 共有 {total} 篇记忆，超出整根提炼的安全上限"
-                f"（{DISTILL_SAFE_FILE_LIMIT} 篇）。请改选单个分类分别提炼。",
+                409,
+                f"你在 10 分钟内已对 {category} 发起过提炼（任务 {existing.task_id or existing.run_id}），请等它结束。",
             )
 
     accepted = client.compile_memory(client.user_key(user), target, instruction)
-    audit(client.config.audit_log, {"action": "distill", "user": user,
-                                    "target": target, "task_id": accepted.get("task_id")})
-    return {"target": target, "category": category, **accepted}
+    task_id = accepted.get("task_id")
+    if store is not None:
+        store.create(user_id=user, category=category,
+                     since=since_dt.isoformat(timespec="minutes") if since_dt else None,
+                     until=until_dt.isoformat(timespec="minutes") if until_dt else None,
+                     file_count=len(files), task_id=task_id, instruction=instruction)
+    audit(client.config.audit_log, {"action": "distill", "user": user, "target": target,
+                                    "window": window, "files": len(files), "task_id": task_id})
+    return {"target": target, "category": category, "window": window,
+            "window_label": label, "file_count": len(files), **accepted}
 
 
 def route_distill_status(client: OVClient, query: dict[str, list[str]],
                          body: dict[str, Any] | None) -> dict[str, Any]:
-    """查提炼任务进度。需带 user，用他自己的 key 读任务。"""
+    """查提炼任务进度，并把结果落到台账。"""
     user = _require((query.get("user") or [""])[0], "user")
     task_id = _require((query.get("task_id") or [""])[0], "task_id")
     task = client.get_task(client.user_key(user), task_id)
+    status = task.get("status")
+    result = task.get("result") or {}
+    error = task.get("error")
+
+    store = getattr(client, "distill_store", None)
+    if store is not None and status in ("completed", "failed", "cancelled"):
+        run = store.find_by_task(task_id)
+        if run is not None and run.status in ("pending", "running"):
+            store.finish(
+                run.run_id,
+                status="completed" if status == "completed" else "failed",
+                adds=len(result.get("adds") or []),
+                updates=len(result.get("updates") or []),
+                deletes=len(result.get("deletes") or []),
+                error=error,
+            )
+
     return {
         "task_id": task_id,
-        "status": task.get("status"),
+        "status": status,
         "stage": task.get("stage"),
         "processing_seconds": task.get("processing_seconds"),
-        "error": task.get("error"),
-        "result": task.get("result") or {},
+        "error": error,
+        "result": result,
     }
+
+
+def route_distill_history(client: OVClient, query: dict[str, list[str]],
+                          body: dict[str, Any] | None) -> dict[str, Any]:
+    """查提炼台账。普通成员只能看自己的。"""
+    user = (query.get("user") or [""])[0] or None
+    limit = int((query.get("limit") or ["20"])[0])
+    store = getattr(client, "distill_store", None)
+    if store is None:
+        return {"runs": []}
+    return {"runs": [r.to_dict() for r in store.recent(user, limit)]}

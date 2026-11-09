@@ -14,8 +14,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ovclient import OVClient, OVError, audit, load_config, tail_audit
-from distill import (route_distill, route_distill_preview,
-                     route_distill_status)
+from distill import (route_distill, route_distill_history,
+                     route_distill_preview, route_distill_status)
+from distill_store import DistillStore
 from share import ShareService, ShareStore
 from teams import TeamService, TeamStore
 
@@ -520,6 +521,7 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/distill/preview"): route_distill_preview,
     ("POST", "/api/distill"): route_distill,
     ("GET", "/api/distill/status"): route_distill_status,
+    ("GET", "/api/distill/history"): route_distill_history,
     ("POST", "/api/resync"): route_resync,
     ("POST", "/api/share/acl"): route_share_acl,
     ("GET", "/api/audit"): route_audit,
@@ -642,6 +644,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
 def main() -> None:
     config = load_config()
     client = OVClient(config)
+    client.distill_store = DistillStore(BASE_DIR / config.share_db)
     store = ShareStore(BASE_DIR / config.share_db)
     team_store = TeamStore(BASE_DIR / config.share_db)
     team_service = TeamService(client, team_store, store)
