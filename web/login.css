@@ -20,7 +20,7 @@
     background: var(--bg-panel);
     border: 1px solid var(--border);
     border-radius: var(--r-lg);
-    box-shadow: var(--shadow-lg);
+    box-shadow: var(--shadow-md);
 }
 .login-brand { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .login-brand .brand-text { font-size: var(--fs-base); font-weight: 600; }
@@ -99,7 +99,7 @@
     font-size: var(--fs-xs);
     font-weight: 600;
 }
-.user-chip.is-admin .user-avatar { background: var(--brand); }
+.user-chip.is-admin .user-avatar { background: var(--text-1); }
 .user-meta { display: flex; flex-direction: column; min-width: 0; text-align: left; }
 .user-name {
     font-size: var(--fs-sm);
@@ -132,17 +132,18 @@
     gap: 5px;
     height: 28px;
     padding: 0 10px;
-    border: 1px solid var(--brand);
+    border: 1px solid var(--border-strong);
     border-radius: var(--r-md);
-    background: var(--brand-light);
-    color: var(--brand);
+    background: var(--bg-panel);
+    color: var(--text-1);
     font-size: var(--fs-sm);
-    font-weight: 600;
+    font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
+    transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
-.switch-id:hover { background: var(--brand); color: #fff; }
+.switch-id:hover { background: var(--bg-hover); border-color: var(--text-3); }
 .switch-id svg {
     width: 14px;
     height: 14px;

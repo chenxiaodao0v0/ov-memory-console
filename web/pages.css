@@ -218,7 +218,7 @@
     background: var(--bg-panel);
     text-align: left;
 }
-.team-card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); transform: translateY(-1px); }
+.team-card:hover { border-color: var(--border-strong); background: var(--bg-hover); }
 .team-card.is-current { border-color: var(--brand); background: var(--brand-light); }
 .team-name {
     font-size: var(--fs-base);
