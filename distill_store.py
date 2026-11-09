@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS distill_runs (
   output_uris  TEXT,
   added_uris   TEXT,
   updated_uris TEXT,
+  published_team TEXT,
+  published_uris TEXT,
   created_at   TEXT NOT NULL,
   finished_at  TEXT
 );
@@ -109,6 +111,10 @@ class DistillStore:
                 conn.execute("ALTER TABLE distill_runs ADD COLUMN added_uris TEXT")
             if "updated_uris" not in cols:
                 conn.execute("ALTER TABLE distill_runs ADD COLUMN updated_uris TEXT")
+            if "published_team" not in cols:
+                conn.execute("ALTER TABLE distill_runs ADD COLUMN published_team TEXT")
+            if "published_uris" not in cols:
+                conn.execute("ALTER TABLE distill_runs ADD COLUMN published_uris TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10)
@@ -151,6 +157,16 @@ class DistillStore:
                  json.dumps(added, ensure_ascii=False) if added else None,
                  json.dumps(updated, ensure_ascii=False) if updated else None,
                  utc_now(), run_id),
+            )
+
+    def mark_published(self, run_id: str, team_id: str, team_name: str,
+                       uris: list[str]) -> None:
+        """记下本次产出发布到了哪个团队、哪些文件。"""
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE distill_runs SET published_team=?, published_uris=? WHERE run_id=?",
+                (f"{team_name}（{team_id}）",
+                 json.dumps(uris, ensure_ascii=False) if uris else None, run_id),
             )
 
     def get(self, run_id: str) -> DistillRun | None:

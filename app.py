@@ -16,6 +16,7 @@ from typing import Any, Callable
 from ovclient import OVClient, OVError, audit, load_config, tail_audit
 from memviews import route_memories
 from distill import (route_distill, route_distill_history, route_distill_outputs,
+                     route_distill_publish,
                      route_distill_preview, route_distill_status)
 from distill_store import DistillStore
 from share import ShareService, ShareStore
@@ -509,6 +510,7 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/distill/status"): route_distill_status,
     ("GET", "/api/distill/history"): route_distill_history,
     ("GET", "/api/distill/outputs"): route_distill_outputs,
+    ("POST", "/api/distill/publish"): route_distill_publish,
     ("POST", "/api/resync"): route_resync,
     ("POST", "/api/share/acl"): route_share_acl,
     ("GET", "/api/audit"): route_audit,

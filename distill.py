@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -347,3 +348,78 @@ def route_distill_outputs(client: OVClient, query: dict[str, list[str]],
             "added": sorted(added),
             "updated": sorted(updated),
             "uris": sorted(added | updated)}
+
+
+def route_distill_publish(client: OVClient, query: dict[str, list[str]],
+                          body: dict[str, Any] | None) -> dict[str, Any]:
+    """把提炼产出复制到团队共用目录 team-memory/<team>/_distilled/。
+
+    为什么是复制而不是直接生成：memory 模式只能作用于 user/<id>/memories/**，
+    团队目录不被接受，所以先落在个人记忆里，再复制一份进团队。
+
+    只发布「新增的整合文档」（adds）：updates 是被改写的原始记忆，
+    复制过去只是噪音。
+    """
+    payload = body or {}
+    user = _require(str(payload.get("user") or ""), "user")
+    team_id = _require(str(payload.get("team_id") or ""), "team_id")
+    uris = [str(u) for u in (payload.get("uris") or []) if str(u).strip()]
+    if not uris:
+        return {"published": [], "skipped": [], "team_uri": None}
+
+    team = client.team_service.store.get(team_id)
+    if team is None:
+        raise OVError(HTTP_BAD_REQUEST, f"团队不存在: {team_id}")
+    # 目标成员必须是该团队成员，否则等于替外人往团队里塞内容
+    member_ids = {m["user_id"] for m in client.team_service.store.members(team_id)}
+    if user not in member_ids:
+        raise OVError(403, f"{user} 不是团队「{team.name}」的成员，不能把 TA 的产出放进该团队。")
+
+    target_dir = client.team_service.ensure_distilled_dir(team_id)
+    user_key = client.user_key(user)
+    admin_key, _ = client.admin_key()
+    existing = {n.split("/")[-1] for n in client.list_tree(admin_key, target_dir)
+                if not n.get("isDir")}
+
+    published: list[dict[str, str]] = []
+    skipped: list[dict[str, str]] = []
+    for uri in uris:
+        name = uri.split("/")[-1]
+        try:
+            content = client.read_uri(user_key, uri, raw=True)
+        except OVError as exc:
+            skipped.append({"uri": uri, "reason": exc.message})
+            continue
+        final = _unique_name(name, existing)
+        dest = f"{target_dir}/{final}"
+        try:
+            client.write_text(admin_key, dest, content)
+        except OVError as exc:
+            skipped.append({"uri": uri, "reason": exc.message})
+            continue
+        existing.add(final)
+        published.append({"src": uri, "dest": dest})
+
+    audit(client.config.audit_log, {"action": "distill_publish", "user": user,
+                                    "team_id": team_id, "team": team.name,
+                                    "published": len(published), "skipped": len(skipped)})
+    return {"team_id": team_id, "team_name": team.name, "team_uri": target_dir,
+            "published": published, "skipped": skipped}
+
+
+def _unique_name(name: str, existing: set[str]) -> str:
+    """同名文件加序号，避免覆盖团队里已有的产出。
+
+    注意：OpenViking 写入时会把文件名里的空白规范成下划线
+    （实测 "a b.md" 落盘为 "a_b.md"），所以比对必须用规范化后的名字，
+    否则会误判为不冲突而覆盖已有文件。
+    """
+    name = re.sub(r"\s+", "_", name)
+    if name not in existing:
+        return name
+    stem, dot, suffix = name.rpartition(".")
+    base, ext = (stem, f".{suffix}") if dot else (name, "")
+    index = 2
+    while f"{base}-{index}{ext}" in existing:
+        index += 1
+    return f"{base}-{index}{ext}"

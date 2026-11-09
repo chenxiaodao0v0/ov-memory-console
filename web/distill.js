@@ -102,6 +102,15 @@ async function renderDistillPage() {
                     </label>
                 </div>
                 <label class="field">
+                    <span class="field-label">产出发布到</span>
+                    <div class="field-control">
+                        <select id="distillTeam">
+                            <option value="">不发布（只留在个人记忆）</option>
+                        </select>
+                    </div>
+                </label>
+                <div class="hint distill-team-hint" id="distillTeamHint"></div>
+                <label class="field">
                     <span class="field-label">整合意图 <span class="req">建议填写</span></span>
                     <div class="field-control">
                         <input type="text" id="distillInstruction"
@@ -126,12 +135,15 @@ async function renderDistillPage() {
         <div id="distillHistory"></div>`);
 
     el("distillStart").onclick = startDistill;
+    // 必须在 DOM 渲染后调用：renderTeamOptions 要读写 #distillTeam
+    renderTeamOptions();
     const userSel = el("distillUser");
     if (userSel) {
         userSel.onchange = () => {
             distillTarget = userSel.value;
             const hint = el("distillOtherHint");
             if (hint) hint.hidden = distillTarget === me;
+            renderTeamOptions();
             loadDistillPreview(distillTarget);
         };
     }
@@ -172,6 +184,42 @@ function renderDistillPresets() {
             btn.classList.add("is-picked");
         };
     });
+}
+
+/** 团队下拉：只列目标成员所属的团队（不能把内容塞进他不在的团队） */
+async function renderTeamOptions() {
+    const sel = el("distillTeam");
+    if (!sel) return;
+    const target = distillTargetUser();
+    try {
+        const data = await api(`/api/memories?user=${encodeURIComponent(target)}&category=experiences`);
+        const teams = data.team_options || [];
+        sel.innerHTML = '<option value="">不发布（只留在个人记忆）</option>'
+            + teams.map((t) => `<option value="${esc(t.team_id)}">${esc(t.name)}（${t.member_count} 人）</option>`).join("");
+        const hint = el("distillTeamHint");
+        if (hint) {
+            hint.textContent = teams.length
+                ? "发布后产出会复制到该团队的 _distilled 目录，团队共用、不区分个人。"
+                : `${target} 不在任何团队，无法发布到团队。`;
+        }
+    } catch (error) {
+        /* 拉不到就只保留「不发布」 */
+    }
+}
+
+/** 把本段新增的整合文档复制到团队 _distilled 目录 */
+async function publishToTeam(user, teamId, uris) {
+    try {
+        const data = await api("/api/distill/publish", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ user, team_id: teamId, uris }),
+        });
+        return (data.published || []).length;
+    } catch (error) {
+        setStatus(`发布到团队失败：${error.message}`, "err");
+        return 0;
+    }
 }
 
 /** 当前提炼目标：管理员切了别人就用别人，否则是自己 */
@@ -354,10 +402,18 @@ async function pollDistillOnce(me, category) {
         if (data.status === "completed") {
             const adds = (res.adds || []).length;
             const updates = (res.updates || []).length;
+            let published = 0;
+            const teamId = el("distillTeam") ? el("distillTeam").value : "";
+            if (teamId && (res.adds || []).length) {
+                published = await publishToTeam(user, teamId, res.adds || []);
+            }
+            const suffix = teamId
+                ? (published ? `，已发布 ${published} 篇到团队` : "，团队发布失败")
+                : "";
             if (total === 1) {
-                setStatus(`提炼完成：新增 ${adds} 篇、更新 ${updates} 篇`, "ok");
+                setStatus(`提炼完成：新增 ${adds} 篇、更新 ${updates} 篇${suffix}`, published || !teamId ? "ok" : "err");
             } else {
-                setStatus(`第 ${distillDone}/${total} 段完成（新增 ${adds}、更新 ${updates}）`, "ok");
+                setStatus(`第 ${distillDone}/${total} 段完成（新增 ${adds}、更新 ${updates}）${suffix}`, "ok");
             }
         } else {
             const reason = data.friendly_error || data.error || "未知原因";

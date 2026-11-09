@@ -198,6 +198,28 @@ class TeamService:
             {"principal": f"user:{self._admin_user()}", "level": "manage"},
         ])
 
+    DISTILLED_DIR = "_distilled"
+
+    def distilled_uri(self, slug: str) -> str:
+        """团队共用提炼产出目录：<team>/_distilled。
+
+        刻意不按人分：提炼产物是团队共识，放在各成员子目录里反而找不到。
+        """
+        return f"{self.team_uri(slug)}/{self.DISTILLED_DIR}"
+
+    def ensure_distilled_dir(self, team_id: str) -> str:
+        """建好 _distilled 并设权限：组员只读、admin 可管（写入由控制台代劳）。"""
+        team = self._require(team_id)
+        admin_key, admin_user = self.client.admin_key()
+        uri = self.distilled_uri(team.slug)
+        self.client.mkdir(admin_key, uri)
+        self.client.ensure_acl_target(admin_key, uri)
+        self.client.set_acl(admin_key, uri, [
+            {"principal": f"group:{team.group_id}", "level": "read"},
+            {"principal": f"user:{admin_user}", "level": "manage"},
+        ])
+        return uri
+
     def member_uri(self, slug: str, user_id: str) -> str:
         return f"{self.team_uri(slug)}/{slugify(user_id)}"
 
