@@ -627,3 +627,30 @@ input[type="text"], select {
     white-space: nowrap;
     flex-shrink: 0;
 }
+
+/* 空间选择页：当前身份与切换入口 */
+.picker-head-right { display: flex; align-items: center; gap: 12px; }
+.picker-user {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-panel);
+    color: var(--text-1);
+    font-size: var(--fs-sm);
+    cursor: pointer;
+}
+.picker-user:hover { background: var(--bg-hover); border-color: var(--brand); }
+.picker-user-name { font-weight: 600; }
+.picker-user-role {
+    padding: 0 5px;
+    border-radius: var(--r-sm);
+    background: var(--bg-subtle);
+    color: var(--text-3);
+    font-size: var(--fs-xs);
+    line-height: 16px;
+}
+.picker-user .chevron { font-size: var(--fs-xs); color: var(--text-3); }

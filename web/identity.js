@@ -121,8 +121,18 @@ function doLogin() {
 
 /* ---------- 身份生效：顶栏 + 导航可见性 ---------- */
 
+/** 空间选择页头部展示当前身份，点击可回登录页换人 */
+function refreshPickerIdentity() {
+    const name = document.getElementById("pickerUserName");
+    const role = document.getElementById("pickerUserRole");
+    if (!name || !identity) return;
+    name.textContent = identity.user_id;
+    role.textContent = isAdmin() ? "管理员" : "成员";
+}
+
 function applyIdentity() {
     if (!identity) return;
+    refreshPickerIdentity();
     el("userName").textContent = identity.user_id;
     el("userRole").textContent = isAdmin() ? "管理员" : "成员";
     el("userAvatar").textContent = identity.user_id.slice(0, 1).toUpperCase();
@@ -153,3 +163,14 @@ async function switchIdentity() {
 // 注意：本文件在 app.js 之前加载，el()/api() 尚未定义，
 // 顶层不要碰 DOM，绑定统一放到 app.js 的启动块里。
 loadIdentity();
+
+document.addEventListener("DOMContentLoaded", () => {
+    const btn = document.getElementById("pickerUser");
+    if (btn) {
+        btn.onclick = () => {
+            if (!window.confirm(`当前身份：${identity?.user_id || ""}（${isAdmin() ? "管理员" : "成员"}）\n\n要切换身份吗？`)) return;
+            renderLogin();
+        };
+    }
+    refreshPickerIdentity();
+});
