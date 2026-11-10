@@ -266,6 +266,14 @@ async function openCreateTeam() {
             <button class="btn btn-primary" id="createTeamBtn">创建团队</button>
             <span class="hint">创建后会建组、建目录并配好权限</span>
         </div>
+        <div class="create-progress" id="createProgress" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            <div class="create-progress-main">
+                <div class="create-progress-step" id="createStep">正在创建…</div>
+                <div class="create-progress-hint" id="createHint">建组、建目录、配 ACL，通常需要几十秒</div>
+            </div>
+            <span class="create-progress-time" id="createTime">0s</span>
+        </div>
     </div>`;
     el("createBack").onclick = () => renderSpacePicker();
     el("createTeamBtn").onclick = createTeam;
@@ -277,9 +285,10 @@ async function createTeam() {
     const owner = el("newTeamOwner").value;
     if (!name) { setPickerStatus("请填写团队名", true); el("newTeamName").focus(); return; }
     const members = Array.from(el("memberPicker").querySelectorAll("input:checked")).map((i) => i.value);
-    setPickerStatus("创建中：建组、建目录、配权限…", false);
+    setPickerStatus("", false);
     const button = el("createTeamBtn");
     button.disabled = true;
+    const stopProgress = startCreateProgress();
     try {
         const data = await api("/api/teams", {
             method: "POST",
@@ -287,12 +296,59 @@ async function createTeam() {
             body: JSON.stringify({ name, owner, members }),
         });
         await loadTeams();
+        stopProgress(true);
         setPickerStatus(`团队「${data.team.name}」已创建`, false);
         await enterSpace(data.team.team_id);
     } catch (error) {
+        stopProgress(false);
         setPickerStatus(`创建失败：${error.message}`, true);
         button.disabled = false;
     }
+}
+
+/** 创建团队的加载动画：分步提示 + 计时，长时间等待时给出可知进度 */
+function startCreateProgress() {
+    const box = el("createProgress");
+    const step = el("createStep");
+    const hint = el("createHint");
+    const time = el("createTime");
+    const button = el("createTeamBtn");
+    if (!box) return () => {};
+
+    const steps = [
+        ["正在建组…", "把成员加进团队组"],
+        ["正在建团队目录…", "准备 team-memory 下的空间"],
+        ["正在配置权限…", "组员只读、成员各自可写"],
+        ["正在等待索引就绪…", "新目录需要索引后才能设 ACL，稍等"],
+        ["即将完成…", "登记团队并刷新空间列表"],
+    ];
+    box.hidden = false;
+    button.textContent = "创建中…";
+    const started = Date.now();
+    let index = 0;
+
+    const paint = () => {
+        const seconds = Math.floor((Date.now() - started) / 1000);
+        if (time) time.textContent = `${seconds}s`;
+        // 前 40 秒按节奏推进，之后停在最后一步
+        const target = Math.min(Math.floor(seconds / 8), steps.length - 1);
+        if (target !== index) {
+            index = target;
+            if (step) step.textContent = steps[index][0];
+            if (hint) hint.textContent = steps[index][1];
+        }
+    };
+    if (step) step.textContent = steps[0][0];
+    if (hint) hint.textContent = steps[0][1];
+    if (time) time.textContent = "0s";
+    const timer = setInterval(paint, 1000);
+
+    return (ok) => {
+        clearInterval(timer);
+        box.hidden = true;
+        button.textContent = "创建团队";
+        button.disabled = !ok;
+    };
 }
 
 /* ---------- 共享目标同步 ---------- */

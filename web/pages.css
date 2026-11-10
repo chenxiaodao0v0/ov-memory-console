@@ -697,3 +697,40 @@
     white-space: normal;
 }
 .distill-instruction-toggle { flex-shrink: 0; padding: 0 6px; height: 20px; }
+
+/* 创建团队：加载动画 */
+.create-progress {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 14px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-subtle);
+}
+.spinner {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--border);
+    border-top-color: var(--brand);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.create-progress-main { flex: 1; min-width: 0; }
+.create-progress-step { font-size: var(--fs-sm); font-weight: 600; color: var(--text-1); }
+.create-progress-hint {
+    margin-top: 2px;
+    font-size: var(--fs-xs);
+    line-height: var(--lh-xs);
+    color: var(--text-3);
+}
+.create-progress-time {
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+}
