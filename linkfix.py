@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import difflib
+import json
 from datetime import datetime
 from pathlib import Path
 import re
@@ -32,6 +33,8 @@ MAPPING_CUTOFF = 0.80  # 宁可少改也不改错：错链比死链更坏
 SCAN_WORKERS = 8
 # 回写前把原文存到本地，出问题可以逐篇还原
 BACKUP_DIR = Path(__file__).resolve().parent / "backups" / "linkfix"
+# 引用索引：记录「哪篇文档引用了哪些文件名」，避免每次修复都全量读一遍
+INDEX_FILE = BACKUP_DIR.parent / "linkindex.json"
 
 
 def _strip_fields(text: str) -> str:
@@ -243,6 +246,50 @@ def _best_by_tokens(stem: str, cands: list[str]) -> str | None:
     return scored[0][1] if scored[0][0] >= 0.3 else None
 
 
+def _load_index(user: str) -> dict[str, Any]:
+    try:
+        data = json.loads(INDEX_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {"user": user, "docs": {}}
+    return data if data.get("user") == user else {"user": user, "docs": {}}
+
+
+def _save_index(index: dict[str, Any]) -> None:
+    INDEX_FILE.parent.mkdir(parents=True, exist_ok=True)
+    INDEX_FILE.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
+
+
+def _link_targets(text: str) -> list[str]:
+    """正文里被引用的文件名。LINK_RE 第 2 组才是路径，第 1 组是显示文字。"""
+    body = FIELDS_RE.sub("", text)
+    return sorted({m.group(2).split("/")[-1] for m in LINK_RE.finditer(body)})
+
+
+def _refresh_index(client: OVClient, key: str, user: str,
+                   index: dict[str, Any]) -> dict[str, Any]:
+    """只重读「修改时间变了」的文档，其余沿用索引里的记录。
+
+    这是把修复耗时从「全库读一遍」降到「读几篇」的关键：目标文件被删时，
+    引用它的文档本身没变，所以不需要重读。
+    """
+    nodes = client.list_tree(key, MEMORIES_ROOT.format(user=user))
+    docs = {n["uri"]: n.get("modTime") for n in nodes if not n.get("isDir")}
+    stored = index["docs"]
+    fresh: dict[str, Any] = {}
+    for uri, mtime in docs.items():
+        old = stored.get(uri)
+        if old is not None and old.get("mtime") == mtime:
+            fresh[uri] = old
+            continue
+        try:
+            text = client.read_uri(key, uri, raw=True)
+        except OVError:
+            continue
+        fresh[uri] = {"mtime": mtime, "targets": _link_targets(text)}
+    index["docs"] = fresh
+    return index
+
+
 def repair(client: OVClient, user: str, mapping: dict[str, str],
            dry_run: bool = True, limit: int = 0) -> dict[str, Any]:
     """按映射改写全库引用（正文 + 字段块 links），用「先删再写」落盘。
@@ -251,12 +298,14 @@ def repair(client: OVClient, user: str, mapping: dict[str, str],
     会把正文叠加成两份；删除后重建才能得到干净替换。
     """
     key = client.user_key(user)
-    docs = _list_docs(client, key, user)
-    names = {uri.split("/")[-1] for uri in docs}
-    uri_by_name = {uri.split("/")[-1]: uri for uri in docs}
+    index = _refresh_index(client, key, user, _load_index(user))
+    # 只有引用了「被删文件名」的文档才需要处理，通常是个位数
+    wanted = set(mapping)
+    targets = [uri for uri, meta in index["docs"].items()
+               if wanted & set(meta.get("targets") or [])]
 
     touched: list[dict[str, Any]] = []
-    for uri in docs:
+    for uri in targets:
         try:
             text = client.read_uri(key, uri, raw=True)
         except OVError:
@@ -301,6 +350,17 @@ def repair(client: OVClient, user: str, mapping: dict[str, str],
         if limit and len(touched) >= limit:
             break
 
+    if not dry_run:
+        # 被改过的文档重新记一次引用，下次判断才不会用旧数据
+        for item in touched:
+            if not item["applied"]:
+                continue
+            try:
+                index["docs"][item["uri"]]["targets"] = _link_targets(
+                    client.read_uri(key, item["uri"], raw=True))
+            except OVError:
+                index["docs"].pop(item["uri"], None)
+        _save_index(index)
     if not dry_run and touched:
         audit(client.config.audit_log, {"action": "link_repair", "user": user,
                                         "docs": len(touched),
