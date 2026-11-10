@@ -148,7 +148,8 @@ class DistillStore:
                deletes: int = 0, error: str | None = None,
                added_uris: list[str] | None = None,
                updated_uris: list[str] | None = None,
-               deleted_uris: list[str] | None = None) -> None:
+               deleted_uris: list[str] | None = None,
+               finished_at: str | None = None) -> None:
         added = list(added_uris or [])
         updated = list(updated_uris or [])
         deleted = list(deleted_uris or [])
@@ -162,7 +163,7 @@ class DistillStore:
                  json.dumps(added, ensure_ascii=False) if added else None,
                  json.dumps(updated, ensure_ascii=False) if updated else None,
                  json.dumps(deleted, ensure_ascii=False) if deleted else None,
-                 utc_now(), run_id),
+                 finished_at or utc_now(), run_id),
             )
 
     def mark_published(self, run_id: str, team_id: str, team_name: str,
@@ -174,6 +175,29 @@ class DistillStore:
                 (f"{team_name}（{team_id}）",
                  json.dumps(uris, ensure_ascii=False) if uris else None, run_id),
             )
+
+    def stale_pending(self, minutes: int = 3, limit: int = 10) -> list[dict[str, Any]]:
+        """找出「还挂着 pending/running、但开始已超过 N 分钟」的记录。
+
+        这些是前端关页面后没人轮询的遗留：任务其实早跑完了，账本却一直停在 pending。
+        """
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT run_id, user_id, task_id, created_at FROM distill_runs"
+                " WHERE status IN ('pending','running') AND task_id IS NOT NULL"
+                " ORDER BY created_at LIMIT ?",
+                (limit,),
+            ).fetchall()
+        cutoff = datetime.now(TZ) - timedelta(minutes=minutes)
+        out = []
+        for row in rows:
+            try:
+                created = datetime.fromisoformat(row["created_at"])
+            except ValueError:
+                continue
+            if created < cutoff:
+                out.append(dict(row))
+        return out
 
     def link_mapping_source(self, user_id: str) -> dict[str, list[str]] | None:
         """最近一次「既删又增」的运行，用于推断旧名→新名映射。"""

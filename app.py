@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime
@@ -17,7 +19,7 @@ from ovclient import OVClient, OVError, audit, load_config, tail_audit
 from linkfix import scan as scan_links
 from memviews import (route_link_repair, route_link_scan,
                       route_memories)
-from distill import (route_distill, route_distill_history, route_distill_outputs,
+from distill import (reconcile_pending, route_distill, route_distill_history, route_distill_outputs,
                      route_distill_publish,
                      route_distill_preview, route_distill_status)
 from distill_store import DistillStore
@@ -634,6 +636,23 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+def start_reconciler(client: OVClient) -> None:
+    """后台定时补完「任务已结束但账本仍 pending」的记录。
+
+    账本只在前端轮询 /api/distill/status 时更新，用户关掉页面后
+    记录会永远卡在 pending（实测出现过一条停 3.5 小时的）。
+    """
+    def loop() -> None:
+        while True:
+            try:
+                reconcile_pending(client, minutes=3)
+            except Exception:
+                pass
+            time.sleep(120)
+
+    threading.Thread(target=loop, daemon=True).start()
+
+
 def main() -> None:
     config = load_config()
     client = OVClient(config)
@@ -645,6 +664,8 @@ def main() -> None:
     client.share_service = ShareService(client, store, team_service)
     account = client.resolve_account()
     _, admin_user = client.admin_key()
+    start_reconciler(client)
+
     server = ConsoleServer((config.http_host, config.http_port), client)
     url = f"http://{config.http_host}:{config.http_port}/"
     print(f"OpenViking 共享记忆控制台已启动: {url}")

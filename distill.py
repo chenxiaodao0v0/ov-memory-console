@@ -322,6 +322,50 @@ def route_distill_status(client: OVClient, query: dict[str, list[str]],
     }
 
 
+def _task_end_time(task: dict[str, Any]) -> str | None:
+    """把任务的 updated_at（epoch 秒）转成本地 ISO 时间，作为真实结束时间。"""
+    stamp = task.get("updated_at") or task.get("finished_at")
+    if not isinstance(stamp, (int, float)):
+        return None
+    return datetime.fromtimestamp(stamp, TZ).isoformat(timespec="seconds")
+
+
+def reconcile_pending(client: OVClient, minutes: int = 3) -> int:
+    """把「任务已结束但账本还在 pending」的记录补完。
+
+    账本只在 /api/distill/status 被调用时更新；用户关掉页面后没人轮询，
+    记录就永远停在 pending。这里主动回查一次任务状态。
+    """
+    store = getattr(client, "distill_store", None)
+    if store is None:
+        return 0
+    fixed = 0
+    for item in store.stale_pending(minutes):
+        try:
+            task = client.get_task(client.user_key(item["user_id"]), item["task_id"])
+        except OVError:
+            continue
+        status = task.get("status")
+        if status not in ("completed", "failed", "cancelled"):
+            continue
+        result = task.get("result") or {}
+        store.finish(
+            item["run_id"],
+            status="completed" if status == "completed" else "failed",
+            adds=len(result.get("adds") or []),
+            updates=len(result.get("updates") or []),
+            deletes=len(result.get("deletes") or []),
+            error=task.get("error"),
+            added_uris=result.get("adds") or [],
+            updated_uris=result.get("updates") or [],
+            deleted_uris=result.get("deletes") or [],
+            finished_at=_task_end_time(task),
+        )
+        _autorepair_links(client, item["user_id"], result)
+        fixed += 1
+    return fixed
+
+
 def _autorepair_links(client: OVClient, user: str, result: dict[str, Any]) -> None:
     """提炼写完就修链接：把指向「本轮被删文件」的引用改到「本轮新增文件」。
 
