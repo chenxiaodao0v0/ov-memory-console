@@ -86,6 +86,9 @@ class DistillRun:
     output_uris: str | None
     created_at: str
     finished_at: str | None
+    added_uris: str | None = None
+    updated_uris: str | None = None
+    deleted_uris: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -95,6 +98,9 @@ class DistillRun:
             "adds": self.adds, "updates": self.updates, "deletes": self.deletes,
             "error": self.error, "instruction": self.instruction,
             "output_uris": _split_uris(self.output_uris),
+            "added_uris": _split_uris(self.added_uris),
+            "updated_uris": _split_uris(self.updated_uris),
+            "deleted_uris": _split_uris(self.deleted_uris),
             "created_at": self.created_at, "finished_at": self.finished_at,
         }
 
@@ -309,4 +315,7 @@ class DistillStore:
             error=row["error"], instruction=row["instruction"],
             output_uris=row["output_uris"],
             created_at=row["created_at"], finished_at=row["finished_at"],
+            added_uris=row["added_uris"] if "added_uris" in row.keys() else None,
+            updated_uris=row["updated_uris"] if "updated_uris" in row.keys() else None,
+            deleted_uris=row["deleted_uris"] if "deleted_uris" in row.keys() else None,
         )

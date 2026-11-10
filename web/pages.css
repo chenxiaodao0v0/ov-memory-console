@@ -728,3 +728,25 @@
     color: var(--text-2);
     font-variant-numeric: tabular-nums;
 }
+
+/* 提炼产出：新增 / 改写 的行内标识 */
+.distill-kind {
+    flex-shrink: 0;
+    padding: 0 6px;
+    height: 16px;
+    line-height: 16px;
+    border-radius: 8px;
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+}
+.distill-kind.is-added {
+    background: var(--success);
+    color: #fff;
+    font-weight: 600;
+}
+.distill-kind.is-updated {
+    background: var(--bg-panel);
+    color: var(--warning);
+    border: 1px solid var(--warning);
+}
+.distill-file .distill-file-name { flex: 1; min-width: 0; }

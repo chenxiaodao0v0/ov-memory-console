@@ -451,10 +451,10 @@ async function pollDistillOnce(me, category) {
                 }
             }
             if (total === 1) {
-                setStatus(`提炼完成：新增 ${adds} 篇、更新 ${updates} 篇${suffix}`,
+                setStatus(`提炼完成：新增 ${adds} 篇、改写 ${updates} 篇${suffix}`,
                     failed ? "err" : "ok");
             } else {
-                setStatus(`第 ${distillDone}/${total} 段完成（新增 ${adds}、更新 ${updates}）${suffix}`, "ok");
+                setStatus(`第 ${distillDone}/${total} 段完成（新增 ${adds}、改写 ${updates}）${suffix}`, "ok");
             }
         } else {
             const reason = data.friendly_error || data.error || "未知原因";
@@ -513,7 +513,7 @@ function distillProgressHtml(status, data, seg, doneCount, totalCount) {
         ${(res.adds || []).length ? `<div class="distill-block">
             <div class="distill-block-title">新增 ${res.adds.length} 篇</div>${list(res.adds)}</div>` : ""}
         ${(res.updates || []).length ? `<div class="distill-block">
-            <div class="distill-block-title">更新 ${res.updates.length} 篇</div>${list(res.updates)}</div>` : ""}
+            <div class="distill-block-title">改写 ${res.updates.length} 篇</div>${list(res.updates)}</div>` : ""}
         ${(res.deletes || []).length ? `<div class="distill-block">
             <div class="distill-block-title">删除 ${res.deletes.length} 篇</div>${list(res.deletes)}</div>` : ""}
         ${status === "completed" && !(res.adds || []).length && !(res.updates || []).length
@@ -543,7 +543,7 @@ async function renderDistillHistory() {
             const meta = [
                 new Date(r.created_at).toLocaleString("zh-CN"),
                 r.file_count ? `处理 ${r.file_count} 篇` : "",
-                ok ? `新增 ${r.adds} · 更新 ${r.updates}` : "",
+                ok ? `新增 ${r.adds} · 改写 ${r.updates}` : "",
                 r.error ? esc(String(r.error).slice(0, 80)) : "",
             ].filter(Boolean).join(" · ");
             return `<div class="distill-record" data-index="${i}">
@@ -600,6 +600,24 @@ async function toggleDistillRecord(runId, head) {
             run.error ? `错误：${run.error}` : "",
         ].filter(Boolean);
         const outputs = run.output_uris || [];
+        // 每篇产出标明是「新增」还是「改写」：旧记录没有分类信息时按改写算
+        const addedSet = new Set(run.added_uris || []);
+        const updatedSet = new Set(run.updated_uris || []);
+        // 老记录没存分类清单（加字段之前），宁可标不出来也不乱标
+        const hasKindInfo = addedSet.size > 0 || updatedSet.size > 0;
+        const kindOf = (uri) => (addedSet.has(uri) ? "added" : "updated");
+        const addedCount = outputs.filter((u) => kindOf(u) === "added").length;
+        const updatedCount = outputs.length - addedCount;
+        const kindBadge = (kind) => {
+            if (!hasKindInfo) return "";
+            return kind === "added"
+                ? '<span class="distill-kind is-added">◆ 新增</span>'
+                : '<span class="distill-kind is-updated">◇ 改写</span>';
+        };
+        const counts = !hasKindInfo ? "" : [
+            addedCount ? `新增 ${addedCount}` : "",
+            updatedCount ? `改写 ${updatedCount}` : "",
+        ].filter(Boolean).join(" · ");
         // 指令可能很长（历史记录里还带过文件清单），默认截断，可展开
         const rawInstruction = String(run.instruction || "").split("\n")[0].trim();
         const shortInstruction = rawInstruction.length > 80
@@ -614,8 +632,9 @@ async function toggleDistillRecord(runId, head) {
             ${instructionHtml}
         </div>
         ${outputs.length ? `<div class="distill-detail-group">
-            <div class="distill-detail-title">本次产出 ${outputs.length} 篇（点开看正文）</div>
+            <div class="distill-detail-title">本次产出 ${outputs.length} 篇${counts ? `（${counts}）` : ""}（点开看正文）</div>
             ${outputs.map((uri) => `<button class="distill-file" data-uri="${esc(uri)}">
+                ${kindBadge(kindOf(uri))}
                 <span class="distill-file-name">${esc(uri.split("/").pop())}</span>
                 <span class="distill-file-hint">查看</span>
             </button>`).join("")}
