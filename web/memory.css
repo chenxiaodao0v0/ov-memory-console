@@ -323,8 +323,16 @@
 }
 
 /* 记忆条目：文件名单行省略，状态标签右对齐 */
+/* 名字行用 flex：只有文件名参与省略，徽章永远完整显示 */
 .mem-name {
-    word-break: normal;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.mem-name-text {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
