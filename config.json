@@ -1,23 +1,23 @@
 {
-    "server_url": "http://localhost:1933",
-    "root_key": "",
-    "account_id": "demo",
-    "admin_user": "",
-    "publish_root": "viking://resources/team-memory",
-    "share_root": "viking://resources/share",
-    "categories": [
-        "experiences",
-        "cases",
-        "events",
-        "entities",
-        "preferences"
-    ],
-    "http_host": "127.0.0.1",
-    "http_port": 8765,
-    "request_timeout_seconds": 60,
-    "retry_attempts": 4,
-    "retry_delay_seconds": 0.8,
-    "tls_verify": false,
-    "share_readonly": false,
-    "audit_log": "audit.log"
+  "server_url": "http://localhost:1933",
+  "root_key": "",
+  "account_id": "demo",
+  "admin_user": "",
+  "publish_root": "viking://resources/team-memory",
+  "share_root": "viking://resources/share",
+  "categories": [
+    "experiences",
+    "cases",
+    "events",
+    "entities",
+    "preferences"
+  ],
+  "http_host": "0.0.0.0",
+  "http_port": 8765,
+  "request_timeout_seconds": 60,
+  "retry_attempts": 4,
+  "retry_delay_seconds": 0.8,
+  "tls_verify": false,
+  "share_readonly": false,
+  "audit_log": "audit.log"
 }
