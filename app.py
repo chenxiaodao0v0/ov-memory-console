@@ -19,6 +19,7 @@ from ovclient import OVClient, OVError, audit, load_config, tail_audit
 from linkfix import scan as scan_links
 from memviews import (route_link_repair, route_link_scan,
                       route_memories)
+from shareviews import route_shares
 from distill import (reconcile_pending, route_distill, route_distill_history, route_distill_outputs,
                      route_distill_publish,
                      route_distill_preview, route_distill_status)
@@ -192,39 +193,6 @@ def route_share_content(client: OVClient, query: dict[str, list[str]], body: dic
     key = client.user_key(record.owner_user_id)
     content = client.read_uri(key, record.share_uri)
     return {**record.to_dict(), "content": content}
-
-
-def route_shares(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    owner = _param(query, "owner") or None
-    include_revoked = _param(query, "include_revoked") in ("1", "true", "yes")
-    category = _param(query, "category") or None
-    team_id = _param(query, "team_id") or None
-    if category == ALL_CATEGORIES:
-        category = None
-
-    # 自动自愈：打开清单时若发现磁盘上有未登记的副本，直接补登记，
-    # 不必让用户手动点「全部登记」。失败不阻断列表，只回报状态。
-    autofix: dict[str, Any] = {"ran": False}
-    if _param(query, "autofix") not in ("0", "false", "no"):
-        try:
-            scan = client.share_service.scan_orphans()
-            if scan["count"]:
-                fixed = client.share_service.adopt_orphans(False)
-                autofix = {"ran": True, "found": scan["count"],
-                           "adopted": fixed["ok"], "failed": fixed["failed"]}
-                audit(client.config.audit_log,
-                      {"action": "autofix_orphans", **{k: autofix[k] for k in ("found", "adopted", "failed")}})
-        except Exception as exc:  # 自愈失败绝不能影响清单本身
-            autofix = {"ran": False, "error": str(exc)}
-
-    shares = client.share_service.list_shares(owner, include_revoked, category, team_id)
-    return {
-        "shares": shares,
-        "category": category or ALL_CATEGORIES,
-        "team_id": team_id,
-        "counts": client.share_service.category_counts(owner, include_revoked, team_id),
-        "autofix": autofix,
-    }
 
 
 def route_resync(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:

@@ -750,3 +750,34 @@
     border: 1px solid var(--warning);
 }
 .distill-file .distill-file-name { flex: 1; min-width: 0; }
+
+/* 共享清单：分页条 */
+.pager {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 12px 14px;
+    border-top: 1px solid var(--border);
+}
+.pager-btn {
+    min-width: 30px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--bg-panel);
+    color: var(--text-2);
+    font-size: var(--fs-sm);
+    cursor: pointer;
+}
+.pager-btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--brand); }
+.pager-btn.is-current {
+    background: var(--brand);
+    border-color: var(--brand);
+    color: #fff;
+    font-weight: 600;
+}
+.pager-btn:disabled { opacity: 0.45; cursor: default; }
+.pager-gap { padding: 0 4px; color: var(--text-3); }
+.pager-info { margin-left: auto; font-size: var(--fs-xs); color: var(--text-3); }

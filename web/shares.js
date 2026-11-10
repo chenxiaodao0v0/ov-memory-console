@@ -31,6 +31,10 @@ const STATUS_META = {
 let shareCategory = "all";
 let shareView = "grouped";   // grouped=按团队分组 | current=只看当前空间
 
+const SHARE_PAGE_SIZE = 20;
+let sharePage = 1;
+let shareOrphanHtml = "";   // 手动检查后的孤儿提示内容
+
 async function renderSharesPage() {
     let data;
     try {
@@ -42,7 +46,8 @@ async function renderSharesPage() {
         const me = (typeof currentUserId === "function") ? currentUserId() : null;
         const admin = (typeof isAdmin === "function") ? isAdmin() : true;
         const ownerParam = (!admin && me) ? `&owner=${encodeURIComponent(me)}` : "";
-        data = await api(`/api/shares?include_revoked=1&category=${encodeURIComponent(shareCategory)}${teamParam}${ownerParam}`);
+        data = await api(`/api/shares?include_revoked=1&category=${encodeURIComponent(shareCategory)}${teamParam}${ownerParam}`
+            + `&page=${sharePage}&size=${SHARE_PAGE_SIZE}`);
         if (shareView === "grouped" && typeof loadTeams === "function") {
             await loadTeams();   // 分组标题要团队名与成员数
         }
@@ -50,13 +55,13 @@ async function renderSharesPage() {
         renderPage("shares", `<div class="notice err">加载失败：${esc(error.message)}</div>`);
         return;
     }
-    // 后端会在同一请求里自动补登记未登记副本，这里只负责把结果说出来
+    // 自愈已改为手动触发（放在孤儿提示条里），这里只在真的跑过时反馈
     const fixed = data.autofix || {};
     if (fixed.ran && fixed.adopted) {
-        setStatus(`已自动登记 ${fixed.adopted} 个未同步副本` + (fixed.failed ? `，${fixed.failed} 个失败` : ""),
+        setStatus(`已登记 ${fixed.adopted} 个未同步副本` + (fixed.failed ? `，${fixed.failed} 个失败` : ""),
             fixed.failed ? "err" : "ok");
     } else if (fixed.error) {
-        setStatus(`自动登记失败：${fixed.error}`, "err");
+        setStatus(`登记失败：${fixed.error}`, "err");
     }
     const counts = data.counts || {};
     const totalAll = Object.values(counts).reduce((sum, n) => sum + n, 0);
@@ -70,7 +75,8 @@ async function renderSharesPage() {
     const activeCount = shares.filter((s) => s.status !== "revoked").length;
     const team = (typeof teamState !== "undefined") ? teamState.current : null;
     const scope = team ? `团队「${team.name}」` : "全员共享区";
-    const orphanHtml = await buildOrphanNotice(team);
+    // 孤儿检测要扫共享区全盘（实测 0.6-1.5 秒），不放在首屏，改由按钮触发
+    const orphanHtml = shareOrphanHtml ? `<div id="orphanSlot">${shareOrphanHtml}</div>` : "";
 
     const views = [
         { value: "grouped", label: "按团队分组" },
@@ -83,12 +89,12 @@ async function renderSharesPage() {
     if (shareView === "grouped") {
         const groups = groupShares(shares, (typeof teamState !== "undefined" ? teamState.teams : []) || []);
         const collapsed = readGroupCollapsed();
-        summary = `${groups.length} 个空间 · ${shares.length} 条 · 生效 ${activeCount} 条`;
+        summary = `${groups.length} 个空间 · 共 ${data.total || shares.length} 条 · 本页 ${shares.length} 条`;
         contentHtml = groups.length
             ? groups.map((g) => shareGroupHtml(g, Boolean(collapsed[g.key]))).join("")
             : '<div class="empty">该分类下还没有共享记录</div>';
     } else {
-        summary = `${esc(scope)} · ${shares.length} 条 · 生效 ${activeCount} 条`;
+        summary = `${esc(scope)} · 共 ${data.total || shares.length} 条 · 本页 ${shares.length} 条`;
         contentHtml = shares.length
             ? shares.map(shareRowHtml).join("")
             : '<div class="empty">该分类下还没有共享记录</div>';
@@ -101,21 +107,50 @@ async function renderSharesPage() {
                 <span class="panel-title">${summary}</span>
                 <span class="grow"></span>
                 <div class="view-toggle">${views}</div>
+                <button class="btn btn-sm" id="checkOrphans">检查未登记副本</button>
                 <button class="btn btn-sm" id="refreshShares">刷新</button>
             </div>
             <div class="tab-chips">${chips}</div>
             ${contentHtml}
+            ${pagerHtml(data)}
         </div>`);
 
-    el("refreshShares").onclick = () => renderSharesPage();
+    el("refreshShares").onclick = () => {
+        shareOrphanHtml = "";
+        renderSharesPage();
+    };
+    const checkBtn = el("checkOrphans");
+    if (checkBtn) {
+        checkBtn.onclick = async () => {
+            checkBtn.disabled = true;
+            const label = checkBtn.textContent;
+            checkBtn.textContent = "检查中…";
+            try {
+                shareOrphanHtml = await buildOrphanNotice((typeof teamState !== "undefined") ? teamState.current : null);
+                if (!shareOrphanHtml) setStatus("没有未登记的副本", "ok");
+            } finally {
+                checkBtn.disabled = false;
+                checkBtn.textContent = label;
+            }
+            await renderSharesPage();
+        };
+    }
+    el("genericBody").querySelectorAll("[data-page]").forEach((btn) => {
+        btn.onclick = () => {
+            const next = Number(btn.dataset.page);
+            if (!Number.isFinite(next) || next === sharePage) return;
+            sharePage = next;
+            renderSharesPage();
+        };
+    });
     el("genericBody").querySelectorAll("[data-view-mode]").forEach((btn) => {
-        btn.onclick = () => { shareView = btn.dataset.viewMode; renderSharesPage(); };
+        btn.onclick = () => { shareView = btn.dataset.viewMode; sharePage = 1; renderSharesPage(); };
     });
     el("genericBody").querySelectorAll("[data-toggle-group]").forEach((btn) => {
         btn.onclick = () => toggleShareGroup(btn);
     });
     el("genericBody").querySelectorAll("button.chip[data-cat]").forEach((btn) => {
-        btn.onclick = () => { shareCategory = btn.dataset.cat; renderSharesPage(); };
+        btn.onclick = () => { shareCategory = btn.dataset.cat; sharePage = 1; renderSharesPage(); };
     });
     el("genericBody").querySelectorAll("button[data-view]").forEach((btn) => {
         btn.onclick = () => toggleShareBody(btn.dataset.view, btn);
@@ -303,3 +338,29 @@ async function adoptOrphan(uri, button) {
 }
 
 PAGES.shares = renderSharesPage;
+
+/* ---------- 分页 ---------- */
+
+function pagerHtml(data) {
+    const pages = data.pages || 1;
+    const page = data.page || 1;
+    const total = data.total || 0;
+    if (pages <= 1) {
+        return total ? `<div class="pager"><span class="pager-info">共 ${total} 条</span></div>` : "";
+    }
+    // 页码：首页、末页、当前前后各 1，其余用省略号
+    const nums = [];
+    for (let i = 1; i <= pages; i += 1) {
+        if (i === 1 || i === pages || Math.abs(i - page) <= 1) nums.push(i);
+        else if (nums[nums.length - 1] !== "…") nums.push("…");
+    }
+    const buttons = nums.map((n) => (n === "…"
+        ? '<span class="pager-gap">…</span>'
+        : `<button class="pager-btn${n === page ? " is-current" : ""}" data-page="${n}">${n}</button>`)).join("");
+    return `<div class="pager">
+        <button class="pager-btn" data-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>‹ 上一页</button>
+        ${buttons}
+        <button class="pager-btn" data-page="${page + 1}" ${page >= pages ? "disabled" : ""}>下一页 ›</button>
+        <span class="pager-info">共 ${total} 条 · 第 ${page}/${pages} 页</span>
+    </div>`;
+}
