@@ -168,14 +168,8 @@
 
 /* ---------- 预览区 ---------- */
 .col-preview {
-    padding: 14px 18px;
-    font-family: var(--font-mono);
-    font-size: var(--fs-md);
-    line-height: 1.7;
-    color: var(--text-1);
-    white-space: pre-wrap;
-    word-break: break-word;
-    background: var(--bg-subtle);
+    padding: 0;
+    background: var(--bg-panel);
 }
 .col-preview.is-empty {
     font-family: inherit;
@@ -363,3 +357,111 @@
     line-height: var(--lh-xs);
     color: var(--warning);
 }
+
+/* ---------- 记忆正文排版（markdown 渲染结果）---------- */
+
+.md-body {
+    padding: 18px 22px 28px;
+    font-size: var(--fs-md);
+    line-height: 1.75;
+    color: var(--text-1);
+    word-break: break-word;
+}
+
+.md-h { margin: 22px 0 8px; line-height: 1.35; font-weight: 600; color: var(--text-1); }
+.md-h:first-child { margin-top: 0; }
+.md-h1 {
+    font-size: 19px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+}
+.md-h2 {
+    font-size: 16px;
+    padding-left: 10px;
+    border-left: 3px solid var(--brand);
+}
+.md-h3 { font-size: var(--fs-md); color: var(--text-2); }
+.md-h4, .md-h5, .md-h6 { font-size: var(--fs-sm); color: var(--text-3); }
+
+.md-p { margin: 8px 0; }
+
+.md-list { margin: 6px 0; padding-left: 20px; }
+.md-list .md-list { margin: 2px 0; }
+.md-list li { margin: 3px 0; }
+.md-list li::marker { color: var(--text-3); }
+
+.md-code {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 0.92em;
+    color: var(--text-1);
+}
+
+.md-pre {
+    margin: 10px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-subtle);
+    overflow-x: auto;
+}
+.md-pre code {
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    line-height: 1.6;
+    color: var(--text-1);
+    white-space: pre;
+}
+.md-pre.is-json code { white-space: pre-wrap; word-break: break-all; }
+
+.md-quote {
+    margin: 10px 0;
+    padding: 8px 12px;
+    border-left: 3px solid var(--border);
+    background: var(--bg-subtle);
+    color: var(--text-2);
+}
+
+.md-hr { margin: 18px 0; border: 0; border-top: 1px solid var(--border); }
+
+.md-table {
+    width: 100%;
+    margin: 10px 0;
+    border-collapse: collapse;
+    font-size: var(--fs-sm);
+}
+.md-table th, .md-table td {
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+}
+.md-table th { background: var(--bg-subtle); font-weight: 600; }
+
+.md-link {
+    color: var(--text-1);
+    text-decoration: underline;
+    text-decoration-color: var(--text-3);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 2px;
+    cursor: pointer;
+}
+.md-link:hover {
+    text-decoration-color: var(--brand);
+    background: var(--bg-subtle);
+}
+/* 指向其它记忆的链接：加一个小箭头，和普通外链区分 */
+.md-link[data-md-link]::after { content: " ›"; color: var(--text-3); }
+.md-link.is-dead {
+    color: var(--text-3);
+    text-decoration: line-through;
+    cursor: default;
+    background: none;
+}
+.md-link.is-dead::after { content: ""; }
+
+/* 提炼产出预览里的排版稍微紧凑些 */
+.distill-preview-body.md-body { padding: 12px 14px 16px; font-size: var(--fs-sm); }

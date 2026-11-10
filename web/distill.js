@@ -668,7 +668,8 @@ async function previewRunOutput(run, uri, button) {
                 <span>${esc(uri.split("/").pop())}</span>
                 <button class="btn btn-sm" data-close="1">收起</button>
             </div>
-            <pre class="distill-preview-body">${esc(data.content || "")}</pre>`;
+            <div class="distill-preview-body md-body">${renderMarkdown(data.content || "")}</div>`;
+        bindMarkdownLinks(box, uri);
         const close = box.querySelector("[data-close]");
         if (close) close.onclick = () => {
             box.remove();

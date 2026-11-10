@@ -588,14 +588,8 @@
 .distill-preview-head .btn { margin-left: auto; }
 .distill-preview-body {
     margin: 0;
-    padding: 10px 12px;
-    max-height: 320px;
+    max-height: 340px;
     overflow: auto;
-    font-family: var(--font-mono);
-    font-size: var(--fs-sm);
-    line-height: 1.6;
-    white-space: pre-wrap;
-    word-break: break-word;
 }
 
 /* ---------- 共享清单：按团队分组 ---------- */

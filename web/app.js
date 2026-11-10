@@ -328,13 +328,18 @@ async function previewMemory(uri, row) {
     document.querySelectorAll(".mem-row").forEach((node) => node.classList.remove("is-active"));
     if (row) row.classList.add("is-active");
     const node = el("preview");
-    node.className = "col-body col-preview";
+    node.className = "col-body col-preview is-empty";
     node.textContent = "读取中…";
     try {
         const data = await api(`/api/content?user=${encodeURIComponent(state.user)}`
             + `&uri=${encodeURIComponent(uri)}`);
-        node.textContent = data.content;
+        // 记忆正文是 markdown，渲染成排版好的 HTML；链接可以点击跳到另一条记忆
+        node.className = "col-body col-preview";
+        node.innerHTML = `<div class="md-body">${renderMarkdown(data.content)}</div>`;
+        bindMarkdownLinks(node, uri);
+        node.scrollTop = 0;
     } catch (error) {
+        node.className = "col-body col-preview is-empty";
         node.textContent = `读取失败：${error.message}`;
     }
 }
