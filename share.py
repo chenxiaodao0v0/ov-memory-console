@@ -190,11 +190,20 @@ class ShareStore:
             row = conn.execute("SELECT * FROM shared_assets WHERE share_id = ?", (share_id,)).fetchone()
         return ShareRecord.from_row(row) if row else None
 
-    def find_active(self, owner_user_id: str, src_uri: str) -> ShareRecord | None:
+    def find_active(self, owner_user_id: str, src_uri: str,
+                    team_id: str | None = None) -> ShareRecord | None:
+        """按「所有者 + 源记忆 + 空间」查活跃记录。
+
+        team_id 必须参与匹配：否则「共享到团队」会命中已有的全员记录，
+        复用它（同一个 share_id）并把 team_id 改掉 —— 表现为一条记忆只能
+        待在一个空间，多选共享时前一个空间被悄悄移走。
+        """
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT * FROM shared_assets WHERE owner_user_id = ? AND src_uri = ? AND status <> 'revoked'",
-                (owner_user_id, raw_uri(src_uri)),
+                "SELECT * FROM shared_assets WHERE owner_user_id = ? AND src_uri = ?"
+                " AND status <> 'revoked'"
+                " AND ((team_id IS NULL AND ? IS NULL) OR team_id = ?)",
+                (owner_user_id, raw_uri(src_uri), team_id, team_id),
             ).fetchone()
         return ShareRecord.from_row(row) if row else None
 
@@ -372,7 +381,7 @@ class ShareService:
             # 全员共享区：成员要能写自己的目录，但删不掉别人的
             self._ensure_owner_dir(owner_user_id)
 
-        existing = self.store.find_active(owner_user_id, src_uri)
+        existing = self.store.find_active(owner_user_id, src_uri, team_id)
         share_id = existing.share_id if existing else uuid.uuid4().hex
         shared_at = existing.shared_at if existing else now
 
@@ -449,9 +458,10 @@ class ShareService:
         try:
             self.client.delete_path(key, record.share_uri)
         except OVError as exc:
-            # 团队的 _distilled 是「组员只读 + admin 可管」：所有者本人没有删权限，
-            # 这类由控制台代发的内容改由 admin key 删除。其他路径仍按原权限判定。
-            if "_distilled/" not in record.share_uri or exc.status != 403:
+            # 共享副本所在目录通常只给所有者 write、admin manage，删文件需要 manage；
+            # 所有者不是管理员时会 403。这类由控制台代删的动作改走 admin key，
+            # 账本仍然记在本人名下，不影响「谁撤销的」这条审计。
+            if exc.status != 403:
                 raise
             admin_key, _ = self.client.admin_key()
             self.client.delete_path(admin_key, record.share_uri)
