@@ -229,6 +229,7 @@ async function deleteCurrentTeam() {
 /* ---------- 新建团队 ---------- */
 
 async function openCreateTeam() {
+    showSpacePicker();        // 表单需要容器可见（空间选择页已废弃，容器只承载这张表单）
     let users = [];
     try {
         users = (await api("/api/users")).users || [];
@@ -275,7 +276,8 @@ async function openCreateTeam() {
             <span class="create-progress-time" id="createTime">0s</span>
         </div>
     </div>`;
-    el("createBack").onclick = () => renderSpacePicker();
+    // 空间选择页已不再作为入口，新建团队的表单直接叠在控制台上，返回即关闭
+    el("createBack").onclick = () => { hideSpacePicker(); };
     el("createTeamBtn").onclick = createTeam;
     el("newTeamName").focus();
 }

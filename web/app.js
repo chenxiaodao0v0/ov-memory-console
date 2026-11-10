@@ -399,7 +399,7 @@ loadHealth().then(() => {
         // 老用户：必须显式关掉登录页，否则它会盖在空间选择器上
         el("loginScreen").hidden = true;
         applyIdentity();
-        showSpacePicker();
+        enterSpace(SPACE_ALL);
     } else {
         renderLogin();
     }

@@ -56,8 +56,8 @@ async function renderLogin(fromSwitch = false) {
         cancel.hidden = !fromSwitch;
         cancel.onclick = () => {
             el("loginScreen").hidden = true;
-            applyIdentity();
-            showSpacePicker();
+            applyIdentity();          // 身份没变，直接回到原来的界面
+            el("console").hidden = false;
         };
     }
 
@@ -116,7 +116,8 @@ function doLogin() {
     saveIdentity(user);
     applyIdentity();
     el("loginScreen").hidden = true;
-    showSpacePicker();
+    // 换身份后统一落到全员共享区，不让人先面对一个空间选择页
+    enterSpace(SPACE_ALL);
 }
 
 /* ---------- 身份生效：顶栏 + 导航可见性 ---------- */

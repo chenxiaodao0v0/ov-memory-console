@@ -1,12 +1,11 @@
 /* 空间选择器 + 顶栏空间切换 */
 
 const SPACE_ALL = "all";
-let spaceCounts = { all: 0, byTeam: {}, orphanAll: 0, orphanByTeam: {} };
 
 function showSpacePicker() {
+    // 空间选择页已废弃，这里只剩「新建团队」的表单容器
     el("spacePicker").hidden = false;
     el("console").hidden = true;
-    renderSpacePicker();
 }
 
 function hideSpacePicker() {
@@ -15,115 +14,6 @@ function hideSpacePicker() {
 }
 
 /* ---------- 卡片 ---------- */
-
-async function renderSpacePicker() {
-    const grid = el("pickerGrid");
-    if (!grid) return;
-    try {
-        const [shareData, orphanData] = await Promise.all([
-            api("/api/shares?include_revoked=0"),
-            api("/api/share/orphans").catch(() => ({ orphans: [] })),
-        ]);
-        spaceCounts = groupShareCounts(shareData.shares || [], orphanData.orphans || []);
-        await loadTeams();
-    } catch (error) {
-        setPickerStatus(`空间加载失败：${error.message}`, true);
-        return;
-    }
-    grid.innerHTML = spaceCardHtml(SPACE_ALL, "全员共享区", "账号内全部成员可见", spaceCounts.all, true, spaceCounts.orphanAll)
-        + (teamState.teams || []).map((t) => spaceCardHtml(
-            t.team_id, t.name, `${t.member_count} 位成员`,
-            spaceCounts.byTeam[t.team_id] || 0, false, spaceCounts.orphanByTeam[t.team_id] || 0,
-        )).join("")
-        + createTeamCardHtml();
-    grid.querySelectorAll("[data-space]").forEach((card) => {
-        const activate = () => {
-            const id = card.dataset.space;
-            if (id === "__create__") openCreateTeam();
-            else enterSpace(id);
-        };
-        card.onclick = activate;
-        card.onkeydown = (event) => {
-            if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); }
-        };
-    });
-    showEnvWarning();
-}
-
-/** 新环境首次使用：ACL 未开启时在选择器底部提示，避免建团队时才被拒 */
-async function showEnvWarning() {
-    const box = el("pickerStatus");
-    if (!box) return;
-    try {
-        const pf = await api("/api/preflight");
-        const blocking = (pf.checks || []).filter((c) => c.fatal && !c.ok);
-        if (pf.ok || !blocking.length) {
-            box.textContent = "";
-            box.className = "";
-            return;
-        }
-        box.className = "err";
-        box.textContent = `环境未就绪：${blocking.map((c) => c.name).join("、")}。进入后到「权限」页开启即可。`;
-    } catch (error) {
-        box.textContent = "";
-        box.className = "";
-    }
-}
-
-function groupShareCounts(shares, orphans) {
-    const result = { all: 0, byTeam: {}, orphanAll: 0, orphanByTeam: {} };
-    shares.forEach((s) => {
-        if (!s.team_id) result.all += 1;
-        else result.byTeam[s.team_id] = (result.byTeam[s.team_id] || 0) + 1;
-    });
-    orphans.forEach((o) => {
-        const slug = teamSlugOf(o.uri);
-        if (!slug) {
-            result.all += 1;
-            result.orphanAll += 1;
-            return;
-        }
-        const team = (teamState.teams || []).find((t) => t.slug === slug);
-        if (team) {
-            result.byTeam[team.team_id] = (result.byTeam[team.team_id] || 0) + 1;
-            result.orphanByTeam[team.team_id] = (result.orphanByTeam[team.team_id] || 0) + 1;
-        }
-    });
-    return result;
-}
-
-function teamSlugOf(uri) {
-    const text = String(uri || "");
-    const marker = "/team-memory/";
-    const at = text.indexOf(marker);
-    if (at < 0) return null;
-    return text.slice(at + marker.length).split("/")[0] || null;
-}
-
-function spaceCardHtml(id, name, meta, count, isPrimary, orphanCount) {
-    const pending = orphanCount > 0
-        ? `<span class="space-pending" title="磁盘上存在但未登记在清单里">${orphanCount} 未登记</span>`
-        : "";
-    return `<div class="space-card${isPrimary ? " primary" : ""}" role="button" tabindex="0" data-space="${esc(id)}">
-        <div class="space-card-top">
-            <span>${isPrimary ? "公共空间" : "团队空间"}</span>
-            <span>${count} 条共享 ${pending}</span>
-        </div>
-        <div class="space-card-name">${esc(name)}</div>
-        <div class="space-card-meta">${esc(meta)}</div>
-        <div class="space-card-enter">进入<span aria-hidden="true">→</span></div>
-    </div>`;
-}
-
-function createTeamCardHtml() {
-    return `<div class="space-card create" role="button" tabindex="0" data-space="__create__">
-        <div class="create-plus" aria-hidden="true">+</div>
-        <div class="space-card-name">新建团队</div>
-        <div class="space-card-meta">选几个人组成团队，共享只对成员可见</div>
-    </div>`;
-}
-
-/* ---------- 进入空间 ---------- */
 
 async function enterSpace(spaceId) {
     setPickerStatus("");
@@ -159,4 +49,63 @@ function setSpaceBadge(name, sub, isTeam) {
 
 /* ---------- 绑定 ---------- */
 
-el("spaceTrigger").onclick = () => showSpacePicker();
+el("spaceTrigger").onclick = (event) => {
+    event.stopPropagation();
+    openSpaceMenu(el("spaceTrigger"));
+};
+
+/* ---------- 顶栏空间下拉 ---------- */
+
+let spaceMenuNode = null;
+
+function closeSpaceMenu() {
+    if (spaceMenuNode) { spaceMenuNode.remove(); spaceMenuNode = null; }
+}
+
+/** 顶栏空间按钮的下拉：全员共享区 + 各团队 + 新建团队 */
+async function openSpaceMenu(anchor) {
+    closeSpaceMenu();
+    let teams = teamState.teams || [];
+    if (!teams.length) {
+        try { await loadTeams(); teams = teamState.teams || []; } catch (error) { /* 保持空 */ }
+    }
+    const current = teamState.scope === SPACE_ALL || !teamState.current ? SPACE_ALL : teamState.current.team_id;
+    const item = (id, name, sub, isCurrent) => `
+        <button class="space-menu-item${isCurrent ? " is-current" : ""}" data-pick="${esc(id)}">
+            <span class="space-menu-name">${esc(name)}</span>
+            <span class="space-menu-sub">${esc(sub)}</span>
+            ${isCurrent ? '<span class="space-menu-tick">✓</span>' : ""}
+        </button>`;
+
+    const box = document.createElement("div");
+    box.className = "space-menu";
+    box.innerHTML = item(SPACE_ALL, "全员共享区", "账号内所有人可见", current === SPACE_ALL)
+        + teams.map((t) => item(t.team_id, t.name, `${t.member_count} 位成员`, current === t.team_id)).join("")
+        + `<div class="space-menu-sep"></div>
+           <button class="space-menu-item" data-pick="__create__">
+               <span class="space-menu-name">＋ 新建团队</span>
+               <span class="space-menu-sub">建组、建目录、配权限</span>
+           </button>`;
+
+    document.body.appendChild(box);
+    const rect = anchor.getBoundingClientRect();
+    box.style.left = `${Math.max(8, rect.left)}px`;
+    box.style.top = `${rect.bottom + 6}px`;
+    spaceMenuNode = box;
+
+    box.querySelectorAll("[data-pick]").forEach((btn) => {
+        btn.onclick = () => {
+            const id = btn.dataset.pick;
+            closeSpaceMenu();
+            if (id === "__create__") openCreateTeam();
+            else enterSpace(id);
+        };
+    });
+}
+
+document.addEventListener("click", (event) => {
+    if (!spaceMenuNode) return;
+    if (spaceMenuNode.contains(event.target)) return;
+    if (event.target.closest("#spaceTrigger")) return;
+    closeSpaceMenu();
+});

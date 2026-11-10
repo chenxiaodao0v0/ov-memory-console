@@ -654,3 +654,34 @@ input[type="text"], select {
     line-height: 16px;
 }
 .picker-user .chevron { font-size: var(--fs-xs); color: var(--text-3); }
+
+/* 顶栏空间下拉 */
+.space-menu {
+    position: fixed;
+    z-index: 200;
+    min-width: 240px;
+    padding: 6px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow-lg);
+}
+.space-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 8px;
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+}
+.space-menu-item:hover { background: var(--bg-hover); }
+.space-menu-item.is-current { background: var(--bg-subtle); }
+.space-menu-name { flex: 1; min-width: 0; font-size: var(--fs-sm); color: var(--text-1);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space-menu-sub { flex-shrink: 0; font-size: var(--fs-xs); color: var(--text-3); }
+.space-menu-tick { flex-shrink: 0; color: var(--success); font-size: var(--fs-sm); }
+.space-menu-sep { height: 1px; margin: 4px 2px; background: var(--border); }
