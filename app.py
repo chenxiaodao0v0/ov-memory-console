@@ -15,7 +15,8 @@ from typing import Any, Callable
 
 from ovclient import OVClient, OVError, audit, load_config, tail_audit
 from linkfix import scan as scan_links
-from memviews import route_memories
+from memviews import (route_link_repair, route_link_scan,
+                      route_memories)
 from distill import (route_distill, route_distill_history, route_distill_outputs,
                      route_distill_publish,
                      route_distill_preview, route_distill_status)
@@ -481,19 +482,6 @@ def route_audit(client: OVClient, query: dict[str, list[str]], body: dict[str, A
     return {"entries": tail_audit(client.config.audit_log, limit)}
 
 
-def route_link_scan(client: OVClient, query: dict[str, list[str]],
-                    body: dict[str, Any] | None) -> dict[str, Any]:
-    payload = body or {}
-    user = _require(str(payload.get("user") or _param(query, "user") or ""), "user")
-    # 默认只体检；必须显式 confirm 才允许回写（2026-11-10 回写曾把 19 篇 case
-    # 的正文写重复，虽已全部还原，但仍要求二次确认）
-    apply = bool(payload.get("apply")) and bool(payload.get("confirm"))
-    strip_dead = payload.get("strip_dead")
-    strip_dead = True if strip_dead is None else bool(strip_dead)
-    limit = int(payload.get("limit") or 0)
-    return scan_links(client, user, apply, strip_dead, limit)
-
-
 ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str, Any] | None], dict[str, Any]]] = {
     ("GET", "/api/health"): route_health,
     ("GET", "/api/users"): route_users,
@@ -519,6 +507,7 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/acl/boards"): route_acl_boards,
     ("POST", "/api/acl/prepare"): route_acl_prepare,
     ("POST", "/api/links/scan"): route_link_scan,
+    ("POST", "/api/links/repair"): route_link_repair,
     ("GET", "/api/preflight"): route_preflight,
     ("GET", "/api/distill/preview"): route_distill_preview,
     ("POST", "/api/distill"): route_distill,

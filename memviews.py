@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from linkfix import build_mapping as build_link_mapping
+from linkfix import repair as repair_links
+from linkfix import scan as scan_links
 from ovclient import OVClient, OVError, audit
 
 HTTP_BAD_REQUEST = 400
@@ -111,3 +114,33 @@ def route_memories(client: OVClient, query: dict[str, list[str]],
             for t in member_teams
         ],
     }
+
+
+def route_link_scan(client: OVClient, query: dict[str, list[str]],
+                    body: dict[str, Any] | None) -> dict[str, Any]:
+    """链接体检。默认只读，回写需要 confirm=true。"""
+    payload = body or {}
+    user = _require(str(payload.get("user") or _param(query, "user") or ""), "user")
+    apply = bool(payload.get("apply")) and bool(payload.get("confirm"))
+    strip_dead = payload.get("strip_dead")
+    strip_dead = True if strip_dead is None else bool(strip_dead)
+    return scan_links(client, user, apply, strip_dead, int(payload.get("limit") or 0))
+
+
+def route_link_repair(client: OVClient, query: dict[str, list[str]],
+                      body: dict[str, Any] | None) -> dict[str, Any]:
+    """按「旧名→新名」映射修链接；不传映射时用最近一次提炼的删/增推断。"""
+    payload = body or {}
+    user = _require(str(payload.get("user") or _param(query, "user") or ""), "user")
+    dry_run = payload.get("dry_run")
+    dry_run = True if dry_run is None else bool(dry_run)
+    mapping = payload.get("mapping") or {}
+    if not mapping:
+        store = getattr(client, "distill_store", None)
+        source = store.link_mapping_source(user) if store is not None else None
+        if source:
+            mapping = build_link_mapping(source["deleted_uris"], source["added_uris"])
+    if not mapping:
+        return {"user": user, "dry_run": dry_run, "mapping": {}, "doc_count": 0,
+                "docs": [], "note": "没有可用的旧名→新名映射（需要一次发生过删除的提炼）"}
+    return repair_links(client, user, mapping, dry_run=dry_run)

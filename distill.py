@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import re
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -306,7 +307,9 @@ def route_distill_status(client: OVClient, query: dict[str, list[str]],
                 error=error,
                 added_uris=result.get("adds") or [],
                 updated_uris=result.get("updates") or [],
+                deleted_uris=result.get("deletes") or [],
             )
+            _autorepair_links(client, user, result)
 
     return {
         "task_id": task_id,
@@ -317,6 +320,26 @@ def route_distill_status(client: OVClient, query: dict[str, list[str]],
         "friendly_error": explain_error(error),
         "result": result,
     }
+
+
+def _autorepair_links(client: OVClient, user: str, result: dict[str, Any]) -> None:
+    """提炼写完就修链接：把指向「本轮被删文件」的引用改到「本轮新增文件」。
+
+    必须在后台线程跑：一次要读上干篇文档，阻塞住前端轮询会让人以为任务卡死。
+    """
+    from linkfix import build_mapping, repair
+
+    mapping = build_mapping(result.get("deletes") or [], result.get("adds") or [])
+    if not mapping:
+        return
+
+    def work() -> None:
+        try:
+            repair(client, user, mapping, dry_run=False)
+        except Exception:            # 修复失败不能影响提炼结果记录
+            pass
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 def route_distill_history(client: OVClient, query: dict[str, list[str]],

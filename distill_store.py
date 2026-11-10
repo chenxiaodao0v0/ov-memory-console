@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS distill_runs (
   updated_uris TEXT,
   published_team TEXT,
   published_uris TEXT,
+  deleted_uris TEXT,
   created_at   TEXT NOT NULL,
   finished_at  TEXT
 );
@@ -115,6 +116,8 @@ class DistillStore:
                 conn.execute("ALTER TABLE distill_runs ADD COLUMN published_team TEXT")
             if "published_uris" not in cols:
                 conn.execute("ALTER TABLE distill_runs ADD COLUMN published_uris TEXT")
+            if "deleted_uris" not in cols:
+                conn.execute("ALTER TABLE distill_runs ADD COLUMN deleted_uris TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10)
@@ -144,18 +147,21 @@ class DistillStore:
     def finish(self, run_id: str, *, status: str, adds: int = 0, updates: int = 0,
                deletes: int = 0, error: str | None = None,
                added_uris: list[str] | None = None,
-               updated_uris: list[str] | None = None) -> None:
+               updated_uris: list[str] | None = None,
+               deleted_uris: list[str] | None = None) -> None:
         added = list(added_uris or [])
         updated = list(updated_uris or [])
+        deleted = list(deleted_uris or [])
         union = added + updated
         with self._connect() as conn:
             conn.execute(
                 "UPDATE distill_runs SET status=?, adds=?, updates=?, deletes=?, error=?,"
-                " output_uris=?, added_uris=?, updated_uris=?, finished_at=? WHERE run_id=?",
+                " output_uris=?, added_uris=?, updated_uris=?, deleted_uris=?, finished_at=? WHERE run_id=?",
                 (status, adds, updates, deletes, (error or None),
                  json.dumps(union, ensure_ascii=False) if union else None,
                  json.dumps(added, ensure_ascii=False) if added else None,
                  json.dumps(updated, ensure_ascii=False) if updated else None,
+                 json.dumps(deleted, ensure_ascii=False) if deleted else None,
                  utc_now(), run_id),
             )
 
@@ -168,6 +174,21 @@ class DistillStore:
                 (f"{team_name}（{team_id}）",
                  json.dumps(uris, ensure_ascii=False) if uris else None, run_id),
             )
+
+    def link_mapping_source(self, user_id: str) -> dict[str, list[str]] | None:
+        """最近一次「既删又增」的运行，用于推断旧名→新名映射。"""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT deleted_uris, added_uris FROM distill_runs"
+                " WHERE user_id=? AND status='completed'"
+                " AND deleted_uris IS NOT NULL AND added_uris IS NOT NULL"
+                " ORDER BY created_at DESC LIMIT 1",
+                (user_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {"deleted_uris": json.loads(row["deleted_uris"]),
+                "added_uris": json.loads(row["added_uris"])}
 
     def get(self, run_id: str) -> DistillRun | None:
         with self._connect() as conn:
