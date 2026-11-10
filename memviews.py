@@ -20,6 +20,8 @@ DEFAULT_LIST_CATEGORY = "cases"
 ALL_CATEGORIES = "all"
 
 SHARE_FILTERS = ("private", "global", "team", "shared")
+DEFAULT_PAGE_SIZE = 50
+MAX_PAGE_SIZE = 200
 
 
 def _param(query: dict[str, list[str]], name: str) -> str:
@@ -99,15 +101,34 @@ def route_memories(client: OVClient, query: dict[str, list[str]],
     if share_filter:
         memories = [m for m in memories if match_share_filter(m["scopes"], share_filter)]
 
+    total = len(memories)
+    try:
+        page = max(1, int(_param(query, "page") or 1))
+    except ValueError:
+        page = 1
+    try:
+        size = int(_param(query, "size") or DEFAULT_PAGE_SIZE)
+    except ValueError:
+        size = DEFAULT_PAGE_SIZE
+    size = max(10, min(size, MAX_PAGE_SIZE))
+    pages = max(1, (total + size - 1) // size)
+    page = min(page, pages)
+    start = (page - 1) * size
+    page_items = memories[start:start + size]
+
     audit(client.config.audit_log, {"action": "list_memories", "user": user,
                                     "category": category, "team_id": team_id,
-                                    "share": share_filter, "count": len(memories)})
+                                    "share": share_filter, "count": total})
     return {
         "user": user,
         "category": category or ALL_CATEGORIES,
         "team_id": team_id,
         "share": share_filter,
-        "memories": memories,
+        "memories": page_items,
+        "total": total,
+        "page": page,
+        "size": size,
+        "pages": pages,
         "shared_count": sum(1 for item in memories if item["shared"]),
         "team_options": [
             {"team_id": t["team_id"], "name": t["name"], "member_count": t["member_count"]}

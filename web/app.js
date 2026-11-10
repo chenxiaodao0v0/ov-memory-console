@@ -11,6 +11,9 @@ const state = {
     config: null,
     tab: "memory",
     teamOptions: [],
+    memPage: 1,
+    memTotal: 0,
+    memPages: 1,
 };
 
 const PAGES = {};   // tab -> async render()
@@ -178,7 +181,7 @@ async function loadUsers() {
 
 /* ---------- 记忆列表 ---------- */
 
-async function selectUser(userId) {
+async function selectUser(userId, keepPage = false) {
     state.user = userId;
     state.selected.clear();
     document.querySelectorAll(".user-row").forEach((node) => {
@@ -189,6 +192,8 @@ async function selectUser(userId) {
         setPreviewText("点击中间条目查看正文");
     }
     el("publishBtn").disabled = true;
+    // 换成员/换分类时回第 1 页，避免停在超范围的空页
+    if (!keepPage) state.memPage = 1;
     // 先把该用户的提炼产出集合取回来，列表才能打标
     await loadDistillOutputs(userId);
     const category = el("categorySel").value;
@@ -198,15 +203,21 @@ async function selectUser(userId) {
         const shareVal = el("shareFilter") ? el("shareFilter").value : "";
         const shareParam = shareVal ? `&share=${encodeURIComponent(shareVal)}` : "";
         const data = await api(`/api/memories?user=${encodeURIComponent(userId)}`
-            + `&category=${encodeURIComponent(category)}${teamParam}${shareParam}`);
+            + `&category=${encodeURIComponent(category)}${teamParam}${shareParam}`
+            + `&page=${state.memPage}&size=${MEM_PAGE_SIZE}`);
         state.memories = data.memories || [];
         state.teamOptions = data.team_options || [];
+        state.memTotal = data.total || state.memories.length;
+        state.memPages = data.pages || 1;
+        state.memPage = data.page || 1;
         el("linkHint").textContent = category === "cases" ? "共享 case 会带上关联经验" : "";
         renderMemories();
     } catch (error) {
         el("memories").innerHTML = `<div class="empty">${esc(error.message)}</div>`;
     }
 }
+
+const MEM_PAGE_SIZE = 50;
 
 function renderMemories() {
     const box = el("memories");
@@ -251,12 +262,46 @@ function renderMemories() {
             previewMemory(uri, row);
         };
     });
+    box.insertAdjacentHTML("beforeend", memPagerHtml());
+    box.querySelectorAll("[data-mem-page]").forEach((btn) => {
+        btn.onclick = (event) => {
+            event.stopPropagation();
+            const next = Number(btn.dataset.memPage);
+            if (!Number.isFinite(next) || next === state.memPage) return;
+            state.memPage = next;
+            selectUser(state.user, true);
+            box.scrollTop = 0;
+        };
+    });
+}
+
+/** 记忆列表分页条：记忆会越攒越多，长滚动翻找很费劲 */
+function memPagerHtml() {
+    const pages = state.memPages || 1;
+    const page = state.memPage || 1;
+    if (pages <= 1) return "";
+    const nums = [];
+    for (let i = 1; i <= pages; i += 1) {
+        if (i === 1 || i === pages || Math.abs(i - page) <= 1) nums.push(i);
+        else if (nums[nums.length - 1] !== "…") nums.push("…");
+    }
+    const buttons = nums.map((n) => (n === "…"
+        ? '<span class="pager-gap">…</span>'
+        : `<button class="pager-btn${n === page ? " is-current" : ""}" data-mem-page="${n}">${n}</button>`)).join("");
+    return `<div class="pager pager-inline">
+        <button class="pager-btn" data-mem-page="${page - 1}" ${page <= 1 ? "disabled" : ""}>‹</button>
+        ${buttons}
+        <button class="pager-btn" data-mem-page="${page + 1}" ${page >= pages ? "disabled" : ""}>›</button>
+        <span class="pager-info">${page}/${pages} 页</span>
+    </div>`;
 }
 
 function updateMemCount() {
     const shared = state.memories.filter((m) => m.shared).length;
-    el("memCount").innerHTML = `${state.memories.length} 条`
-        + (shared ? ` · <span style="color:var(--success);font-weight:600">已共享 ${shared}</span>` : "");
+    const total = state.memTotal || state.memories.length;
+    el("memCount").innerHTML = `${total} 条`
+        + (state.memPages > 1 ? ` · 本页 ${state.memories.length}` : "")
+        + (shared ? ` · <span style="color:var(--success);font-weight:600">本页已共享 ${shared}</span>` : "");
 }
 
 /* ---------- 单条共享开关 ---------- */

@@ -465,3 +465,20 @@
 
 /* 提炼产出预览里的排版稍微紧凑些 */
 .distill-preview-body.md-body { padding: 12px 14px 16px; font-size: var(--fs-sm); }
+
+/* 记忆列表分页条（贴在列表末尾） */
+.pager-inline {
+    position: sticky;
+    bottom: 0;
+    border-top: 1px solid var(--border);
+    background: var(--bg-panel);
+    padding: 8px 12px;
+    gap: 4px;
+}
+.pager-inline .pager-btn {
+    min-width: 26px;
+    height: 24px;
+    padding: 0 6px;
+    font-size: var(--fs-xs);
+}
+.pager-inline .pager-info { font-size: var(--fs-xs); }
