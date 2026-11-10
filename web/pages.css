@@ -781,3 +781,77 @@
 .pager-btn:disabled { opacity: 0.45; cursor: default; }
 .pager-gap { padding: 0 4px; color: var(--text-3); }
 .pager-info { margin-left: auto; font-size: var(--fs-xs); color: var(--text-3); }
+
+/* 共享清单：先选空间 */
+.space-pick-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 10px;
+    padding: 14px;
+}
+.space-pick-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-panel);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+}
+.space-pick-card:hover {
+    border-color: var(--brand);
+    background: var(--bg-hover);
+}
+.space-pick-avatar {
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    display: grid;
+    place-items: center;
+    border-radius: var(--r-md);
+    background: var(--bg-subtle);
+    color: var(--text-2);
+    font-size: var(--fs-md);
+    font-weight: 600;
+}
+.space-pick-card.is-team .space-pick-avatar {
+    background: var(--success-light);
+    color: var(--success);
+}
+.space-pick-main { flex: 1; min-width: 0; }
+.space-pick-name {
+    display: block;
+    font-size: var(--fs-md);
+    font-weight: 600;
+    color: var(--text-1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.space-pick-sub {
+    display: block;
+    margin-top: 2px;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+}
+.space-pick-count {
+    flex-shrink: 0;
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+}
+
+/* 当前空间小标签 */
+.space-pill {
+    padding: 1px 8px;
+    border-radius: 9px;
+    background: var(--bg-subtle);
+    color: var(--text-3);
+    font-size: var(--fs-xs);
+}
+
+/* 单一空间的清单容器 */
+.share-list { display: flex; flex-direction: column; }

@@ -29,33 +29,49 @@ const STATUS_META = {
 };
 
 let shareCategory = "all";
-let shareView = "grouped";   // grouped=按团队分组 | current=只看当前空间
+// 两级导航：null = 正在选空间；具体值 = 只看那个空间
+//   "__all__" → 全员共享区；其余是 team_id
+let shareSpace = null;
 
 const SHARE_PAGE_SIZE = 20;
 let sharePage = 1;
-let shareOrphanHtml = "";   // 手动检查后的孤儿提示内容
+let shareOrphanHtml = "";
+
+/** 空间标识 → { key, name, sub, teamId } */
+function shareSpaceMeta(key) {
+    if (!key) return null;
+    if (key === "__all__") {
+        return { key, teamId: null, name: "全员共享区", sub: "账号内所有人可见" };
+    }
+    const team = ((typeof teamState !== "undefined" ? teamState.teams : []) || [])
+        .find((t) => t.team_id === key);
+    return team
+        ? { key, teamId: key, name: team.name, sub: `${team.member_count} 位成员` }
+        : { key, teamId: key, name: "已删除团队", sub: "团队已不存在", missing: true };
+}
 
 async function renderSharesPage() {
+    // 第一级：先选空间
+    if (!shareSpace) {
+        await renderShareSpacePicker();
+        return;
+    }
+
     let data;
+    const meta = shareSpaceMeta(shareSpace);
     try {
-        const team = (typeof teamState !== "undefined") ? teamState.current : null;
-        // 分组模式要看到所有空间，故不按 team_id 过滤
-        const teamParam = (shareView === "current" && team)
-            ? `&team_id=${encodeURIComponent(team.team_id)}` : "";
-        // 普通成员只显示自己的共享
         const me = (typeof currentUserId === "function") ? currentUserId() : null;
         const admin = (typeof isAdmin === "function") ? isAdmin() : true;
         const ownerParam = (!admin && me) ? `&owner=${encodeURIComponent(me)}` : "";
-        data = await api(`/api/shares?include_revoked=1&category=${encodeURIComponent(shareCategory)}${teamParam}${ownerParam}`
-            + `&page=${sharePage}&size=${SHARE_PAGE_SIZE}`);
-        if (shareView === "grouped" && typeof loadTeams === "function") {
-            await loadTeams();   // 分组标题要团队名与成员数
-        }
+        // 只取所选空间的共享：全员共享区不带 team_id，团队带 team_id
+        const teamParam = meta && meta.teamId ? `&team_id=${encodeURIComponent(meta.teamId)}` : "";
+        data = await api(`/api/shares?include_revoked=1&category=${encodeURIComponent(shareCategory)}`
+            + `${teamParam}${ownerParam}&page=${sharePage}&size=${SHARE_PAGE_SIZE}`);
     } catch (error) {
         renderPage("shares", `<div class="notice err">加载失败：${esc(error.message)}</div>`);
         return;
     }
-    // 自愈已改为手动触发（放在孤儿提示条里），这里只在真的跑过时反馈
+
     const fixed = data.autofix || {};
     if (fixed.ran && fixed.adopted) {
         setStatus(`已登记 ${fixed.adopted} 个未同步副本` + (fixed.failed ? `，${fixed.failed} 个失败` : ""),
@@ -63,6 +79,7 @@ async function renderSharesPage() {
     } else if (fixed.error) {
         setStatus(`登记失败：${fixed.error}`, "err");
     }
+
     const counts = data.counts || {};
     const totalAll = Object.values(counts).reduce((sum, n) => sum + n, 0);
     const chips = SHARE_CATEGORY_TABS.map((tab) => {
@@ -72,49 +89,34 @@ async function renderSharesPage() {
     }).join("");
 
     const shares = data.shares || [];
-    const activeCount = shares.filter((s) => s.status !== "revoked").length;
-    const team = (typeof teamState !== "undefined") ? teamState.current : null;
-    const scope = team ? `团队「${team.name}」` : "全员共享区";
-    // 孤儿检测要扫共享区全盘（实测 0.6-1.5 秒），不放在首屏，改由按钮触发
+    const total = data.total != null ? data.total : shares.length;
     const orphanHtml = shareOrphanHtml ? `<div id="orphanSlot">${shareOrphanHtml}</div>` : "";
 
-    const views = [
-        { value: "grouped", label: "按团队分组" },
-        { value: "current", label: team ? `只看「${team.name}」` : "只看全员共享区" },
-    ].map((v) => `<button class="view-btn${shareView === v.value ? " is-active" : ""}"
-        data-view-mode="${v.value}">${esc(v.label)}</button>`).join("");
-
-    let contentHtml;
-    let summary;
-    if (shareView === "grouped") {
-        const groups = groupShares(shares, (typeof teamState !== "undefined" ? teamState.teams : []) || []);
-        const collapsed = readGroupCollapsed();
-        summary = `${groups.length} 个空间 · 共 ${data.total || shares.length} 条 · 本页 ${shares.length} 条`;
-        contentHtml = groups.length
-            ? groups.map((g) => shareGroupHtml(g, Boolean(collapsed[g.key]))).join("")
-            : '<div class="empty">该分类下还没有共享记录</div>';
-    } else {
-        summary = `${esc(scope)} · 共 ${data.total || shares.length} 条 · 本页 ${shares.length} 条`;
-        contentHtml = shares.length
-            ? shares.map(shareRowHtml).join("")
-            : '<div class="empty">该分类下还没有共享记录</div>';
-    }
-
     renderPage("shares", `
-        ${orphanHtml}
         <div class="panel">
             <div class="panel-head">
-                <span class="panel-title">${summary}</span>
+                <button class="link-back" id="backToSpaces">← 切换空间</button>
+                <span class="panel-title">${esc(meta ? meta.name : "共享清单")}</span>
+                <span class="space-pill">${esc(meta ? meta.sub : "")}</span>
                 <span class="grow"></span>
-                <div class="view-toggle">${views}</div>
+                <span class="panel-title">共 ${total} 条 · 本页 ${shares.length} 条</span>
                 <button class="btn btn-sm" id="checkOrphans">检查未登记副本</button>
                 <button class="btn btn-sm" id="refreshShares">刷新</button>
             </div>
             <div class="tab-chips">${chips}</div>
-            ${contentHtml}
+            ${orphanHtml}
+            ${shares.length
+                ? `<div class="share-list">${shares.map(shareRowHtml).join("")}</div>`
+                : '<div class="empty">该空间该分类下还没有共享记录</div>'}
             ${pagerHtml(data)}
         </div>`);
 
+    el("backToSpaces").onclick = () => {
+        shareSpace = null;
+        sharePage = 1;
+        shareOrphanHtml = "";
+        renderSharesPage();
+    };
     el("refreshShares").onclick = () => {
         shareOrphanHtml = "";
         renderSharesPage();
@@ -126,7 +128,8 @@ async function renderSharesPage() {
             const label = checkBtn.textContent;
             checkBtn.textContent = "检查中…";
             try {
-                shareOrphanHtml = await buildOrphanNotice((typeof teamState !== "undefined") ? teamState.current : null);
+                shareOrphanHtml = await buildOrphanNotice(
+                    meta && meta.teamId ? { team_id: meta.teamId } : null);
                 if (!shareOrphanHtml) setStatus("没有未登记的副本", "ok");
             } finally {
                 checkBtn.disabled = false;
@@ -143,12 +146,6 @@ async function renderSharesPage() {
             renderSharesPage();
         };
     });
-    el("genericBody").querySelectorAll("[data-view-mode]").forEach((btn) => {
-        btn.onclick = () => { shareView = btn.dataset.viewMode; sharePage = 1; renderSharesPage(); };
-    });
-    el("genericBody").querySelectorAll("[data-toggle-group]").forEach((btn) => {
-        btn.onclick = () => toggleShareGroup(btn);
-    });
     el("genericBody").querySelectorAll("button.chip[data-cat]").forEach((btn) => {
         btn.onclick = () => { shareCategory = btn.dataset.cat; sharePage = 1; renderSharesPage(); };
     });
@@ -163,6 +160,69 @@ async function renderSharesPage() {
     });
     const adoptAllBtn = el("adoptAllBtn");
     if (adoptAllBtn) adoptAllBtn.onclick = () => adoptAllOrphans(adoptAllBtn);
+}
+
+/** 第一级：选择要查看哪个记忆空间的共享清单 */
+async function renderShareSpacePicker() {
+    let teams = [];
+    try {
+        if (typeof loadTeams === "function") await loadTeams();
+        teams = (typeof teamState !== "undefined" ? teamState.teams : []) || [];
+    } catch (error) {
+        /* 团队拉不到时至少还能看全员共享区 */
+    }
+    // 每个空间各取一次条数，用于卡片上的计数
+    let allCount = 0;
+    const byTeam = {};
+    try {
+        const base = await api("/api/shares?include_revoked=1&size=200");
+        allCount = (base.counts && Object.values(base.counts).reduce((a, b) => a + b, 0)) || 0;
+        const per = await Promise.all(teams.map((t) =>
+            api(`/api/shares?include_revoked=1&team_id=${encodeURIComponent(t.team_id)}&size=1`)
+                .then((d) => [t.team_id, d.total || 0])
+                .catch(() => [t.team_id, 0])));
+        per.forEach(([id, n]) => { byTeam[id] = n; });
+        // 全员共享区的条数 = 总数 - 各团队之和
+        const teamSum = Object.values(byTeam).reduce((a, b) => a + b, 0);
+        allCount = Math.max(0, allCount - teamSum);
+    } catch (error) {
+        /* 计数失败不影响进入 */
+    }
+
+    const card = (key, name, sub, count, isTeam) => `
+        <button class="space-pick-card${isTeam ? " is-team" : ""}" data-pick-space="${esc(key)}">
+            <span class="space-pick-avatar">${esc((name || "空").slice(0, 1))}</span>
+            <span class="space-pick-main">
+                <span class="space-pick-name">${esc(name)}</span>
+                <span class="space-pick-sub">${esc(sub)}</span>
+            </span>
+            <span class="space-pick-count">${count} 条</span>
+        </button>`;
+
+    renderPage("shares", `
+        <div class="panel">
+            <div class="panel-head">
+                <span class="panel-title">查看哪个空间的共享清单</span>
+                <span class="grow"></span>
+                <button class="btn btn-sm" id="refreshSpaces">刷新</button>
+            </div>
+            <div class="space-pick-grid">
+                ${card("__all__", "全员共享区", "账号内所有人可见", allCount, false)}
+                ${teams.map((t) => card(t.team_id, t.name, `${t.member_count} 位成员`,
+                    byTeam[t.team_id] || 0, true)).join("")}
+            </div>
+        </div>`);
+
+    el("refreshSpaces").onclick = () => renderSharesPage();
+    el("genericBody").querySelectorAll("[data-pick-space]").forEach((btn) => {
+        btn.onclick = () => {
+            shareSpace = btn.dataset.pickSpace;
+            sharePage = 1;
+            shareCategory = "all";
+            shareOrphanHtml = "";
+            renderSharesPage();
+        };
+    });
 }
 
 function shareRowHtml(s) {
