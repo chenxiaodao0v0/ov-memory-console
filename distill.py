@@ -376,8 +376,11 @@ def route_distill_publish(client: OVClient, query: dict[str, list[str]],
     target_dir = client.team_service.ensure_distilled_dir(team_id)
     user_key = client.user_key(user)
     admin_key, _ = client.admin_key()
-    existing = {n.split("/")[-1] for n in client.list_tree(admin_key, target_dir)
-                if not n.get("isDir")}
+    existing = {
+        node["uri"].split("/")[-1]
+        for node in client.list_tree(admin_key, target_dir)
+        if not node.get("isDir")
+    }
 
     published: list[dict[str, str]] = []
     skipped: list[dict[str, str]] = []
@@ -396,6 +399,7 @@ def route_distill_publish(client: OVClient, query: dict[str, list[str]],
             skipped.append({"uri": uri, "reason": exc.message})
             continue
         existing.add(final)
+        _record_publish(client, user, team_id, category_of_uri(uri), uri, dest, content)
         published.append({"src": uri, "dest": dest})
 
     audit(client.config.audit_log, {"action": "distill_publish", "user": user,
@@ -403,6 +407,42 @@ def route_distill_publish(client: OVClient, query: dict[str, list[str]],
                                     "published": len(published), "skipped": len(skipped)})
     return {"team_id": team_id, "team_name": team.name, "team_uri": target_dir,
             "published": published, "skipped": skipped}
+
+
+def _record_publish(client: OVClient, user: str, team_id: str, category: str,
+                   src_uri: str, dest: str, content: str) -> None:
+    """把「发布到团队」写进共享账本。
+
+    不写账本的话，记忆列表仍然显示「私有」——列表的共享状态完全由账本驱动，
+    文件存在与否不参与判断。
+    """
+    import hashlib
+    import uuid
+
+    from share import ShareRecord, STATUS_ACTIVE
+
+    store = getattr(client.share_service, "store", None)
+    if store is None:
+        return
+    now = datetime.now(TZ).isoformat(timespec="seconds")
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    record = ShareRecord(
+        share_id=uuid.uuid4().hex, owner_user_id=user, category=category,
+        src_uri=src_uri, src_hash=digest, src_version=1, share_uri=dest,
+        sync_policy="follow", status=STATUS_ACTIVE, shared_at=now, synced_at=now,
+        revoked_at=None, last_checked_at=now, team_id=team_id,
+    )
+    store.upsert(record)
+
+
+def category_of_uri(uri: str) -> str:
+    """从记忆 URI 取分类：.../memories/<category>/<file>。"""
+    parts = [p for p in str(uri).split("/") if p]
+    if "memories" in parts:
+        index = parts.index("memories")
+        if index + 1 < len(parts):
+            return parts[index + 1]
+    return "cases"
 
 
 def _unique_name(name: str, existing: set[str]) -> str:

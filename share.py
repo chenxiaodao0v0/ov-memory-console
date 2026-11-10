@@ -446,7 +446,15 @@ class ShareService:
         if actor != record.owner_user_id:
             raise OVError(403, "只有所有者本人可以撤销")
         key = self.client.user_key(record.owner_user_id)
-        self.client.delete_path(key, record.share_uri)
+        try:
+            self.client.delete_path(key, record.share_uri)
+        except OVError as exc:
+            # 团队的 _distilled 是「组员只读 + admin 可管」：所有者本人没有删权限，
+            # 这类由控制台代发的内容改由 admin key 删除。其他路径仍按原权限判定。
+            if "_distilled/" not in record.share_uri or exc.status != 403:
+                raise
+            admin_key, _ = self.client.admin_key()
+            self.client.delete_path(admin_key, record.share_uri)
         record = ShareRecord(**{**record.__dict__, "status": STATUS_REVOKED, "revoked_at": utc_now()})
         self.store.upsert(record)
         self.store.audit(actor, "revoke", share_id, True, {"share_uri": record.share_uri})
