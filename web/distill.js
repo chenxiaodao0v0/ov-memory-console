@@ -34,6 +34,7 @@ let distillDone = 0;            // 已完成段数
 let distillBaseInstruction = "";
 let distillSegFailures = [];
 let distillTarget = null;       // 当前选中的目标成员（管理员可切换）
+let distillTeamChoice = "";     // 选中的发布团队；提炼期间不随页面重渲染丢失
 
 /* ---------- 页面 ---------- */
 
@@ -136,7 +137,15 @@ async function renderDistillPage() {
 
     el("distillStart").onclick = startDistill;
     // 必须在 DOM 渲染后调用：renderTeamOptions 要读写 #distillTeam
-    renderTeamOptions();
+    renderTeamOptions().then(() => {
+        // 提炼耗时长，用户可能中途切页面；这里把之前选的团队恢复回来
+        const sel = el("distillTeam");
+        if (sel && distillTeamChoice && Array.from(sel.options).some((o) => o.value === distillTeamChoice)) {
+            sel.value = distillTeamChoice;
+        }
+    });
+    const teamSel = el("distillTeam");
+    if (teamSel) teamSel.onchange = () => { distillTeamChoice = teamSel.value; };
     const userSel = el("distillUser");
     if (userSel) {
         userSel.onchange = () => {
@@ -208,12 +217,12 @@ async function renderTeamOptions() {
 }
 
 /** 把本段新增的整合文档复制到团队 _distilled 目录 */
-async function publishToTeam(user, teamId, uris) {
+async function publishToTeam(user, teamId, uris, taskId) {
     try {
         const data = await api("/api/distill/publish", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ user, team_id: teamId, uris }),
+            body: JSON.stringify({ user, team_id: teamId, uris, task_id: taskId || undefined }),
         });
         return { published: (data.published || []).length,
                  skipped: (data.skipped || []).length };
@@ -315,7 +324,10 @@ async function startDistill() {
 
     let tip = `确认提炼 ${me} 的记忆？\n\n`
         + (instruction ? "" : "提示：未填写整合意图时，模型可能判断无需改动而返回空结果。\n\n")
-        + `类型：${label}\n时间：${windowLabel}\n`;
+        + `类型：${label}\n时间：${windowLabel}\n`
+        + `发布到：${distillTeamChoice
+            ? (el("distillTeam")?.selectedOptions[0]?.textContent || "团队")
+            : "不发布（只留在个人记忆）"}\n`;
     if (segs.length) {
         tip += `\n记忆较多，将自动分 ${segs.length} 段依次处理，总耗时可能较长。\n`;
     }
@@ -416,7 +428,9 @@ async function pollDistillOnce(me, category) {
             const updates = (res.updates || []).length;
             let published = 0;
             let failed = false;
-            const teamId = el("distillTeam") ? el("distillTeam").value : "";
+            // 用记住的选择，避免提炼期间页面重渲染把下拉重置成「不发布」
+            const teamId = distillTeamChoice
+                || (el("distillTeam") ? el("distillTeam").value : "");
             // 新增的整合文档和被改写的记忆都算提炼产物，一起发布
             const candidates = [...new Set([...(res.adds || []), ...(res.updates || [])])];
             let suffix = "";
@@ -424,7 +438,7 @@ async function pollDistillOnce(me, category) {
                 if (!candidates.length) {
                     suffix = "，无可发布内容";
                 } else {
-                    const result = await publishToTeam(user, teamId, candidates);
+                    const result = await publishToTeam(user, teamId, candidates, taskId);
                     published = result.published;
                     failed = result.failed;
                     suffix = failed

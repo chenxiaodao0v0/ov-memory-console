@@ -402,6 +402,14 @@ def route_distill_publish(client: OVClient, query: dict[str, list[str]],
         _record_publish(client, user, team_id, category_of_uri(uri), uri, dest, content)
         published.append({"src": uri, "dest": dest})
 
+    task_id = str(payload.get("task_id") or "").strip()
+    store = getattr(client, "distill_store", None)
+    if task_id and store is not None and published:
+        run = store.find_by_task(task_id)
+        if run is not None:
+            store.mark_published(run.run_id, team_id, team.name,
+                                 [item["dest"] for item in published])
+
     audit(client.config.audit_log, {"action": "distill_publish", "user": user,
                                     "team_id": team_id, "team": team.name,
                                     "published": len(published), "skipped": len(skipped)})
