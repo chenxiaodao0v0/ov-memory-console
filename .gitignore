@@ -31,3 +31,6 @@ _*_*.py
 .idea/
 .DS_Store
 Thumbs.db
+
+# ---- 链接修复/重建的本地备份（含记忆正文，不进库）----
+backups/
