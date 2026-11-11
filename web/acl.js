@@ -116,8 +116,6 @@ async function renderAclPage(forceRefresh = false) {
         boardState = {
             boards: data.boards || [], enabled: account.enabled, account: account.account,
             adminUser: data.admin_user || "", busy: false,
-            // 缓存标记要带到模板里，原来的 data 只在 try 块内可见
-            cached: Boolean(data.cached), cacheAge: data.cache_age || 0,
             scopeLabel: scope.label, scopeAll: aclScope === "all",
         };
     } catch (error) {
@@ -144,7 +142,6 @@ async function renderAclPage(forceRefresh = false) {
                 <button class="btn btn-sm" id="aclScopeToggle">
                     ${boardState.scopeAll ? "只看本空间" : "查看全部空间"}
                 </button>
-                ${boardState.cached ? `<span class="hint">快照 ${boardState.cacheAge}s 前</span>` : ""}
                 <button class="btn btn-sm" id="aclRefresh">刷新</button>
                 <button class="btn btn-sm" id="aclToggle">${on ? "关闭" : "启用"}</button>
             </div>
