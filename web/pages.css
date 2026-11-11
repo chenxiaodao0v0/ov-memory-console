@@ -855,3 +855,7 @@
 
 /* 单一空间的清单容器 */
 .share-list { display: flex; flex-direction: column; }
+
+/* 权限页顶栏：快照提示与操作按钮 */
+.acl-topbar-actions { display: flex; align-items: center; gap: 8px; }
+.acl-topbar-actions .hint { white-space: nowrap; }

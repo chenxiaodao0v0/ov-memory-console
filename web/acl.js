@@ -92,13 +92,17 @@ function describeBoard(board) {
 
 /* ---------- 渲染 ---------- */
 
-async function renderAclPage() {
+async function renderAclPage(forceRefresh = false) {
     renderPage("acl", '<div class="empty">加载中…</div>');
     try {
-        const [account, data] = await Promise.all([api("/api/acl/account"), api("/api/acl/boards")]);
+        // 板块带服务端缓存；手动刷新时传 refresh=1 跳过缓存
+        const boardsUrl = forceRefresh ? "/api/acl/boards?refresh=1" : "/api/acl/boards";
+        const [account, data] = await Promise.all([api("/api/acl/account"), api(boardsUrl)]);
         boardState = {
             boards: data.boards || [], enabled: account.enabled, account: account.account,
             adminUser: data.admin_user || "", busy: false,
+            // 缓存标记要带到模板里，原来的 data 只在 try 块内可见
+            cached: Boolean(data.cached), cacheAge: data.cache_age || 0,
         };
     } catch (error) {
         renderPage("acl", `<div class="notice err">加载失败：${esc(error.message)}</div>`);
@@ -117,7 +121,11 @@ async function renderAclPage() {
                     ? "已启用：下面的目录权限真正生效，非成员会被拒绝。"
                     : "已关闭：所有目录权限都不生效，账号内所有人都能读写共享区。"}</div>
             </div>
-            <button class="btn btn-sm" id="aclToggle">${on ? "关闭" : "启用"}</button>
+            <div class="acl-topbar-actions">
+                ${boardState.cached ? `<span class="hint">快照 ${boardState.cacheAge}s 前</span>` : ""}
+                <button class="btn btn-sm" id="aclRefresh">刷新</button>
+                <button class="btn btn-sm" id="aclToggle">${on ? "关闭" : "启用"}</button>
+            </div>
         </div>
         ${groupBoards(boardState.boards).map((s) => `
             <div class="acl-group">
@@ -202,6 +210,8 @@ function advancedHtml(b) {
 function bindAclEvents() {
     const enableNow = el("aclEnableNow");
     if (enableNow) enableNow.onclick = () => toggleAccountAcl(true);
+    const refreshBtn = el("aclRefresh");
+    if (refreshBtn) refreshBtn.onclick = () => renderAclPage(true);
     const toggle = el("aclToggle");
     if (toggle) toggle.onclick = () => toggleAccountAcl(!boardState.enabled);
 

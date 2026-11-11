@@ -19,6 +19,7 @@ from ovclient import OVClient, OVError, audit, load_config, tail_audit
 from linkfix import scan as scan_links
 from memviews import (route_link_repair, route_link_scan,
                       route_memories)
+from aclviews import clear_boards_cache, route_acl_boards
 from shareviews import route_shares
 from distill import (reconcile_pending, route_distill, route_distill_history, route_distill_outputs,
                      route_distill_publish,
@@ -211,6 +212,7 @@ def route_teams(client: OVClient, query: dict[str, list[str]], body: dict[str, A
     name = _require(str(body.get("name") or ""), "name")
     owner = _require(str(body.get("owner") or body.get("owner_user_id") or ""), "owner")
     members = [str(m) for m in (body.get("members") or []) if str(m).strip()]
+    clear_boards_cache()   # ACL/团队变了，板块快照作废
     return client.team_service.create(name, owner, members)
 
 
@@ -230,6 +232,7 @@ def route_team_members(client: OVClient, query: dict[str, list[str]], body: dict
     action = str(payload.get("action") or "add")
     if action == "remove":
         return client.team_service.remove_member(team_id, user_id)
+    clear_boards_cache()   # ACL/团队变了，板块快照作废
     return client.team_service.add_member(team_id, user_id)
 
 
@@ -239,6 +242,7 @@ def route_team_delete(client: OVClient, query: dict[str, list[str]], body: dict[
     team_id = _require(str(payload.get("team_id") or ""), "team_id")
     result = client.team_service.delete_team(team_id)
     audit(client.config.audit_log, {"action": "delete_team", **result.get("team", {})})
+    clear_boards_cache()   # ACL/团队变了，板块快照作废
     return result
 
 
@@ -291,6 +295,7 @@ def route_acl_set(client: OVClient, query: dict[str, list[str]], body: dict[str,
         {"action": "set_acl", "uri": uri, "acl_mode": acl_mode, "via": admin_user,
          "entries": len(entries or []), "reindex": reindex_info.get("triggered")},
     )
+    clear_boards_cache()   # ACL/团队变了，板块快照作废
     return {"uri": uri, "report": result, "reindex": reindex_info}
 
 
@@ -314,64 +319,6 @@ def route_share_orphans(client: OVClient, query: dict[str, list[str]], body: dic
     return {"adopted": client.share_service.adopt_orphan(uri)}
 
 
-def route_acl_boards(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    """把所有需要关注的目录及其 ACL 汇总成「板块」，供前端按文件夹名展示。
-
-    板块来源：全员共享区、团队空间根、每个团队、每个团队成员目录。
-    这样用户不用手输 URI，新增团队会自动多出一个板块。
-    """
-    admin_key, _ = client.admin_key()
-    share_root = client.config.share_root.rstrip("/")
-    team_root = share_root.rsplit("/", 1)[0] + "/team-memory"
-
-    boards: list[dict[str, Any]] = []
-
-    def add(uri: str, label: str, section: str, kind: str, **extra: Any) -> None:
-        try:
-            report = client.get_acl(admin_key, uri)
-        except OVError as exc:
-            # 目录还没建时 ACL 自然读不到。这不是错误，标记为待创建，
-            # 让用户能在这里一键建目录并设权限（新环境首次使用即此情形）。
-            missing = "not found" in (exc.message or "").lower()
-            boards.append({
-                "uri": uri, "label": label, "section": section, "kind": kind,
-                "missing": missing,
-                "error": None if missing else exc.message,
-                "acl_mode": None,
-                "direct": [], "inherited": [], "effective": [],
-                **extra,
-            })
-            return
-        boards.append({
-            "uri": uri,
-            "label": label,
-            "section": section,
-            "kind": kind,
-            "acl_mode": report.get("acl_mode"),
-            "direct": report.get("direct_entries") or [],
-            "inherited": report.get("inherited_entries") or [],
-            "effective": report.get("effective_entries") or [],
-            **extra,
-        })
-
-    add(share_root, "全员共享区", "公共空间", "share")
-    add(team_root, "团队空间根", "公共空间", "team_root")
-    for team in client.team_service.list_teams(None):
-        detail = client.team_service.detail(team["team_id"])
-        add(team["team_uri"], team["name"], f"团队 {team['name']}", "team",
-            team_id=team["team_id"], group_id=team["group_id"],
-            member_count=len(detail.get("members") or []))
-        for member in detail.get("members") or []:
-            add(client.team_service.member_uri(team["slug"], member["user_id"]),
-                member["user_id"], f"团队 {team['name']}", "member",
-                team_id=team["team_id"], group_id=team["group_id"],
-                member_id=member["user_id"], role=member["role"],
-                member_count=len(detail.get("members") or []))
-
-    return {"boards": boards, "share_root": share_root, "team_root": team_root,
-            "admin_user": client.admin_key()[1]}
-
-
 def route_acl_prepare(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
     """准备控制台所需的公共目录（幂等）：建 team-memory 与 share 并设全员只读。
 
@@ -383,6 +330,7 @@ def route_acl_prepare(client: OVClient, query: dict[str, list[str]], body: dict[
     audit(client.config.audit_log, {"action": "prepare_workspace", "via": admin_user})
     share_root = client.config.share_root.rstrip("/")
     team_root = share_root.rsplit("/", 1)[0] + "/team-memory"
+    clear_boards_cache()   # ACL/团队变了，板块快照作废
     return {"ok": True, "created": [team_root, share_root]}
 
 
