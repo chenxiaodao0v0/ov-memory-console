@@ -23,15 +23,27 @@ CACHE_TTL_SECONDS = 45
 _CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
-def _board_specs(client: OVClient) -> tuple[list[dict[str, Any]], str, str]:
-    """算出需要展示的板块清单（不查 ACL，只拼元数据）。"""
+def _board_specs(client: OVClient, team_id: str | None = None,
+                 public_only: bool = False
+                 ) -> tuple[list[dict[str, Any]], str, str]:
+    """算出需要展示的板块清单（不查 ACL，只拼元数据）。
+
+    team_id 为空 = 全员共享区：只出公共空间那两个板块；
+    有值 = 该团队空间：只出团队根 + 该团队及其成员。
+    按空间过滤后，一次只需查 2-8 个 ACL，而不是全部 13 个。
+    """
     share_root = client.config.share_root.rstrip("/")
     team_root = share_root.rsplit("/", 1)[0] + "/team-memory"
-    specs: list[dict[str, Any]] = [
-        {"uri": share_root, "label": "全员共享区", "section": "公共空间", "kind": "share"},
-        {"uri": team_root, "label": "团队空间根", "section": "公共空间", "kind": "team_root"},
-    ]
-    teams = client.team_service.list_teams(None)
+    specs: list[dict[str, Any]] = []
+    if not team_id:
+        specs.append({"uri": share_root, "label": "全员共享区",
+                      "section": "公共空间", "kind": "share"})
+    specs.append({"uri": team_root, "label": "团队空间根",
+                  "section": "公共空间", "kind": "team_root"})
+    if public_only:
+        return specs, share_root, team_root
+    teams = [t for t in client.team_service.list_teams(None)
+             if not team_id or t["team_id"] == team_id]
     # detail() 每个约 0.6 秒（要查成员并读 ACL 快照），串行会白等 1 秒以上
     with ThreadPoolExecutor(max_workers=ACL_WORKERS) as pool:
         details = list(pool.map(
@@ -89,20 +101,33 @@ def route_acl_boards(client: OVClient, query: dict[str, list[str]],
     import time as _time
 
     admin_key, admin_user = client.admin_key()
+    # 空间用 scope 显式表达，避免「空串 = 全员共享区」和「不传 = 全部」混淆：
+    #   scope=all → 全部空间总览；scope=share → 全员共享区；scope=<team_id> → 该团队
+    #   不传 scope 时退回旧的 team_id 语义（兼容）
+    scope = (query.get("scope") or [""])[0].strip()
+    if scope:
+        scope_all = scope == "all"
+        team_id = None if scope in ("all", "share") else scope
+    else:
+        scope_all = False
+        team_id = (query.get("team_id") or [None])[0] or None
+    cache_key = f"{admin_user}|{scope or (team_id or 'share')}"
     use_cache = (query.get("refresh") or [""])[0] not in ("1", "true", "yes")
-    hit = _CACHE.get(admin_user)
+    hit = _CACHE.get(cache_key)
     if use_cache and hit and _time.time() - hit[0] < CACHE_TTL_SECONDS:
         payload = dict(hit[1])
         payload["cached"] = True
         payload["cache_age"] = round(_time.time() - hit[0], 1)
         return payload
 
-    specs, share_root, team_root = _board_specs(client)
+    specs, share_root, team_root = _board_specs(
+        client, team_id, public_only=(scope == "share"))
     with ThreadPoolExecutor(max_workers=ACL_WORKERS) as pool:
         boards = list(pool.map(lambda s: _fetch_acl(client, admin_key, s), specs))
     payload = {"boards": boards, "share_root": share_root, "team_root": team_root,
-               "admin_user": admin_user, "cached": False}
-    _CACHE[admin_user] = (_time.time(), payload)
+               "admin_user": admin_user, "cached": False,
+               "scope": scope or ("share" if not team_id else team_id)}
+    _CACHE[cache_key] = (_time.time(), payload)
     return payload
 
 

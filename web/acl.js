@@ -92,17 +92,33 @@ function describeBoard(board) {
 
 /* ---------- 渲染 ---------- */
 
+// 权限页作用域：默认跟随顶栏当前空间，也可在这里单独切「全部空间」总览
+let aclScope = null;   // null=跟随当前空间 | "share" | team_id | "all"
+
+/** 解析出本次要查的作用域参数 */
+function aclScopeQuery() {
+    const team = (typeof teamState !== "undefined") ? teamState.current : null;
+    const scope = aclScope === null ? (team ? team.team_id : "share") : aclScope;
+    if (scope === "all") return { q: "&scope=all", label: "全部空间" };
+    if (scope === "share") return { q: "&scope=share", label: "全员共享区" };
+    return { q: `&scope=${encodeURIComponent(scope)}`, label: team && team.team_id === scope ? team.name : "所选团队" };
+}
+
 async function renderAclPage(forceRefresh = false) {
     renderPage("acl", '<div class="empty">加载中…</div>');
     try {
         // 板块带服务端缓存；手动刷新时传 refresh=1 跳过缓存
-        const boardsUrl = forceRefresh ? "/api/acl/boards?refresh=1" : "/api/acl/boards";
+        const scope = aclScopeQuery();
+        const params = [scope.q.replace(/^&/, "")];
+        if (forceRefresh) params.push("refresh=1");
+        const boardsUrl = `/api/acl/boards?${params.filter(Boolean).join("&")}`;
         const [account, data] = await Promise.all([api("/api/acl/account"), api(boardsUrl)]);
         boardState = {
             boards: data.boards || [], enabled: account.enabled, account: account.account,
             adminUser: data.admin_user || "", busy: false,
             // 缓存标记要带到模板里，原来的 data 只在 try 块内可见
             cached: Boolean(data.cached), cacheAge: data.cache_age || 0,
+            scopeLabel: scope.label, scopeAll: aclScope === "all",
         };
     } catch (error) {
         renderPage("acl", `<div class="notice err">加载失败：${esc(error.message)}</div>`);
@@ -122,6 +138,12 @@ async function renderAclPage(forceRefresh = false) {
                     : "已关闭：所有目录权限都不生效，账号内所有人都能读写共享区。"}</div>
             </div>
             <div class="acl-topbar-actions">
+                <span class="space-pill" title="当前只显示这个空间的目录权限">
+                    ${esc(boardState.scopeLabel || "")}${boardState.scopeAll ? "" : " · 仅本空间"}
+                </span>
+                <button class="btn btn-sm" id="aclScopeToggle">
+                    ${boardState.scopeAll ? "只看本空间" : "查看全部空间"}
+                </button>
                 ${boardState.cached ? `<span class="hint">快照 ${boardState.cacheAge}s 前</span>` : ""}
                 <button class="btn btn-sm" id="aclRefresh">刷新</button>
                 <button class="btn btn-sm" id="aclToggle">${on ? "关闭" : "启用"}</button>
@@ -210,6 +232,15 @@ function advancedHtml(b) {
 function bindAclEvents() {
     const enableNow = el("aclEnableNow");
     if (enableNow) enableNow.onclick = () => toggleAccountAcl(true);
+    const scopeBtn = el("aclScopeToggle");
+    if (scopeBtn) {
+        scopeBtn.onclick = () => {
+            aclScope = boardState.scopeAll
+                ? null                                    // 回到「跟随当前空间」
+                : "all";                                  // 总览全部空间
+            renderAclPage();
+        };
+    }
     const refreshBtn = el("aclRefresh");
     if (refreshBtn) refreshBtn.onclick = () => renderAclPage(true);
     const toggle = el("aclToggle");
