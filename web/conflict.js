@@ -122,8 +122,10 @@ function openConflictDialog(data, scope, resolve) {
                 return;
             }
             // 标注 / 裁决：都要落一条记录，区别是前者继续分享
+            // 带上 kind，裁决页才能区分「重复」和「矛盾」
             const targets = (data.reports || [])
-                .flatMap((rep) => (rep.conflicts || []).map((cf) => cf.uri));
+                .flatMap((rep) => (rep.conflicts || [])
+                    .map((cf) => ({ uri: cf.uri, kind: cf.kind || "duplicate" })));
             const sourceUri = (data.reports || [])[0]?.uri;
             if (sourceUri) {
                 try {

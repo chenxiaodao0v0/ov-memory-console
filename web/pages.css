@@ -1298,3 +1298,29 @@
     white-space: pre-wrap;
     word-break: break-word;
 }
+
+/* 裁决对比：类型徽章 */
+.arb-pane-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.arb-pane-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.arb-kind.is-duplicate {
+    background: var(--bg-subtle);
+    color: var(--text-2);
+}
+.arb-kind.is-divergence {
+    background: var(--warning-light);
+    color: var(--warning);
+    border: 1px solid var(--warning);
+    font-weight: 600;
+}
+.arb-targets .arb-kind {
+    margin-right: 4px;
+}

@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from conflicts import CONFLICT_DIR, load_records
+from conflicts import CONFLICT_DIR, target_kind, target_uri
 from ovclient import OVClient, OVError, audit
 
 # 需要裁决的记录：提交裁决时 relation 写的就是 needs_review
@@ -53,6 +53,10 @@ def _read_all(client: OVClient, limit: int = 200) -> list[dict[str, Any]]:
             continue
         data["id"] = path.stem
         data["status"] = str(data.get("status") or STATUS_PENDING)
+        # 对手方的类型分布，列表页据此显示「重复 N / 矛盾 M」
+        kinds = [target_kind(t) for t in (data.get("targets") or [])]
+        data["duplicate_count"] = sum(1 for k in kinds if k in (None, "duplicate"))
+        data["divergence_count"] = sum(1 for k in kinds if k == "divergence")
         items.append(data)
     return items
 
@@ -101,17 +105,20 @@ def route_arbitration_detail(client: OVClient, query: dict[str, list[str]],
     uri = str(data.get("uri") or "")
     key = client.user_key(user) if user else None
 
-    def read(one: str) -> dict[str, Any]:
+    def read(one: str, kind: str | None = None) -> dict[str, Any]:
         try:
             text = client.read_uri(key, one) if key else None
         except OVError as exc:
-            return {"uri": one, "name": one.split("/")[-1], "error": exc.message}
-        return {"uri": one, "name": one.split("/")[-1], "content": text or ""}
+            return {"uri": one, "name": one.split("/")[-1], "kind": kind,
+                    "error": exc.message}
+        return {"uri": one, "name": one.split("/")[-1], "kind": kind,
+                "content": text or ""}
 
     return {
         "record": data,
         "source": read(uri) if uri else None,
-        "targets": [read(t) for t in (data.get("targets") or [])],
+        "targets": [read(target_uri(t), target_kind(t))
+                    for t in (data.get("targets") or [])],
     }
 
 

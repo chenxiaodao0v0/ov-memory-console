@@ -203,13 +203,46 @@ def check(client: OVClient, user: str, uris: list[str], team_id: str | None,
             "threshold": threshold, "reports": reports, "total": total}
 
 
-def record(client: OVClient, user: str, uri: str, target_refs: list[str],
+TARGET_KINDS = ("duplicate", "divergence")
+
+
+def _normalize_target(raw: Any) -> dict[str, Any]:
+    """把 target 统一成 {uri, kind}；kind 不认识就当未标注。"""
+    if isinstance(raw, dict):
+        uri = str(raw.get("uri") or "")
+        kind = str(raw.get("kind") or "")
+        return {"uri": uri, "kind": kind if kind in TARGET_KINDS else None}
+    return {"uri": str(raw or ""), "kind": None}
+
+
+def target_uri(raw: Any) -> str:
+    """从 target 取 URI，兼容字符串与对象两种格式。"""
+    if isinstance(raw, dict):
+        return str(raw.get("uri") or "")
+    return str(raw or "")
+
+
+def target_kind(raw: Any) -> str | None:
+    if isinstance(raw, dict):
+        kind = str(raw.get("kind") or "")
+        return kind if kind in TARGET_KINDS else None
+    return None
+
+
+def record(client: OVClient, user: str, uri: str, target_refs: list[Any],
            relation: str, note: str = "") -> dict[str, Any]:
     """把「这条分享与哪些内容重叠」记下来，供界面和后续审计查看。
+
+    target_refs 允许两种形式：
+        "viking://..."                      只有 URI，不知道类型（旧格式）
+        {"uri": "...", "kind": "duplicate"} 带上类型，界面能区分重复/矛盾
 
     刻意不写进记忆文件本身：记忆正文由 OpenViking 的 schema 管理，
     强插自定义字段可能被校验拒绝。这里落一份本地台账。
     """
+    normalized = [_normalize_target(x) for x in (target_refs or [])]
+    # 兼容只有 URI 的旧格式
+    target_refs = [x["uri"] if x["kind"] is None else x for x in normalized]
     folder = Path(client.config.audit_log).parent / CONFLICT_DIR
     folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

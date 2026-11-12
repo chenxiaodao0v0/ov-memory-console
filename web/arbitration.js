@@ -61,7 +61,10 @@ function arbitrationCardHtml(item) {
             <span class="arb-status ${cls}">${statusText}</span>
             <span class="arb-time">${esc(String(item.time || "").slice(0, 16).replace("T", " "))}</span>
         </div>
-        <div class="arb-targets">与 ${targets || "<i>（无对手方）</i>"} 冲突</div>
+        <div class="arb-targets">
+            ${kindsSummary(item)}
+            与 ${targets || "<i>（无对手方）</i>"} 冲突
+        </div>
         ${decided}
         ${canDecide ? `<div class="arb-actions">
             <button class="btn btn-sm" data-arb-view="${esc(item.id)}">查看对比</button>
@@ -70,6 +73,16 @@ function arbitrationCardHtml(item) {
         </div>` : ""}
         <div class="arb-detail" id="arbDetail-${esc(item.id)}" hidden></div>
     </div>`;
+}
+
+/** 重复 / 矛盾的数量徽章 */
+function kindsSummary(item) {
+    const dup = item.duplicate_count || 0;
+    const div = item.divergence_count || 0;
+    const parts = [];
+    if (div) parts.push(`<span class="arb-kind is-divergence">结论相反 ${div}</span>`);
+    if (dup) parts.push(`<span class="arb-kind is-duplicate">内容重复 ${dup}</span>`);
+    return parts.join(" ");
 }
 
 function bindArbitrationRows() {
@@ -101,14 +114,23 @@ async function openArbitrationDetail(id) {
             const body = src.error
                 ? `<div class="notice err">${esc(src.error)}</div>`
                 : `<pre class="arb-pre">${esc(src.content || "")}</pre>`;
+            // 类型决定这条该怎么看：重复看措辞，矛盾看结论
+            const badge = src.kind === "divergence"
+                ? '<span class="arb-kind is-divergence">结论相反</span>'
+                : src.kind === "duplicate"
+                    ? '<span class="arb-kind is-duplicate">内容重复</span>'
+                    : "";
             return `<div class="arb-pane">
-                <div class="arb-pane-head">${esc(label)}：${esc(src.name)}</div>
+                <div class="arb-pane-head">${badge}<span class="arb-pane-label">${esc(label)}：${esc(src.name)}</span></div>
                 ${body}
             </div>`;
         };
         box.innerHTML = `<div class="arb-compare">
             ${panel(data.source, "待分享")}
-            ${(data.targets || []).map((t, i) => panel(t, `对手方 ${i + 1}`)).join("")}
+            ${(data.targets || []).map((t, i) => panel(t,
+                t.kind === "divergence" ? `对手方 ${i + 1}（结论相反）`
+                    : t.kind === "duplicate" ? `对手方 ${i + 1}（内容重复）`
+                        : `对手方 ${i + 1}`)).join("")}
         </div>`;
     } catch (error) {
         box.innerHTML = `<div class="notice err">读取失败：${esc(error.message)}</div>`;
