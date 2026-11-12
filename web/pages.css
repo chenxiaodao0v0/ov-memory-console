@@ -1010,3 +1010,30 @@
     color: var(--warning);
     border: 1px solid var(--warning);
 }
+
+/* 冲突对话框：区分「内容重复」与「结论相反」 */
+.conflict-kind {
+    flex-shrink: 0;
+    padding: 0 6px;
+    height: 16px;
+    line-height: 16px;
+    border-radius: 8px;
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+}
+.conflict-kind.is-duplicate {
+    background: var(--bg-subtle);
+    color: var(--text-2);
+}
+.conflict-kind.is-divergence {
+    background: var(--warning-light);
+    color: var(--warning);
+    border: 1px solid var(--warning);
+    font-weight: 600;
+}
+.conflict-advice {
+    margin-top: 4px;
+    font-size: var(--fs-xs);
+    line-height: 1.6;
+    color: var(--warning);
+}

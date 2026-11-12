@@ -55,9 +55,15 @@ function openConflictDialog(data, scope, resolve) {
     closeConflictDialog();
 
     const rows = (data.reports || []).map((rep) => {
-        const items = (rep.conflicts || []).map((cf) => `
+        const items = (rep.conflicts || []).map((cf) => {
+            // 两类问题的处理方式不同：重复是「内容冗余」，矛盾是「结论冲突」
+            const kind = cf.kind === "divergence"
+                ? '<span class="conflict-kind is-divergence">结论相反</span>'
+                : '<span class="conflict-kind is-duplicate">内容重复</span>';
+            return `
             <div class="conflict-item">
                 <div class="conflict-head">
+                    ${kind}
                     <span class="conflict-score">${Math.round((cf.score || 0) * 100)}%</span>
                     <span class="conflict-name">${esc(cf.name)}</span>
                     <span class="conflict-owner ${cf.mine ? "is-mine" : ""}">
@@ -65,7 +71,11 @@ function openConflictDialog(data, scope, resolve) {
                     </span>
                 </div>
                 ${cf.abstract ? `<div class="conflict-abstract">${esc(cf.abstract)}</div>` : ""}
-            </div>`).join("");
+                ${cf.kind === "divergence"
+                    ? '<div class="conflict-advice">这条与你的结论方向相反，请确认是「观点不同」还是「有一方过时」</div>'
+                    : ""}
+            </div>`;
+        }).join("");
         return `<div class="conflict-group">
             <div class="conflict-source">待分享：${esc(rep.uri.split("/").pop())}</div>
             ${items}
@@ -80,7 +90,7 @@ function openConflictDialog(data, scope, resolve) {
     box.innerHTML = `
         <div class="conflict-mask"></div>
         <div class="conflict-panel">
-            <div class="conflict-title">检测到与 ${esc(scope.label)} 的内容重复</div>
+            <div class="conflict-title">检测到与 ${esc(scope.label)} 的重复或矛盾</div>
             <div class="conflict-sub">
                 相似度示意：同一内容的改写通常 ≥85%。重复分享会让同一条经验在团队里
                 出现多份副本，容易被误当成「多方验证」。

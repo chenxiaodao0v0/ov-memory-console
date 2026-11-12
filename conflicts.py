@@ -35,6 +35,21 @@ MAX_CANDIDATES = 5
 # 裁决请求的存放目录（相对于项目根）
 CONFLICT_DIR = Path("conflicts")
 
+# ── 矛盾判定 ──
+# 重复检测看「像不像」（阈值 0.85），矛盾检测看「结论相反」。
+# 实测同主题内容的相似度在 0.77-0.97，所以矛盾侧要把检索阈值放低到 0.72，
+# 否则 0.77-0.85 之间的同主题条目会被漏掉。
+DIVERGENCE_THRESHOLD = 0.72
+# 结论句里的极性词：一方出现否定词、另一方没有，且主题词重合，就判为可能矛盾
+NEGATIVE_MARKERS = (
+    "不要", "不应", "不该", "禁止", "避免", "不建议", "不可", "不能",
+    "不需要", "不必", "无需", "切勿", "别", "取消", "移除", "废弃", "禁止使用",
+)
+# 结论句常见前缀，用来定位「结论在说什么」
+CONCLUSION_HEADINGS = ("## Reflect", "## Approach", "## 结论", "## 总结", "## Evidence")
+# 抽结论句时最多看多少字符（避免把整篇拿来比）
+CONCLUSION_CHARS = 600
+
 
 def _strip_fields(text: str) -> str:
     """去掉 MEMORY_FIELDS 与 YAML 头，只留正文。"""
@@ -63,6 +78,58 @@ def _owner_of(uri: str) -> str | None:
                 return rest[1] if len(rest) > 1 else None
             return rest[0] if rest else None
     return None
+
+
+def _divergence_hits(client: OVClient, key: str, user: str, uri: str, raw: str,
+                     scope_root: str, already: set[str]) -> list[dict[str, Any]]:
+    """用更低的阈值再检索一遍，挑出「结论相反」的条目。
+
+    重复检测抓的是「措辞相同」，矛盾检测抓的是「结论相反」——后者相似度往往
+    只有 0.77-0.85，用 0.85 的阈值会整片漏掉。所以这里单独用 0.72 再查一次，
+    再靠 __conclusion 的极性+词重合来判断是不是真对立。
+    """
+    query = _query_of(raw)
+    if not query:
+        return []
+    try:
+        result = client.search(key, query, target_uri=scope_root,
+                               limit=MAX_CANDIDATES,
+                               score_threshold=DIVERGENCE_THRESHOLD)
+    except OVError:
+        return []
+
+    hits: list[dict[str, Any]] = []
+    for hit in result.get("hits") or []:
+        hit_uri = str(hit.get("uri") or "")
+        if not hit_uri or hit_uri == uri or hit_uri in already:
+            continue
+        if hit_uri.split("/")[-1] in SKIP_NAMES:
+            continue
+        # 摘要不足以判断结论方向时跳过
+        if float(hit.get("score") or 0) >= DEFAULT_THRESHOLD:
+            continue                      # 已经是「重复」，不必再说成矛盾
+        other = _read_text(client, key, hit_uri)
+        if not other or not looks_contradictory(raw, other):
+            continue
+        owner = _owner_of(hit_uri)
+        hits.append({
+            "uri": hit_uri,
+            "name": hit_uri.split("/")[-1],
+            "score": round(float(hit.get("score") or 0), 3),
+            "owner": owner,
+            "mine": bool(owner and owner == user),
+            "abstract": (hit.get("abstract") or "").strip()[:240],
+            "kind": "divergence",         # 结论相反
+        })
+    return hits
+
+
+def _read_text(client: OVClient, key: str, uri: str) -> str | None:
+    """读共享区里的内容用于比对；读不到就放弃这一条。"""
+    try:
+        return client.read_uri(key, uri)
+    except OVError:
+        return None
 
 
 def check(client: OVClient, user: str, uris: list[str], team_id: str | None,
@@ -116,7 +183,10 @@ def check(client: OVClient, user: str, uris: list[str], team_id: str | None,
                 # 只有自己的内容才可能覆盖
                 "mine": bool(owner and owner == user),
                 "abstract": (hit.get("abstract") or "").strip()[:240],
+                "kind": "duplicate",     # 高相似 = 重复
             })
+        conflicts.extend(_divergence_hits(client, key, user, uri, raw,
+                                          scope_root, {c["uri"] for c in conflicts}))
         reports.append({"uri": uri, "conflicts": conflicts})
 
     total = sum(len(r.get("conflicts") or []) for r in reports)
@@ -167,3 +237,75 @@ def load_records(client: OVClient, limit: int = 50) -> list[dict[str, Any]]:
         except (OSError, json.JSONDecodeError):
             continue
     return out
+
+# ── 矛盾判定 ──
+
+def _conclusion_of(text: str) -> str:
+    """抽取「结论段」：优先 Reflect / 结论 / 总结，其次正文末尾。
+
+    矛盾体现在结论上，正文开头的背景描述两边往往一样，拿来比会稀释信号。
+    """
+    body = _strip_fields(text)
+    for heading in CONCLUSION_HEADINGS:
+        index = body.find(heading)
+        if index < 0:
+            continue
+        tail = body[index + len(heading):]
+        # 到下一个同级标题为止
+        import re
+        match = re.search(r"\n##\s", tail)
+        block = tail[: match.start()] if match else tail
+        block = block.strip()
+        if block:
+            return block[:CONCLUSION_CHARS]
+    # 没有结论段就取末尾一段
+    return body[-CONCLUSION_CHARS:].strip()
+
+
+def _polarity_terms(text: str) -> tuple[set[str], bool]:
+    """返回（去掉否定词后的实词集合, 是否含否定词）。
+
+    核心思路：同主题的两种对立结论，去掉「不应/不要」这类词后，
+    剩下的名词短语高度重合。重合高 + 一方有否定词 = 大概率结论相反。
+    """
+    import re
+
+    has_negative = any(marker in text for marker in NEGATIVE_MARKERS)
+    cleaned = text
+    for marker in NEGATIVE_MARKERS:
+        cleaned = cleaned.replace(marker, " ")
+    # 中文没有空格分词，用「二元组」做集合：切分粒度比整句细、比分字稳。
+    # 只取汉字与英文词，去掉标点、markdown 符号、数字。
+    cn_runs = re.findall(r"[\u4e00-\u9fff]+", cleaned)
+    terms: set[str] = set()
+    for run in cn_runs:
+        if len(run) == 1:
+            continue
+        for i in range(len(run) - 1):
+            terms.add(run[i:i + 2])
+    for word in re.findall(r"[A-Za-z]{3,}", cleaned):
+        terms.add(word.lower())
+    return terms, has_negative
+
+
+def looks_contradictory(mine: str, theirs: str) -> bool:
+    """启发式判断两条结论是否相反。
+
+    判定条件（三条同时满足，宁可漏判也不误判）：
+    1. 一方含否定词、另一方不含
+    2. 去掉否定词后，二元组 Jaccard 重合度 ≥ 0.12（说明讲的是同一件事）
+    3. 双方结论都不是空
+    """
+    a, neg_a = _polarity_terms(_conclusion_of(mine))
+    b, neg_b = _polarity_terms(_conclusion_of(theirs))
+    if not a or not b:
+        return False
+    if neg_a == neg_b:
+        return False                      # 极性相同，不是对立
+    shared = a & b
+    if not shared:
+        return False
+    # 用 Jaccard（并集作分母）。原来用 min(len) 当前缀比较松，但否定版往往更长，
+    # 分母一旦换成 min 反而被撑大导致漏判；并集对长短不对称更稳。
+    overlap = len(shared) / len(a | b)
+    return overlap >= 0.12
