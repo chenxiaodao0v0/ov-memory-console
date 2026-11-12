@@ -15,7 +15,7 @@ import uuid
 from typing import Any
 
 from compose import compose, list_cases
-from ovclient import OVClient, OVError
+from ovclient import OVClient, OVError, audit
 from share import STATUS_ACTIVE, STATUS_REVOKED, utc_now
 
 HTTP_BAD_REQUEST = 400
@@ -49,6 +49,50 @@ def route_compose_cases(client: OVClient, query: dict[str, list[str]]) -> dict[s
     # 一页 10 条：只读这一页的正文，避免全量扫描拖慢首屏
     size = min(100, max(5, int((query.get("size") or ["10"])[0] or 10)))
     return list_cases(client, user, query=q, page=page, size=size)
+
+
+def route_compose_start(client: OVClient,
+                        body: dict[str, Any] | None) -> dict[str, Any]:
+    """把生成包装成后台任务，立即返回 job_id。
+
+    生成要 30-60 秒，同步接口会让页面一直转圈、失败也看不出原因。
+    改为后台跑、前端轮询进度，关掉或刷新页面都能恢复。
+    """
+    import jobs
+
+    payload = body or {}
+    user = _need(str(payload.get("user") or ""), "user")
+    case_uris = [str(u) for u in (payload.get("case_uris") or []) if u]
+    if not case_uris:
+        raise OVError(HTTP_BAD_REQUEST, "请至少选择一个案例")
+    own_prefix = f"viking://user/{user}/memories/cases/"
+    for uri in case_uris:
+        if not uri.startswith(own_prefix):
+            raise OVError(HTTP_FORBIDDEN, f"只能使用自己目录下的案例: {uri}")
+    topic = str(payload.get("topic") or "")
+    instruction = str(payload.get("instruction") or "")
+    label = f"{len(case_uris)} 个案例"
+
+    # 预分配 job_id：worker 一启动就需要知道往哪个任务回写结果，
+    # 否则要等 jobs.start 返回，存在竞态
+    import uuid as _uuid
+    job_id = _uuid.uuid4().hex
+
+    def worker(item: str, report) -> None:
+        try:
+            result = compose(client, user, case_uris=case_uris,
+                             topic=topic, instruction=instruction)
+            jobs.set_result(job_id, {"result": result})
+            report(item, True, None)
+        except Exception as exc:                  # noqa: BLE001
+            jobs.set_result(job_id, {"error": str(exc)[:300]})
+            report(item, False, str(exc)[:200])
+
+    job = jobs.start("compose", label, ["生成案例包"], worker,
+                     actor=user, job_id=job_id)
+    audit(client.config.audit_log, {"action": "compose_start", "user": user,
+                                    "cases": len(case_uris), "job_id": job["id"]})
+    return job
 
 
 def route_compose_preview(client: OVClient,

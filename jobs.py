@@ -50,7 +50,7 @@ def _prune() -> None:
 
 def start(kind: str, label: str, items: list[str],
           worker: Callable[[str, Callable[[str, bool, str | None], None]], None],
-          actor: str = "") -> dict[str, Any]:
+          actor: str = "", job_id: str | None = None) -> dict[str, Any]:
     """创建并启动一个后台任务。
 
     kind   任务类型（share / revoke / publish …），前端据此显示文案
@@ -59,7 +59,8 @@ def start(kind: str, label: str, items: list[str],
     worker 真正干活：签名 (item, report) -> None，
            report(item, ok, error) 由 worker 在每条完成后调用
     """
-    job_id = uuid.uuid4().hex
+    # 允许调用方预先分配 id：生成类任务需要 worker 一开始就知道自己的 id 才能回写结果
+    job_id = job_id or uuid.uuid4().hex
     job = {
         "id": job_id,
         "kind": kind,
@@ -74,6 +75,8 @@ def start(kind: str, label: str, items: list[str],
         "errors": [],
         "started_at": _now(),
         "finished_at": None,
+        # 单任务模式（如案例包生成）把产出挂这里，刷新后仍可取回
+        "result": None,
         "started_ts": time.time(),
         "finished_ts": 0.0,
     }
@@ -126,6 +129,14 @@ def start(kind: str, label: str, items: list[str],
 
     threading.Thread(target=run, daemon=True).start()
     return snapshot(job_id)
+
+
+def set_result(job_id: str, result: Any) -> None:
+    """给任务挂产出（生成类任务用）。完成后前端从快照里取。"""
+    with _LOCK:
+        job = _JOBS.get(job_id)
+        if job is not None:
+            job["result"] = result
 
 
 def snapshot(job_id: str) -> dict[str, Any] | None:

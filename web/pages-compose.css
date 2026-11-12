@@ -46,3 +46,35 @@
     .compose-side { position: static; }
 }
 
+
+/* 生成任务栏：状态、耗时、操作 */
+.compose-task {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 14px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--line, #e6e8eb);
+    background: var(--bg-soft, #f6f7f9);
+    font-size: 13px;
+}
+.compose-task.is-running { border-color: #c7d2fe; background: #eef2ff; }
+.compose-task.is-done    { border-color: #bbf7d0; background: #f0fdf4; }
+.compose-task.is-failed  { border-color: #fecaca; background: #fef2f2; }
+.compose-task-text { color: var(--text, #1f2328); }
+.compose-task-time { font-variant-numeric: tabular-nums; color: var(--text-dim, #6b7280); }
+.compose-task .hint { margin-left: auto; }
+
+.compose-task-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #4356c4;
+    animation: compose-pulse 1.1s ease-in-out infinite;
+}
+@keyframes compose-pulse {
+    0%, 100% { opacity: 0.35; transform: scale(0.85); }
+    50%      { opacity: 1;    transform: scale(1.15); }
+}

@@ -18,6 +18,8 @@ const composeState = {
 };
 
 const COMPOSE_PAGE_SIZE = 10;
+// 生成任务的本地记录：刷新页面后据此恢复进度与结果
+const COMPOSE_TASK_KEY = "ov.compose.task";
 
 /* 当前操作人：以登录身份为准，而不是 state.user
  * （state.user 只在记忆页点选用户行时才赋值，登录后仍是 null） */
@@ -66,6 +68,7 @@ async function renderCompose() {
         return;
     }
     await Promise.all([loadComposeCases(), loadComposeBundles()]);
+    await resumeComposeTask();
     renderPage("compose", composeBodyHtml(), composeActionsHtml());
     bindCompose();
 }
@@ -113,6 +116,7 @@ function composeBodyHtml() {
             </aside>
         </div>
 
+        ${composeTaskHtml()}
         ${composeState.preview ? composePreviewHtml() : ""}
         ${composeBundlesHtml()}
     `;
@@ -149,6 +153,42 @@ function composePagerHtml() {
             <button class="btn btn-sm" data-cpage="next"
                 ${composeState.page >= composeState.pages ? "disabled" : ""}>下一页</button>
         </div>
+    `;
+}
+
+/* ---------- 渲染：生成任务栏 ---------- */
+
+function composeTaskHtml() {
+    const task = composeState.task;
+    if (!task) return "";
+    if (task.status === "running") {
+        const secs = Math.round(((Date.now() / 1000) - (task.started_ts || 0)));
+        return `
+            <section class="compose-task is-running">
+                <span class="compose-task-dot" aria-hidden="true"></span>
+                <span class="compose-task-text">正在生成案例包（${esc(task.label || "")}）</span>
+                <span class="compose-task-time">${secs}s</span>
+                <span class="hint">可以离开本页，任务在后台继续</span>
+            </section>
+        `;
+    }
+    const box = task.result || {};
+    if (box.result) {
+        const cost = Math.round((task.finished_ts || 0) - (task.started_ts || 0));
+        return `
+            <section class="compose-task is-done">
+                <span class="compose-task-text">✅ 生成完成 · 用时 ${cost}s ·
+                    ${esc(box.result.title || "")}</span>
+                <button class="btn btn-sm" id="composeView">查看</button>
+                <button class="btn btn-sm" id="composeDropTask">关闭</button>
+            </section>
+        `;
+    }
+    return `
+        <section class="compose-task is-failed">
+            <span class="compose-task-text">❌ 生成失败：${esc(box.error || "未知原因")}</span>
+            <button class="btn btn-sm" id="composeDropTask">关闭</button>
+        </section>
     `;
 }
 
@@ -287,6 +327,20 @@ function bindCompose() {
     const go = el("composeGo");
     if (go) go.onclick = startCompose;
 
+    const view = el("composeView");
+    if (view) view.onclick = () => {
+        // 展开预览：内容已经在 composeState.preview 里
+        const box = composeState.preview;
+        if (!box) return;
+        document.querySelector(".compose-preview")?.scrollIntoView({ block: "start" });
+    };
+    const drop = el("composeDropTask");
+    if (drop) drop.onclick = () => {
+        composeState.task = null;
+        localStorage.removeItem(COMPOSE_TASK_KEY);
+        renderCompose();
+    };
+
     if (composeState.preview) {
         const regen = el("composeRegen");
         if (regen) regen.onclick = startCompose;
@@ -311,20 +365,65 @@ async function startCompose() {
     const chosen = Array.from(composeState.selected);
     if (!chosen.length) return;
     composeState.busy = true;
+    composeState.task = null;
     const go = el("composeGo");
-    if (go) { go.disabled = true; go.textContent = "生成中…"; }
+    if (go) { go.disabled = true; go.textContent = "提交中…"; }
     try {
-        composeState.preview = await postJson("/api/compose/preview", {
+        const job = await postJson("/api/compose/start", {
             user: composeUser(),
             case_uris: chosen,
             instruction: (el("composeInstruction") || {}).value || "",
         });
+        // 记到本地：刷新后靠它把进度条和结果接回来
+        localStorage.setItem(COMPOSE_TASK_KEY, JSON.stringify({
+            job_id: job.id, user: composeUser(), at: Date.now(),
+        }));
+        composeState.task = { id: job.id, status: "running", label: job.label };
+        renderCompose();
+        pollComposeTask(job.id);
     } catch (error) {
-        composeState.preview = null;
-        setStatus(`生成失败：${error.message}`, "err");
-    } finally {
         composeState.busy = false;
-        PAGES.compose();
+        setStatus(`提交失败：${error.message}`, "err");
+        if (go) { go.disabled = false; go.textContent = "生成预览"; }
+    }
+}
+
+/** 轮询生成任务；完成后取回结果并渲染预览。 */
+async function pollComposeTask(jobId) {
+    for (let i = 0; i < 200; i += 1) {
+        await new Promise((r) => setTimeout(r, 1500));
+        let job = null;
+        try {
+            job = await api(`/api/jobs/get?id=${encodeURIComponent(jobId)}`);
+        } catch (error) {
+            // 任务过期（服务端只保留 10 分钟）或服务重启：明确告知，别让人干等
+            composeState.busy = false;
+            composeState.task = null;
+            localStorage.removeItem(COMPOSE_TASK_KEY);
+            setStatus("生成任务已失效，请重新生成", "err");
+            renderCompose();
+            return;
+        }
+        composeState.task = job;
+        if (job.status === "running") {
+            const secs = Math.round(((Date.now() / 1000) - (job.started_ts || 0)));
+            const go = el("composeGo");
+            if (go) go.textContent = `生成中 ${secs}s…`;
+            continue;
+        }
+        // 结束
+        composeState.busy = false;
+        const box = job.result || {};
+        if (box.result) {
+            composeState.preview = box.result;
+            localStorage.removeItem(COMPOSE_TASK_KEY);
+            setStatus(`生成完成，用时约 ${
+                Math.round((job.finished_ts || 0) - (job.started_ts || 0))} 秒`, "ok");
+        } else {
+            setStatus(`生成失败：${box.error || "未知原因"}`, "err");
+        }
+        renderCompose();
+        return;
     }
 }
 
@@ -375,5 +474,36 @@ async function revokeCompose(payload) {
         await PAGES.compose();
     } catch (error) {
         setStatus(`撤回失败：${error.message}`, "err");
+    }
+}
+
+/** 刷新后恢复未完成的生成任务。 */
+async function resumeComposeTask() {
+    let saved = null;
+    try {
+        saved = JSON.parse(localStorage.getItem(COMPOSE_TASK_KEY) || "null");
+    } catch (error) {
+        saved = null;
+    }
+    if (!saved || !saved.job_id) return;
+    if (saved.user && saved.user !== composeUser()) {
+        localStorage.removeItem(COMPOSE_TASK_KEY);
+        return;
+    }
+    try {
+        const job = await api(`/api/jobs/get?id=${encodeURIComponent(saved.job_id)}`);
+        if (job.status === "running") {
+            composeState.busy = true;
+            composeState.task = job;
+            pollComposeTask(saved.job_id);
+            return;
+        }
+        const box = job.result || {};
+        if (box.result) composeState.preview = box.result;
+        composeState.busy = false;
+        composeState.task = job;
+        localStorage.removeItem(COMPOSE_TASK_KEY);
+    } catch (error) {
+        localStorage.removeItem(COMPOSE_TASK_KEY);
     }
 }

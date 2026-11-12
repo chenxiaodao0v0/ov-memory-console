@@ -28,7 +28,7 @@ from jobviews import (route_job_active, route_job_get, route_job_recent,
 from shareviews import (route_conflict_check, route_conflict_list,
                         route_conflict_record, route_shares)
 from composeviews import (route_compose_cases, route_compose_preview,
-                        route_compose_publish, route_compose_published,
+                        route_compose_publish, route_compose_published, route_compose_start,
                         route_compose_revoke)
 from distill import (reconcile_pending, route_distill, route_distill_history, route_distill_outputs,
                      route_distill_publish,
@@ -469,6 +469,7 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/compose/cases"): _compose_get(route_compose_cases),
     ("GET", "/api/compose/published"): _compose_get(route_compose_published),
     ("POST", "/api/compose/preview"): _compose_post(route_compose_preview),
+    ("POST", "/api/compose/start"): _compose_post(route_compose_start),
     ("POST", "/api/compose/publish"): _compose_post(route_compose_publish),
     ("POST", "/api/compose/revoke"): _compose_post(route_compose_revoke),
     ("POST", "/api/resync"): route_resync,

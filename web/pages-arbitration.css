@@ -36,13 +36,16 @@
 }
 .arb-kind {
     flex-shrink: 0;
-    padding: 0 6px;
-    height: 16px;
-    line-height: 16px;
-    border-radius: 8px;
-    background: var(--warning-light);
-    color: var(--warning);
+    display: inline-flex;
+    align-items: center;
+    padding: 0 7px;
+    height: 19px;
+    line-height: 1;
+    border-radius: 4px;
+    background: var(--bg-subtle);
+    color: var(--text-2);
     font-size: var(--fs-xs);
+    white-space: nowrap;
 }
 .arb-name {
     flex: 0 1 auto;
@@ -125,15 +128,48 @@
     white-space: nowrap;
 }
 .arb-kind.is-duplicate {
-    background: var(--bg-subtle);
-    color: var(--text-2);
+    background: #eef2ff;
+    color: #4f5b93;
+    border: 1px solid #c7cff2;
+    font-weight: 600;
 }
 .arb-kind.is-divergence {
-    background: var(--warning-light);
-    color: var(--warning);
-    border: 1px solid var(--warning);
+    background: #fdf3e0;
+    color: #9a6410;
+    border: 1px solid #e8c48a;
     font-weight: 600;
+}
+/* 对比面板用更大的徽章，一眼能分出左右两侧的性质 */
+.arb-pane-head .arb-kind {
+    height: 20px;
+    padding: 0 8px;
+    font-size: var(--fs-xs);
 }
 .arb-targets .arb-kind {
     margin-right: 4px;
 }
+
+/* 对比面板：Markdown 正文 */
+.arb-pane-head {
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--border);
+}
+.arb-pane .md-body {
+    padding: 10px 12px;
+    max-height: 340px;
+    overflow: auto;
+    font-size: var(--fs-xs);
+}
+.arb-pane .md-body h2 {
+    margin: 12px 0 6px;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--text-1);
+}
+.arb-pane .md-body h2:first-child { margin-top: 0; }
+.arb-pane .md-body ul {
+    margin: 4px 0;
+    padding-left: 18px;
+}
+.arb-pane .md-body li { margin: 2px 0; line-height: 1.75; }
+.arb-pane .md-body p { margin: 4px 0; line-height: 1.75; }

@@ -111,9 +111,10 @@ async function openArbitrationDetail(id) {
         const data = await api(`/api/arbitration/detail?id=${encodeURIComponent(id)}`);
         const panel = (src, label) => {
             if (!src) return "";
+            // 正文按 Markdown 渲染（原样显示 ## 标题和 - 列表很粗糙）
             const body = src.error
                 ? `<div class="notice err">${esc(src.error)}</div>`
-                : `<pre class="arb-pre">${esc(src.content || "")}</pre>`;
+                : `<div class="md-body">${renderMarkdown(src.content || "")}</div>`;
             // 类型决定这条该怎么看：重复看措辞，矛盾看结论
             const badge = src.kind === "divergence"
                 ? '<span class="arb-kind is-divergence">结论相反</span>'
