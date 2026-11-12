@@ -37,3 +37,4 @@ backups/
 
 # ---- 冲突标注记录（运行期产生，进库无意义）----
 conflicts/
+transfers.db
