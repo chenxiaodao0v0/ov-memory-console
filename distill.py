@@ -19,9 +19,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from distill_store import _split_uris as _split
+from snapshot import take as take_snapshot, cleanup as cleanup_snapshot
+from replacement import infer_replacements
 from ovclient import OVClient, OVError, audit
 
 HTTP_BAD_REQUEST = 400
+
+# 提炼产出发布到团队的总开关。
+# 现阶段只允许提炼结果留在自己的 user 目录下，不往团队 _distilled 写。
+# 需要恢复时改成 True 即可（前端入口也会随之出现）。
+DISTILL_PUBLISH_ENABLED = False
 
 DISTILL_CATEGORIES = ("experiences", "cases", "events", "entities", "preferences")
 # 不再拦截，只用于分段：单段超过这个规模就切成多段依次跑
@@ -173,6 +180,7 @@ def route_distill_preview(client: OVClient, query: dict[str, list[str]],
             return {**data, "category": category, "window": window,
                     "window_label": "增量", "selected": 0, "over_limit": False,
                     "need_baseline": True, "baseline": None,
+                    "publish_enabled": DISTILL_PUBLISH_ENABLED,
                     "message": exc.message, "excluded": excluded}
         files = filter_by_window(files, since_dt, until_dt)
         selected = len(files)
@@ -196,6 +204,8 @@ def route_distill_preview(client: OVClient, query: dict[str, list[str]],
         "segments": segments if category else [],
         "over_limit": False,
         "need_baseline": False,
+        # 团队发布开关：False 时前端不显示「产出发布到」
+        "publish_enabled": DISTILL_PUBLISH_ENABLED,
     }
 
 
@@ -287,6 +297,13 @@ def route_distill(client: OVClient, query: dict[str, list[str]],
                 f"你在 10 分钟内已对 {category} 发起过提炼（任务 {existing.task_id or existing.run_id}），请等它结束。",
             )
 
+    # 提炼前留快照：删除不可逆，没快照就无法判断「被删的内容去了哪」。
+    # 并发读取，几百篇约 1-2 秒；本轮无删除时会被清掉。
+    snap = take_snapshot(client, user, category, [str(f.get("uri") or "") for f in files])
+    audit(client.config.audit_log, {"action": "distill_snapshot", "user": user,
+                                    "category": category, "saved": snap["saved"],
+                                    "failed": snap["failed"], "dir": snap["snapshot_id"]})
+
     accepted = client.compile_memory(client.user_key(user), target, instruction)
     task_id = accepted.get("task_id")
     if store is not None:
@@ -297,7 +314,8 @@ def route_distill(client: OVClient, query: dict[str, list[str]],
                      file_count=len(files), task_id=task_id,
                      instruction=base_instruction or None,
                      # 记下本次允许触碰的清单，事后可比对是否越界
-                     scope_uris=[str(f.get("uri") or "") for f in files])
+                     scope_uris=[str(f.get("uri") or "") for f in files],
+                     snapshot_dir=snap["snapshot_dir"])
     audit(client.config.audit_log, {"action": "distill", "user": user, "target": target,
                                     "actor": str(payload.get("actor") or user),
                                     "window": window, "files": len(files), "task_id": task_id})
@@ -346,6 +364,8 @@ def route_distill_status(client: OVClient, query: dict[str, list[str]],
                 deleted_uris=result.get("deletes") or [],
             )
             _record_divergence(client, user, run, result)
+            from replacement import handle_deletions
+            handle_deletions(client, user, run, result)
             out_of_scope = _out_of_scope(result, run)
             if out_of_scope:
                 # 只记录不阻断：清单外改动可能是合理的「补读后顺带修正」，
@@ -513,7 +533,12 @@ def route_distill_publish(client: OVClient, query: dict[str, list[str]],
 
     只发布「新增的整合文档」（adds）：updates 是被改写的原始记忆，
     复制过去只是噪音。
+
+    注意：当前 DISTILL_PUBLISH_ENABLED=False，本接口直接拒绝。
     """
+    if not DISTILL_PUBLISH_ENABLED:
+        raise OVError(HTTP_BAD_REQUEST,
+                      "团队发布功能已禁用：提炼结果只保留在个人记忆目录下。")
     payload = body or {}
     user = _require(str(payload.get("user") or ""), "user")
     team_id = _require(str(payload.get("team_id") or ""), "team_id")

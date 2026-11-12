@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS distill_runs (
   published_uris TEXT,
   deleted_uris TEXT,
   scope_uris   TEXT,
+  snapshot_dir TEXT,
   divergence_uris TEXT,
   created_at   TEXT NOT NULL,
   finished_at  TEXT
@@ -92,6 +93,7 @@ class DistillRun:
     updated_uris: str | None = None
     deleted_uris: str | None = None
     scope_uris: str | None = None
+    snapshot_dir: str | None = None
     divergence_uris: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -106,6 +108,7 @@ class DistillRun:
             "updated_uris": _split_uris(self.updated_uris),
             "deleted_uris": _split_uris(self.deleted_uris),
             "scope_uris": _split_uris(self.scope_uris),
+            "snapshot_dir": self.snapshot_dir,
             "divergence_uris": _split_uris(self.divergence_uris),
             "created_at": self.created_at, "finished_at": self.finished_at,
         }
@@ -132,6 +135,8 @@ class DistillStore:
                 conn.execute("ALTER TABLE distill_runs ADD COLUMN deleted_uris TEXT")
             if "scope_uris" not in cols:
                 conn.execute("ALTER TABLE distill_runs ADD COLUMN scope_uris TEXT")
+            if "snapshot_dir" not in cols:
+                conn.execute("ALTER TABLE distill_runs ADD COLUMN snapshot_dir TEXT")
             if "divergence_uris" not in cols:
                 conn.execute("ALTER TABLE distill_runs ADD COLUMN divergence_uris TEXT")
 
@@ -143,7 +148,8 @@ class DistillStore:
     def create(self, *, user_id: str, category: str, since: str | None,
                until: str | None, file_count: int, task_id: str | None,
                instruction: str | None,
-               scope_uris: list[str] | None = None) -> DistillRun:
+               scope_uris: list[str] | None = None,
+               snapshot_dir: str | None = None) -> DistillRun:
         run = DistillRun(
             run_id=uuid.uuid4().hex, user_id=user_id, category=category,
             since=since, until=until, file_count=file_count, task_id=task_id,
@@ -155,11 +161,12 @@ class DistillStore:
             conn.execute(
                 "INSERT INTO distill_runs (run_id, user_id, category, since, until, file_count,"
                 " task_id, status, adds, updates, deletes, error, instruction, created_at, finished_at,"
-                " scope_uris)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " scope_uris, snapshot_dir)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (run.run_id, run.user_id, run.category, run.since, run.until, run.file_count,
                  run.task_id, run.status, 0, 0, 0, None, run.instruction, run.created_at, None,
-                 json.dumps(scope_uris, ensure_ascii=False) if scope_uris else None),
+                 json.dumps(scope_uris, ensure_ascii=False) if scope_uris else None,
+                 snapshot_dir),
             )
         return run
 
@@ -351,5 +358,6 @@ class DistillStore:
             updated_uris=row["updated_uris"] if "updated_uris" in row.keys() else None,
             deleted_uris=row["deleted_uris"] if "deleted_uris" in row.keys() else None,
             scope_uris=row["scope_uris"] if "scope_uris" in row.keys() else None,
+            snapshot_dir=row["snapshot_dir"] if "snapshot_dir" in row.keys() else None,
             divergence_uris=row["divergence_uris"] if "divergence_uris" in row.keys() else None,
         )

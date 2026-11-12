@@ -34,9 +34,16 @@ let distillDone = 0;            // 已完成段数
 let distillBaseInstruction = "";
 let distillSegFailures = [];
 let distillTarget = null;       // 当前选中的目标成员（管理员可切换）
-let distillTeamChoice = "";     // 选中的发布团队；提炼期间不随页面重渲染丢失
 
 /* ---------- 页面 ---------- */
+
+/** 当前提炼目标：管理员切了别人就用别人，否则是自己 */
+function distillTargetUser() {
+    const sel = el("distillUser");
+    return (sel && sel.value) || distillTarget || currentUserId();
+}
+
+/* ---------- 预检：类型 + 时间窗 ---------- */
 
 async function renderDistillPage() {
     const me = (typeof currentUserId === "function") ? currentUserId() : null;
@@ -103,15 +110,6 @@ async function renderDistillPage() {
                     </label>
                 </div>
                 <label class="field">
-                    <span class="field-label">产出发布到</span>
-                    <div class="field-control">
-                        <select id="distillTeam">
-                            <option value="">不发布（只留在个人记忆）</option>
-                        </select>
-                    </div>
-                </label>
-                <div class="hint distill-team-hint" id="distillTeamHint"></div>
-                <label class="field">
                     <span class="field-label">整合意图 <span class="req">建议填写</span></span>
                     <div class="field-control">
                         <input type="text" id="distillInstruction"
@@ -136,23 +134,13 @@ async function renderDistillPage() {
         <div id="distillHistory"></div>`);
 
     el("distillStart").onclick = startDistill;
-    // 必须在 DOM 渲染后调用：renderTeamOptions 要读写 #distillTeam
-    renderTeamOptions().then(() => {
-        // 提炼耗时长，用户可能中途切页面；这里把之前选的团队恢复回来
-        const sel = el("distillTeam");
-        if (sel && distillTeamChoice && Array.from(sel.options).some((o) => o.value === distillTeamChoice)) {
-            sel.value = distillTeamChoice;
-        }
-    });
-    const teamSel = el("distillTeam");
-    if (teamSel) teamSel.onchange = () => { distillTeamChoice = teamSel.value; };
+    // 团队发布功能已禁用，不再渲染发布选项
     const userSel = el("distillUser");
     if (userSel) {
         userSel.onchange = () => {
             distillTarget = userSel.value;
             const hint = el("distillOtherHint");
             if (hint) hint.hidden = distillTarget === me;
-            renderTeamOptions();
             loadDistillPreview(distillTarget);
         };
     }
@@ -195,49 +183,6 @@ function renderDistillPresets() {
             btn.classList.add("is-picked");
         };
     });
-}
-
-/** 团队下拉：只列目标成员所属的团队（不能把内容塞进他不在的团队） */
-async function renderTeamOptions() {
-    const sel = el("distillTeam");
-    if (!sel) return;
-    const target = distillTargetUser();
-    try {
-        const data = await api(`/api/memories?user=${encodeURIComponent(target)}&category=experiences`);
-        const teams = data.team_options || [];
-        sel.innerHTML = '<option value="">不发布（只留在个人记忆）</option>'
-            + teams.map((t) => `<option value="${esc(t.team_id)}">${esc(t.name)}（${t.member_count} 人）</option>`).join("");
-        const hint = el("distillTeamHint");
-        if (hint) {
-            hint.textContent = teams.length
-                ? "发布后产出会复制到该团队的 _distilled 目录，团队共用、不区分个人。"
-                : `${target} 不在任何团队，无法发布到团队。`;
-        }
-    } catch (error) {
-        /* 拉不到就只保留「不发布」 */
-    }
-}
-
-/** 把本段新增的整合文档复制到团队 _distilled 目录 */
-async function publishToTeam(user, teamId, uris, taskId) {
-    try {
-        const data = await api("/api/distill/publish", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ user, team_id: teamId, uris, task_id: taskId || undefined }),
-        });
-        return { published: (data.published || []).length,
-                 skipped: (data.skipped || []).length };
-    } catch (error) {
-        setStatus(`发布到团队失败：${error.message}`, "err");
-        return { published: 0, skipped: 0, failed: true };
-    }
-}
-
-/** 当前提炼目标：管理员切了别人就用别人，否则是自己 */
-function distillTargetUser() {
-    const sel = el("distillUser");
-    return (sel && sel.value) || distillTarget || currentUserId();
 }
 
 /* ---------- 预检：类型 + 时间窗 ---------- */
@@ -327,9 +272,7 @@ async function startDistill() {
     let tip = `确认提炼 ${me} 的记忆？\n\n`
         + (instruction ? "" : "提示：未填写整合意图时，模型可能判断无需改动而返回空结果。\n\n")
         + `类型：${label}\n时间：${windowLabel}\n`
-        + `发布到：${distillTeamChoice
-            ? (el("distillTeam")?.selectedOptions[0]?.textContent || "团队")
-            : "不发布（只留在个人记忆）"}\n`;
+
     if (segs.length) {
         tip += `\n记忆较多，将自动分 ${segs.length} 段依次处理，总耗时可能较长。\n`;
     }
@@ -428,31 +371,10 @@ async function pollDistillOnce(me, category) {
         if (data.status === "completed") {
             const adds = (res.adds || []).length;
             const updates = (res.updates || []).length;
-            let published = 0;
-            let failed = false;
-            // 用记住的选择，避免提炼期间页面重渲染把下拉重置成「不发布」
-            const teamId = distillTeamChoice
-                || (el("distillTeam") ? el("distillTeam").value : "");
-            // 新增的整合文档和被改写的记忆都算提炼产物，一起发布
-            const candidates = [...new Set([...(res.adds || []), ...(res.updates || [])])];
-            let suffix = "";
-            if (teamId) {
-                if (!candidates.length) {
-                    suffix = "，无可发布内容";
-                } else {
-                    const result = await publishToTeam(user, teamId, candidates, taskId);
-                    published = result.published;
-                    failed = result.failed;
-                    suffix = failed
-                        ? "，团队发布失败"
-                        : published
-                            ? `，已发布 ${published} 篇到团队`
-                            : "，产出已过期（文件已被后续提炼改名），未发布";
-                }
-            }
+            // 团队发布已禁用：产出只保留在个人记忆目录
+            const suffix = "";
             if (total === 1) {
-                setStatus(`提炼完成：新增 ${adds} 篇、改写 ${updates} 篇${suffix}`,
-                    failed ? "err" : "ok");
+                setStatus(`提炼完成：新增 ${adds} 篇、改写 ${updates} 篇${suffix}`, "ok");
             } else {
                 setStatus(`第 ${distillDone}/${total} 段完成（新增 ${adds}、改写 ${updates}）${suffix}`, "ok");
             }

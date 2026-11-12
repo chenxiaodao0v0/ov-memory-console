@@ -8,6 +8,31 @@
 
 ---
 
+## 0.13.6 — 2026-11-12
+
+### 变更
+
+- **禁用「产出发布到」功能**：提炼结果只保留在各自的 `user/<id>/memories/` 下，
+  不再复制到团队 `_distilled/` 目录
+  - 前端：移除发布下拉、发布提示、确认弹窗里的「发布到」一行
+  - 后端：新增开关 `DISTILL_PUBLISH_ENABLED = False`，
+    `/api/distill/publish` 直接返回 400；预检返回 `publish_enabled` 供前端判断
+  - 需要恢复时把开关改回 `True` 即可
+
+### 修复
+
+- 移除发布代码时误删了 `distillTargetUser()`；第一次恢复时误插到
+  `renderDistillPage()` 内部成了局部函数，`renderDistillHistory()` 仍看不到，
+  提炼历史一直报「读取记录失败」。已移动到顶层（第 41 行）
+
+### 实测
+
+- 预检 `publish_enabled=False`
+- `/api/distill/publish` 返回 400「团队发布功能已禁用」
+- 提炼页表单、成员选择、历史记录渲染正常，页面无「产出发布到」字样
+
+---
+
 ## 0.13.4 — 2026-11-12
 
 ### 新增
