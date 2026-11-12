@@ -1,0 +1,196 @@
+/* 提炼页
+ * 由原 pages.css 按注释块整体拆出，便于定位与维护。
+ */
+
+/* ---------- 提炼页 ---------- */
+.distill-form { display: flex; flex-direction: column; gap: 4px; margin: 14px 0 4px; }
+.distill-form .field { margin-bottom: 10px; }
+.distill-form .field-control select,
+.distill-form .field-control input[type="text"] { width: 100%; }
+.distill-warn { margin-top: 14px; margin-bottom: 0; display: block; }
+.distill-block { margin-top: 10px; }
+.distill-block-title {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--text-2);
+    margin-bottom: 4px;
+}
+
+/* 提炼页：指令预设与必填标记 */
+.preset-row { display: flex; flex-wrap: wrap; gap: 6px; margin: -2px 0 10px; }
+.chip-btn {
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    cursor: pointer;
+    font-size: var(--fs-sm);
+}
+.chip-btn:hover { border-color: var(--brand); color: var(--brand); }
+.chip-btn.is-picked {
+    border-color: var(--brand);
+    background: var(--brand-light);
+    color: var(--brand);
+}
+.field-label .req {
+    margin-left: 4px;
+    font-size: var(--fs-xs);
+    color: var(--warning);
+}
+
+/* 提炼记录：可展开详情 */
+.distill-record { border-top: 1px solid var(--border); }
+.distill-record:first-of-type { border-top: none; }
+.distill-record-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 9px 4px;
+    border: none;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    color: var(--text-1);
+}
+.distill-record-head:hover { background: var(--bg-hover); }
+.distill-record-target {
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    color: var(--text-1);
+    white-space: nowrap;
+}
+.distill-record-meta {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--fs-sm);
+    color: var(--text-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.distill-record-chevron {
+    flex-shrink: 0;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    transition: transform 0.2s var(--ease);
+}
+.distill-record-head[aria-expanded="true"] .distill-record-chevron { transform: rotate(180deg); }
+.distill-record-body {
+    padding: 4px 4px 12px 4px;
+    border-top: 1px dashed var(--border);
+}
+.distill-detail-group { margin-top: 8px; }
+.distill-detail-title {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--text-2);
+    margin-bottom: 4px;
+}
+.distill-file {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 5px 8px;
+    border: none;
+    border-radius: var(--r-sm);
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+}
+.distill-file:hover { background: var(--bg-hover); }
+.distill-file.is-picked { background: var(--brand-light); }
+.distill-file-name {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--fs-sm);
+    color: var(--text-1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.distill-file-hint { font-size: var(--fs-xs); color: var(--brand); flex-shrink: 0; }
+.distill-detail-empty { padding: 8px 0; font-size: var(--fs-sm); color: var(--text-3); }
+.distill-inline-preview {
+    margin: 2px 0 8px 10px;
+    border-left: 2px solid var(--brand);
+    border-radius: 0 var(--r-md) var(--r-md) 0;
+    overflow: hidden;
+}
+.distill-preview-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    background: var(--bg-subtle);
+    border-bottom: 1px solid var(--border);
+    font-size: var(--fs-sm);
+    font-family: var(--font-mono);
+}
+.distill-preview-head .btn { margin-left: auto; }
+.distill-preview-body {
+    margin: 0;
+    max-height: 340px;
+    overflow: auto;
+}
+
+/* 提炼页：时间范围与范围提示 */
+.distill-custom { display: flex; gap: 10px; }
+.distill-custom .field { flex: 1; }
+.distill-custom input[type="date"] {
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    font-size: var(--fs-sm);
+}
+.distill-scope {
+    margin: 6px 0 10px;
+    padding: 8px 10px;
+    border-radius: var(--r-md);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+}
+.distill-scope.is-over {
+    border-color: var(--warning);
+    color: var(--warning);
+    background: var(--warning-bg, var(--bg-subtle));
+}
+
+/* 提炼记录：指令截断显示 */
+.distill-instruction {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    margin-top: 6px;
+    flex-wrap: wrap;
+}
+.distill-instruction-text {
+    word-break: break-all;
+    white-space: normal;
+}
+.distill-instruction-toggle { flex-shrink: 0; padding: 0 6px; height: 20px; }
+
+/* 提炼产出：新增 / 改写 的行内标识 */
+.distill-kind {
+    flex-shrink: 0;
+    padding: 0 6px;
+    height: 16px;
+    line-height: 16px;
+    border-radius: 8px;
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+}
+.distill-kind.is-added {
+    background: var(--success);
+    color: #fff;
+    font-weight: 600;
+}
+.distill-kind.is-updated {
+    background: var(--bg-panel);
+    color: var(--warning);
+    border: 1px solid var(--warning);
+}
+.distill-file .distill-file-name { flex: 1; min-width: 0; }
+

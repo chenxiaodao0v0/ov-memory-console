@@ -1,0 +1,122 @@
+/* 团队
+ * 由原 pages.css 按注释块整体拆出，便于定位与维护。
+ */
+
+/* ---------- 团队卡 ---------- */
+.team-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 12px;
+}
+.team-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    background: var(--bg-panel);
+    text-align: left;
+}
+.team-card:hover { border-color: var(--border-strong); background: var(--bg-hover); }
+.team-card.is-current { border-color: var(--brand); background: var(--brand-light); }
+.team-name {
+    font-size: var(--fs-base);
+    line-height: var(--lh-base);
+    font-weight: 600;
+    color: var(--text-1);
+}
+.team-stats {
+    display: flex;
+    gap: 12px;
+    font-size: var(--fs-xs);
+    line-height: var(--lh-xs);
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+}
+.team-actions { display: flex; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+
+/* 成员选择器 */
+.member-picker {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 4px 12px;
+    max-height: 220px;
+    overflow: auto;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-subtle);
+}
+.member-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+    color: var(--text-2);
+    cursor: pointer;
+}
+.member-item:hover { color: var(--brand); }
+
+/* 表单字段 */
+.field { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+.field-label {
+    flex: 0 0 64px;
+    padding-top: 4px;
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+    color: var(--text-3);
+}
+.field-control { flex: 1; min-width: 0; }
+.field-control input[type="text"], .field-control select { width: 100%; }
+.form-actions { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+.link-back {
+    border: none;
+    background: none;
+    padding: 0;
+    color: var(--brand);
+    font-size: var(--fs-sm);
+    cursor: pointer;
+}
+.link-back:hover { text-decoration: underline; }
+
+/* 创建团队：加载动画 */
+.create-progress {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 14px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-subtle);
+}
+.spinner {
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    border: 2px solid var(--border);
+    border-top-color: var(--brand);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.create-progress-main { flex: 1; min-width: 0; }
+.create-progress-step { font-size: var(--fs-sm); font-weight: 600; color: var(--text-1); }
+.create-progress-hint {
+    margin-top: 2px;
+    font-size: var(--fs-xs);
+    line-height: var(--lh-xs);
+    color: var(--text-3);
+}
+.create-progress-time {
+    flex-shrink: 0;
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+}
+

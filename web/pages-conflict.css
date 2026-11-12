@@ -1,0 +1,251 @@
+/* 冲突提示与任务看板
+ * 由原 pages.css 按注释块整体拆出，便于定位与维护。
+ */
+
+/* ---------- 分享前冲突提示 ---------- */
+.conflict-dialog { position: fixed; inset: 0; z-index: 300; }
+.conflict-mask {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.32);
+}
+.conflict-panel {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: min(620px, calc(100vw - 40px));
+    max-height: calc(100vh - 80px);
+    display: flex;
+    flex-direction: column;
+    padding: 20px 22px 16px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow-lg);
+}
+.conflict-title {
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    color: var(--text-1);
+}
+.conflict-sub {
+    margin-top: 6px;
+    font-size: var(--fs-xs);
+    line-height: var(--lh-xs);
+    color: var(--text-3);
+}
+.conflict-body {
+    margin-top: 14px;
+    overflow-y: auto;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 0;
+}
+.conflict-group + .conflict-group { margin-top: 12px; }
+.conflict-source {
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    margin-bottom: 6px;
+}
+.conflict-item {
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--bg-subtle);
+}
+.conflict-item + .conflict-item { margin-top: 6px; }
+.conflict-head { display: flex; align-items: center; gap: 8px; }
+.conflict-score {
+    flex-shrink: 0;
+    padding: 0 6px;
+    height: 18px;
+    line-height: 18px;
+    border-radius: 9px;
+    background: var(--warning-light);
+    color: var(--warning);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+}
+.conflict-name {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--fs-sm);
+    color: var(--text-1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.conflict-owner {
+    flex-shrink: 0;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+}
+.conflict-owner.is-mine { color: var(--success); }
+.conflict-abstract {
+    margin-top: 4px;
+    font-size: var(--fs-xs);
+    line-height: var(--lh-xs);
+    color: var(--text-2);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.conflict-note {
+    margin-top: 10px;
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    background: var(--warning-light);
+    color: var(--warning);
+    font-size: var(--fs-xs);
+    line-height: var(--lh-xs);
+}
+.conflict-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 14px;
+}
+
+/* 有分歧的行内徽章 */
+.distill-badge.is-diverged {
+    background: var(--warning-light);
+    color: var(--warning);
+    border: 1px solid var(--warning);
+}
+
+/* 冲突对话框：区分「内容重复」与「结论相反」 */
+.conflict-kind {
+    flex-shrink: 0;
+    padding: 0 6px;
+    height: 16px;
+    line-height: 16px;
+    border-radius: 8px;
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+}
+.conflict-kind.is-duplicate {
+    background: var(--bg-subtle);
+    color: var(--text-2);
+}
+.conflict-kind.is-divergence {
+    background: var(--warning-light);
+    color: var(--warning);
+    border: 1px solid var(--warning);
+    font-weight: 600;
+}
+.conflict-advice {
+    margin-top: 4px;
+    font-size: var(--fs-xs);
+    line-height: 1.6;
+    color: var(--warning);
+}
+
+/* 任务看板：底部悬浮，显示批量操作进度 */
+.job-board {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 300;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 340px;
+    max-height: 60vh;
+    overflow: auto;
+}
+.job-card {
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-panel);
+    box-shadow: var(--shadow-lg);
+}
+.job-card.is-running { border-color: var(--brand); }
+.job-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-sm);
+}
+.job-kind {
+    flex-shrink: 0;
+    padding: 0 6px;
+    height: 16px;
+    line-height: 16px;
+    border-radius: 8px;
+    background: var(--bg-subtle);
+    color: var(--text-2);
+    font-size: var(--fs-xs);
+}
+.job-label {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+    color: var(--text-1);
+}
+.job-state { flex-shrink: 0; font-size: var(--fs-xs); }
+.job-state.is-running { color: var(--brand); }
+.job-state.is-ok { color: var(--success); }
+.job-state.is-err { color: var(--warning); }
+.job-count {
+    flex-shrink: 0;
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+}
+.job-dismiss {
+    flex-shrink: 0;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-3);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+}
+.job-dismiss:hover { background: var(--bg-hover); color: var(--text-1); }
+.job-bar {
+    margin: 7px 0 5px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--bg-subtle);
+    overflow: hidden;
+}
+.job-bar span {
+    display: block;
+    height: 100%;
+    background: var(--brand);
+    transition: width 0.3s ease;
+}
+.job-foot {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+}
+.job-current {
+    max-width: 58%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.job-errors {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px dashed var(--border);
+    font-size: var(--fs-xs);
+    line-height: 1.5;
+    color: var(--warning);
+    max-height: 90px;
+    overflow: auto;
+}
+

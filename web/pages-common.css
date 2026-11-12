@@ -1,0 +1,134 @@
+/* 页面通用骨架
+ * 由原 pages.css 按注释块整体拆出，便于定位与维护。
+ */
+
+/* 各页面共用面板样式（共享清单 / 团队 / 权限 / 对账） */
+
+/* ---------- 页头 ---------- */
+.page-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+}
+.page-head-main { min-width: 0; }
+.page-title {
+    margin: 0;
+    font-size: var(--fs-lg);
+    line-height: var(--lh-lg);
+    font-weight: 600;
+    color: var(--text-1);
+}
+.page-desc {
+    margin: 2px 0 0;
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+    color: var(--text-2);
+}
+
+/* ---------- 面板 ---------- */
+.panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: 14px 16px;
+    margin-bottom: 12px;
+}
+.panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+}
+.panel-title {
+    font-size: var(--fs-md);
+    line-height: var(--lh-md);
+    font-weight: 600;
+    color: var(--text-1);
+}
+.panel-note {
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+    color: var(--text-3);
+    margin-top: 6px;
+}
+
+/* ---------- 列表行（通用） ---------- */
+.row {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 9px 0;
+}
+.row + .row::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 1px;
+    background: linear-gradient(to right, transparent, var(--border) 50%, transparent);
+}
+.row-main { flex: 1; min-width: 0; }
+.row-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: var(--fs-md);
+    line-height: var(--lh-md);
+    font-weight: 600;
+    color: var(--text-1);
+}
+.row-sub {
+    font-size: var(--fs-xs);
+    line-height: var(--lh-xs);
+    color: var(--text-3);
+    margin-top: 2px;
+    word-break: break-all;
+}
+.row-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+/* 分歧标注：面板与行内徽章 */
+.divergence-box {
+    margin: 0 0 8px;
+    border: 1px solid var(--warning);
+    border-radius: var(--r-md);
+    background: var(--warning-light);
+    overflow: hidden;
+}
+.divergence-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+}
+.divergence-title { font-size: var(--fs-sm); font-weight: 600; color: var(--warning); }
+.divergence-list { max-height: 220px; overflow: auto; }
+.divergence-row { padding: 7px 12px; }
+.divergence-row + .divergence-row { border-top: 1px dashed var(--border); }
+.divergence-name {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-1);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+}
+.divergence-name:hover { text-decoration: underline; }
+.divergence-detail { margin-top: 3px; }
+.divergence-vs, .divergence-cond {
+    font-size: var(--fs-xs);
+    line-height: 1.6;
+    color: var(--text-2);
+}
+.divergence-vs { color: var(--warning); }
+
