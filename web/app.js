@@ -230,12 +230,15 @@ function renderMemories() {
     box.innerHTML = state.memories.map((m) => {
         const stamp = (m.mod_time || "").slice(0, 16).replace("T", " ");
         const distillKind = distillAdded.has(m.uri) ? "is-distilled" : distillUpdated.has(m.uri) ? "is-rewritten" : "";
+        // 检查过分歧后，命中的行加一个标记，方便一眼定位
+        const diverged = (typeof divergenceSet === "function") && divergenceSet().has(m.uri);
         return `<div class="mem-row${distillKind ? " " + distillKind : ""}" data-uri="${esc(m.uri)}">
             <input type="checkbox" data-check="${esc(m.uri)}">
             <div class="mem-main">
                 <div class="mem-name" title="${esc(baseName(m.uri))}">
                     <span class="mem-name-text">${esc(baseName(m.uri))}</span>
                     ${distillAdded.has(m.uri) ? '<span class="distill-badge" title="记忆提炼新生成的整合文档">◆ 提炼产出</span>' : distillUpdated.has(m.uri) ? '<span class="distill-badge is-rewritten" title="原始记忆被提炼过程改写">◇ 提炼改写</span>' : ""}
+                    ${diverged ? '<span class="distill-badge is-diverged" title="与该条目结论相反的记录已保留">⚡ 有分歧</span>' : ""}
                 </div>
                 <div class="mem-meta">${esc(m.category)}${stamp ? " · " + esc(stamp) : ""}</div>
             </div>
@@ -441,6 +444,10 @@ el("checkAll").onchange = (event) => {
 };
 el("publishBtn").onclick = publishSelected;
 el("categorySel").onchange = () => { if (state.user) selectUser(state.user); };
+const divergenceBtn = el("checkDivergence");
+if (divergenceBtn) {
+    divergenceBtn.onclick = () => checkDivergence(divergenceBtn);
+}
 const shareFilterNode = el("shareFilter");
 if (shareFilterNode) {
     shareFilterNode.onchange = () => { if (state.user) selectUser(state.user); };

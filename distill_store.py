@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS distill_runs (
   published_uris TEXT,
   deleted_uris TEXT,
   scope_uris   TEXT,
+  divergence_uris TEXT,
   created_at   TEXT NOT NULL,
   finished_at  TEXT
 );
@@ -91,6 +92,7 @@ class DistillRun:
     updated_uris: str | None = None
     deleted_uris: str | None = None
     scope_uris: str | None = None
+    divergence_uris: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -104,6 +106,7 @@ class DistillRun:
             "updated_uris": _split_uris(self.updated_uris),
             "deleted_uris": _split_uris(self.deleted_uris),
             "scope_uris": _split_uris(self.scope_uris),
+            "divergence_uris": _split_uris(self.divergence_uris),
             "created_at": self.created_at, "finished_at": self.finished_at,
         }
 
@@ -129,6 +132,8 @@ class DistillStore:
                 conn.execute("ALTER TABLE distill_runs ADD COLUMN deleted_uris TEXT")
             if "scope_uris" not in cols:
                 conn.execute("ALTER TABLE distill_runs ADD COLUMN scope_uris TEXT")
+            if "divergence_uris" not in cols:
+                conn.execute("ALTER TABLE distill_runs ADD COLUMN divergence_uris TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10)
@@ -179,6 +184,25 @@ class DistillStore:
                  json.dumps(deleted, ensure_ascii=False) if deleted else None,
                  finished_at or utc_now(), run_id),
             )
+
+    def mark_divergence(self, run_id: str, uris: list[str]) -> None:
+        """记下本次提炼产出里带分歧标注的条目，供界面直接查询，不用再扫全库。"""
+        with self._connect() as conn:
+            conn.execute("UPDATE distill_runs SET divergence_uris=? WHERE run_id=?",
+                         (json.dumps(uris, ensure_ascii=False) if uris else None, run_id))
+
+    def all_divergence_uris(self, user_id: str) -> list[str]:
+        """某用户历史上所有带分歧标注的产出 URI（去重）。"""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT divergence_uris FROM distill_runs WHERE user_id=?"
+                " AND divergence_uris IS NOT NULL", (user_id,)).fetchall()
+        seen: list[str] = []
+        for row in rows:
+            for uri in _split_uris(row["divergence_uris"]):
+                if uri not in seen:
+                    seen.append(uri)
+        return seen
 
     def mark_published(self, run_id: str, team_id: str, team_name: str,
                        uris: list[str]) -> None:
@@ -327,4 +351,5 @@ class DistillStore:
             updated_uris=row["updated_uris"] if "updated_uris" in row.keys() else None,
             deleted_uris=row["deleted_uris"] if "deleted_uris" in row.keys() else None,
             scope_uris=row["scope_uris"] if "scope_uris" in row.keys() else None,
+            divergence_uris=row["divergence_uris"] if "divergence_uris" in row.keys() else None,
         )

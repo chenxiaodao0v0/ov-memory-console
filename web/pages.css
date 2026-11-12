@@ -965,3 +965,48 @@
     gap: 8px;
     margin-top: 14px;
 }
+
+/* 分歧标注：面板与行内徽章 */
+.divergence-box {
+    margin: 0 0 8px;
+    border: 1px solid var(--warning);
+    border-radius: var(--r-md);
+    background: var(--warning-light);
+    overflow: hidden;
+}
+.divergence-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+}
+.divergence-title { font-size: var(--fs-sm); font-weight: 600; color: var(--warning); }
+.divergence-list { max-height: 220px; overflow: auto; }
+.divergence-row { padding: 7px 12px; }
+.divergence-row + .divergence-row { border-top: 1px dashed var(--border); }
+.divergence-name {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-1);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+}
+.divergence-name:hover { text-decoration: underline; }
+.divergence-detail { margin-top: 3px; }
+.divergence-vs, .divergence-cond {
+    font-size: var(--fs-xs);
+    line-height: 1.6;
+    color: var(--text-2);
+}
+.divergence-vs { color: var(--warning); }
+
+/* 有分歧的行内徽章 */
+.distill-badge.is-diverged {
+    background: var(--warning-light);
+    color: var(--warning);
+    border: 1px solid var(--warning);
+}

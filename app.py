@@ -20,6 +20,7 @@ from linkfix import scan as scan_links
 from memviews import (route_link_repair, route_link_scan,
                       route_memories)
 from aclviews import clear_boards_cache, route_acl_boards
+from divergence import route_divergence, route_divergence_known
 from shareviews import (route_conflict_check, route_conflict_list,
                         route_conflict_record, route_shares)
 from distill import (reconcile_pending, route_distill, route_distill_history, route_distill_outputs,
@@ -431,6 +432,8 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("POST", "/api/links/scan"): route_link_scan,
     ("POST", "/api/links/repair"): route_link_repair,
     ("GET", "/api/preflight"): route_preflight,
+    ("GET", "/api/divergence"): route_divergence,
+    ("GET", "/api/divergence/known"): route_divergence_known,
     ("GET", "/api/distill/preview"): route_distill_preview,
     ("POST", "/api/distill"): route_distill,
     ("GET", "/api/distill/status"): route_distill_status,

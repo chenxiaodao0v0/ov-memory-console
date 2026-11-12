@@ -334,6 +334,7 @@ def route_distill_status(client: OVClient, query: dict[str, list[str]],
                 updated_uris=result.get("updates") or [],
                 deleted_uris=result.get("deletes") or [],
             )
+            _record_divergence(client, user, run, result)
             out_of_scope = _out_of_scope(result, run)
             if out_of_scope:
                 # 只记录不阻断：清单外改动可能是合理的「补读后顺带修正」，
@@ -398,6 +399,34 @@ def reconcile_pending(client: OVClient, minutes: int = 3) -> int:
         _autorepair_links(client, item["user_id"], result)
         fixed += 1
     return fixed
+
+
+def _record_divergence(client: OVClient, user: str, run: Any,
+                       result: dict[str, Any]) -> None:
+    """把本次产出里带「## 冲突记录」的条目登记进台账。
+
+    改动数通常是个位数，只读这几篇即可；比事后扫全库（几百篇 × 200ms）快得多。
+    """
+    store = getattr(client, "distill_store", None)
+    if store is None:
+        return
+    touched = list(dict.fromkeys(
+        list(result.get("adds") or []) + list(result.get("updates") or [])))
+    if not touched:
+        return
+    found: list[str] = []
+    for uri in touched:
+        try:
+            text = client.read_content(user, uri)
+        except OVError:
+            continue
+        if "## 冲突记录" in (text or ""):
+            found.append(uri)
+    if found:
+        store.mark_divergence(run.run_id, found)
+        audit(client.config.audit_log,
+              {"action": "distill_divergence", "user": user, "run_id": run.run_id,
+               "count": len(found), "uris": found})
 
 
 def _out_of_scope(result: dict[str, Any], run: Any) -> list[str]:

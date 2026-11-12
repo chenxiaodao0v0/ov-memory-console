@@ -165,8 +165,10 @@
                         <option value="team">已在团队</option>
                         <option value="shared">已共享（任意空间）</option>
                     </select>
+                    <button class="btn btn-sm" id="checkDivergence" title="扫描带分歧标注的记忆">检查分歧</button>
                     <span class="hint" id="linkHint"></span>
                 </div>
+                <div id="divergenceSlot"></div>
                 <div class="col-body" id="memories"><div class="empty">先在左侧选择一位成员</div></div>
             </section>
             <section class="col col-detail">
@@ -199,6 +201,7 @@
 <script src="share-groups.js?v=__ASSET_V__"></script>
 <script src="shares.js?v=__ASSET_V__"></script>
 <script src="share-scopes.js?v=__ASSET_V__"></script>
+<script src="divergence.js?v=__ASSET_V__"></script>
 <script src="conflict.js?v=__ASSET_V__"></script>
 <script src="distill.js?v=__ASSET_V__"></script>
 <script src="teams.js?v=__ASSET_V__"></script>
