@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS distill_runs (
   published_team TEXT,
   published_uris TEXT,
   deleted_uris TEXT,
+  scope_uris   TEXT,
   created_at   TEXT NOT NULL,
   finished_at  TEXT
 );
@@ -89,6 +90,7 @@ class DistillRun:
     added_uris: str | None = None
     updated_uris: str | None = None
     deleted_uris: str | None = None
+    scope_uris: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -101,6 +103,7 @@ class DistillRun:
             "added_uris": _split_uris(self.added_uris),
             "updated_uris": _split_uris(self.updated_uris),
             "deleted_uris": _split_uris(self.deleted_uris),
+            "scope_uris": _split_uris(self.scope_uris),
             "created_at": self.created_at, "finished_at": self.finished_at,
         }
 
@@ -124,6 +127,8 @@ class DistillStore:
                 conn.execute("ALTER TABLE distill_runs ADD COLUMN published_uris TEXT")
             if "deleted_uris" not in cols:
                 conn.execute("ALTER TABLE distill_runs ADD COLUMN deleted_uris TEXT")
+            if "scope_uris" not in cols:
+                conn.execute("ALTER TABLE distill_runs ADD COLUMN scope_uris TEXT")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=10)
@@ -132,7 +137,8 @@ class DistillStore:
 
     def create(self, *, user_id: str, category: str, since: str | None,
                until: str | None, file_count: int, task_id: str | None,
-               instruction: str | None) -> DistillRun:
+               instruction: str | None,
+               scope_uris: list[str] | None = None) -> DistillRun:
         run = DistillRun(
             run_id=uuid.uuid4().hex, user_id=user_id, category=category,
             since=since, until=until, file_count=file_count, task_id=task_id,
@@ -143,10 +149,12 @@ class DistillStore:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO distill_runs (run_id, user_id, category, since, until, file_count,"
-                " task_id, status, adds, updates, deletes, error, instruction, created_at, finished_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " task_id, status, adds, updates, deletes, error, instruction, created_at, finished_at,"
+                " scope_uris)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (run.run_id, run.user_id, run.category, run.since, run.until, run.file_count,
-                 run.task_id, run.status, 0, 0, 0, None, run.instruction, run.created_at, None),
+                 run.task_id, run.status, 0, 0, 0, None, run.instruction, run.created_at, None,
+                 json.dumps(scope_uris, ensure_ascii=False) if scope_uris else None),
             )
         return run
 
@@ -318,4 +326,5 @@ class DistillStore:
             added_uris=row["added_uris"] if "added_uris" in row.keys() else None,
             updated_uris=row["updated_uris"] if "updated_uris" in row.keys() else None,
             deleted_uris=row["deleted_uris"] if "deleted_uris" in row.keys() else None,
+            scope_uris=row["scope_uris"] if "scope_uris" in row.keys() else None,
         )

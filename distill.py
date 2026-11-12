@@ -239,9 +239,18 @@ def route_distill(client: OVClient, query: dict[str, list[str]],
     names = [str(f.get("uri") or "").split("/")[-1] for f in files][:DISTILL_INSTRUCTION_FILE_CAP]
     listed = "\n".join(f"- {n}" for n in names)
     more = "" if len(files) <= DISTILL_INSTRUCTION_FILE_CAP else f"\n（其余 {len(files) - DISTILL_INSTRUCTION_FILE_CAP} 个略）"
+    # 范围约束：允许「按需补读几个明确相关的文件」，但禁止把整个目录扫一遍。
+    # 目录里可能有几百篇，全量读取会白烧大量 token，而多数文件与本次无关。
     scope_hint = (
-        f"本次只整合 {label}内这 {len(files)} 个文件，其余文件不要读取、不要修改：\n"
-        f"{listed}{more}"
+        f"本次整合范围：{label}内的 {len(files)} 个文件。\n"
+        f"{listed}{more}\n"
+        "读取规则：\n"
+        "1. 以上文件是本轮要处理的对象，请逐个 read 后再决定合并/改写/删除。\n"
+        "2. 允许为核对某个事实补读少量确实相关的其它文件，但累计不得超过 10 个；\n"
+        "   补读的文件不得修改，也不要因为它的存在而扩大整合范围。\n"
+        "3. 严禁把整个目录遍历或批量读取。若发现自己要读的文件数超过上述清单，\n"
+        "   立即停止，只处理清单内的文件。\n"
+        "4. 清单外的文件一律不要修改、不要删除。"
     )
     instruction = f"{base_instruction}\n\n{scope_hint}" if base_instruction else scope_hint
 
@@ -261,7 +270,9 @@ def route_distill(client: OVClient, query: dict[str, list[str]],
                      since=since_dt.isoformat(timespec="minutes") if since_dt else None,
                      until=until_dt.isoformat(timespec="minutes") if until_dt else None,
                      file_count=len(files), task_id=task_id,
-                     instruction=base_instruction or None)
+                     instruction=base_instruction or None,
+                     # 记下本次允许触碰的清单，事后可比对是否越界
+                     scope_uris=[str(f.get("uri") or "") for f in files])
     audit(client.config.audit_log, {"action": "distill", "user": user, "target": target,
                                     "actor": str(payload.get("actor") or user),
                                     "window": window, "files": len(files), "task_id": task_id})
@@ -309,6 +320,15 @@ def route_distill_status(client: OVClient, query: dict[str, list[str]],
                 updated_uris=result.get("updates") or [],
                 deleted_uris=result.get("deletes") or [],
             )
+            out_of_scope = _out_of_scope(result, run)
+            if out_of_scope:
+                # 只记录不阻断：清单外改动可能是合理的「补读后顺带修正」，
+                # 但用户需要知道发生了，否则时间窗语义形同虚设。
+                audit(client.config.audit_log,
+                      {"action": "distill_out_of_scope", "user": user,
+                       "category": run.category, "run_id": run.run_id,
+                       "count": len(out_of_scope),
+                       "uris": out_of_scope[:20]})
             _autorepair_links(client, user, result)
 
     return {
@@ -364,6 +384,21 @@ def reconcile_pending(client: OVClient, minutes: int = 3) -> int:
         _autorepair_links(client, item["user_id"], result)
         fixed += 1
     return fixed
+
+
+def _out_of_scope(result: dict[str, Any], run: Any) -> list[str]:
+    """找出本次改动了、但不在允许清单里的 URI。
+
+    compile 无法按时间过滤（接口只认目录），我们靠指令约束范围；
+    这里做事后取证：若模型真去动了清单外的文件，能被发现。
+    """
+    allowed = set(getattr(run, "scope_uris", None) and
+                  __import__("json").loads(run.scope_uris or "[]") or [])
+    if not allowed:
+        return []
+    touched = list(result.get("adds") or []) + list(result.get("updates") or []) \
+        + list(result.get("deletes") or [])
+    return sorted({u for u in touched if u and u not in allowed})
 
 
 def _autorepair_links(client: OVClient, user: str, result: dict[str, Any]) -> None:
