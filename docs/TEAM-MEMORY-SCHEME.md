@@ -137,27 +137,94 @@ if x_openviking_user:
 
 因为消息会被自动归档、内存态清空。**必须紧挨着 commit，中间不能插任何操作。**
 
-### 3.4 增量怎么做
+### 3.4 增量怎么做：时间水位
 
-不能在每次同步时全量搬——既费 token 又会产生重复记忆。
+**不需要我们额外维护一份"待同步目录"**，团队空间的会话本身就是同步源。
+用**时间水位**切增量即可。
 
-**推荐按「归档」为单位增量**：
+#### 消息存在两处，必须都读
 
 ```
-团队会话被 commit 时，消息会被归档成 history/archive_001、archive_002 …
-        ↓
-同步任务只处理「上次同步点之后新增的 archive」
-        ↓
-台账记录 (session_id, 已同步的 archive 序号)
+viking://user/<team>/sessions/<session_id>/
+  ├ messages.jsonl                          ← live：还没归档的
+  ├ .meta.json                              ← total_message_count / commit_count
+  └ history/
+      ├ archive_001/messages.jsonl          ← commit 时由 OV 自己归档
+      └ archive_002/messages.jsonl
 ```
 
-**为什么按 archive 而不是按消息数**：
+**`history/` 不是我们建的**，是 OpenViking 在 commit 时自动产生的归档。
+我们只是读它，不新增任何目录。
 
-- commit 会把 live 消息清空并归档，按消息计数无法定位「新增部分」
-- archive 是**天然的提交边界**，一篇 archive 对应一次完整的上下文片段
-- `GET /sessions/{id}/archives/{archive_id}` 可直接读取
+实测一个提交过 2 次的会话：
 
-**备选**：如果团队空间没开自动提交，也可以按 `message_count` 增量（记录上次搬到的条数）。
+```
+total_message_count = 230     （历史总量）
+message_count       = 20      （live 只剩最新的一批）
+  live            24 条
+  archive_001     96 条
+  archive_002    114 条
+```
+
+**只看 live 会漏掉 210 条。** 所以同步必须：
+
+```
+读 live + 遍历全部 archive → 合并 → 按 created_at 排序
+        ↓
+过滤 created_at > 台账里的 last_sync_at
+        ↓
+同一秒可能有多条 → 用 last_msg_id 兜底去重
+        ↓
+重放给个人 key → 立刻 commit
+```
+
+验证过的依据：
+
+- 每条消息都带 `created_at`（格式如 `2026-11-12T10:21:45.880Z`）
+- 消息 `id` 全局唯一（实测 234/234 无重复）
+- 按时间切分能精确切出增量（水位取 `11:12:19` → 之后正好 24 条）
+
+#### 为什么不用"记录 archive 序号"
+
+可以，但没必要：
+
+| 方案 | 复杂度 | 问题 |
+|---|---|---|
+| 按 archive 序号 | 要记录每个会话同步到第几个 archive | 跨会话管理繁琐；若某个 archive 中间被改就错位 |
+| **按时间水位** | 一个 `last_sync_at` 就够 | 同秒消息要靠 `last_msg_id` 兜底 |
+
+**时间水位更简单，也更能容忍归档时机的不确定性。**
+
+#### 关于"提交"的一个必要认知
+
+团队空间**会被提交**，但触发者不是服务端策略：
+
+```python
+# 源码：effective_auto_commit_policy
+if session.meta.auto_commit_policy is None:
+    return None          # 服务端自动提交关闭
+```
+
+实测所有会话 `auto_commit_policy = null`，但 `commit_count` 有 1/2/6 —— 说明
+**提交来自客户端**（DSH / gateway 在会话结束时主动调 `/commit`）。
+
+含义：
+
+- **无法从服务端关掉提交**，团队会话一定会归档
+- **归档时机不可控**（取决于谁什么时候结束会话）
+- 所以同步必须两边都读，不能假设消息还在 live
+
+**可选优化**：给团队会话设策略，让归档更及时、live 不无限膨胀。
+
+```python
+auto_commit_policy = {
+    "message_count_threshold": 100,    # 满 100 条就归档
+    "idle_timeout_seconds": 3600,      # 或闲置 1 小时
+    "keep_recent_count": 0,
+}
+```
+
+好处是团队记忆更新更及时、上下文注入的 token 可控；不做也不影响同步。
 
 ### 3.5 定时任务设计
 
@@ -165,15 +232,34 @@ if x_openviking_user:
 每 N 分钟（建议 30）执行一次：
 
 1. 列团队空间所有 session（按 updated_at 过滤，只处理最近有活动的）
-2. 对每个 session，查它已有哪些 archive、台账同步到第几个
-3. 对未同步的 archive：
-     a. 读 archive 内容
-     b. 清洗隐私占位符（{{ov_privacy:...}} → [私有内容已隐去]）
-     c. 工具调用压成一行摘要（否则 agent 会话 90% 是 tool part，丢弃会断上下文）
-     d. 用个人 key 写入临时会话 → **立刻 commit**
-     e. 轮询 task，记录抽取结果
-4. 更新台账：session_id + archive 序号 + 抽取统计
+2. 对每个 session，读 live + 全部 archive，合并成一条消息时间线
+3. 过滤 created_at > 台账 last_sync_at 的消息（同秒用 last_msg_id 兜底）
+4. 若增量非空：
+     a. 清洗隐私占位符（{{ov_privacy:...}} → [私有内容已隐去]）
+     b. 工具调用压成一行摘要（否则 agent 会话 90% 是 tool part，丢弃会断上下文）
+     c. 用个人 key 写入临时会话 → **立刻 commit**
+     d. 轮询 task，记录抽取结果
+5. 更新台账：last_sync_at / last_msg_id / 抽取统计 / token 消耗
 ```
+
+**台账结构**（一张表就够）：
+
+```sql
+CREATE TABLE team_sync (
+    team_user     TEXT,          -- 团队共享 key 的 user
+    personal_user TEXT,          -- 我的个人 user
+    session_id    TEXT,
+    last_sync_at  TEXT,          -- 水位：只同步 created_at 晚于它的消息
+    last_msg_id   TEXT,          -- 兜底：同一秒多条消息时靠它去重
+    synced_at     TEXT,
+    memory_write  INTEGER,
+    memory_edit   INTEGER,
+    token_cost    INTEGER,
+    PRIMARY KEY (team_user, personal_user, session_id)
+)
+```
+
+**`last_msg_id` 不能省**：同一秒可能产生多条消息，纯时间水位会漏或重。
 
 **预期的量化成本**（按实测外推）：
 
@@ -247,12 +333,14 @@ if x_openviking_user:
 ┌──────────────────────── 团队空间（共享 Key）────────────────────────┐
 │  A 的会话      B 的会话      C 的会话                               │
 │      └──────────┴──────────┘                                       │
-│                 ↓ 自动/手动 commit                                  │
-│         团队记忆（去重后的经验、案例、事件）                          │
-│                 ↓                                                   │
-│         history/archive_001, 002, 003 …                            │
+│                 ↓ 客户端提交（DSH/gateway 会话结束时）               │
+│         团队记忆（经验 / 案例 / 事件，已进向量索引）                  │
+│                                                                    │
+│  sessions/<sid>/messages.jsonl              ← live（未归档）        │
+│  sessions/<sid>/history/archive_00X/        ← OV 归档，非我们新增    │
 └──────────────────────────┬─────────────────────────────────────────┘
-                           │ 定时任务：增量读 archive
+                           │ 定时任务：读 live + 全部 archive
+                           │ 按 created_at 时间水位切增量
                            │ 清洗隐私 → 压工具摘要 → 重放
                            ↓
 ┌────────────────── 个人空间（个人 gateway key）──────────────────────┐
@@ -298,8 +386,8 @@ if x_openviking_user:
 前两阶段跑顺了，再把「会话搬运」包成定时任务：
 
 ```
-新增：sync_schedule 表（session_id, 已同步 archive 序号, 上次同步时间）
-新增：定时线程，按 3.5 的逻辑增量搬运
+新增：team_sync 台账表（session_id + last_sync_at 时间水位）
+新增：定时线程，按 3.5 的逻辑增量搬运（读 live + 全部 archive）
 新增：同步报告（今天回流了几篇、失败几条、消耗多少 token）
 ```
 
