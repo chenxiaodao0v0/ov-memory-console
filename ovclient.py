@@ -55,6 +55,21 @@ SHARE_ACL_MODE = "restricted"
 TREE_LEVEL_LIMIT = 9
 TREE_NODE_LIMIT = 2000
 
+_SSL_CONTEXTS: dict[bool, ssl.SSLContext] = {}
+
+
+def _ssl_context(verify: bool) -> ssl.SSLContext:
+    """按是否需要校验复用同一个 SSLContext（读一次证书链就够）。"""
+    ctx = _SSL_CONTEXTS.get(verify)
+    if ctx is None:
+        ctx = ssl.create_default_context()
+        if not verify:
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+        _SSL_CONTEXTS[verify] = ctx
+    return ctx
+
+
 class OVError(RuntimeError):
     """带 HTTP 状态码的服务端错误。status=0 表示网络层失败。"""
 
@@ -165,10 +180,8 @@ class OVClient(AclOpsMixin):
 
     def _send(self, method: str, url: str, headers: dict[str, str], data: bytes | None) -> dict[str, Any]:
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
-        context = ssl.create_default_context()
-        if not self.config.tls_verify:
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
+        # SSL context 复用：每次新建要重读系统证书链，实测是单请求的主要额外开销
+        context = _ssl_context(bool(self.config.tls_verify))
         try:
             with urllib.request.urlopen(request, timeout=self.config.request_timeout_seconds, context=context) as response:
                 raw = response.read().decode("utf-8")
