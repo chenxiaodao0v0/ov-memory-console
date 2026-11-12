@@ -16,7 +16,7 @@ const state = {
     memPages: 1,
 };
 
-const PAGES = {};   // tab -> async render()
+const PAGES = {};   // tab -> async render()，由各页面文件末尾自行注册
 
 /* 提炼产出的两类标记：新增的整合文档 / 被改写过的原始记忆 */
 const distillAdded = new Set();
@@ -76,6 +76,7 @@ const TAB_META = {
     teams: { title: "团队", subtitle: "创建团队、管理成员与团队内共享" },
     acl: { title: "权限", subtitle: "设置每个目录谁能查看与使用" },
     resync: { title: "对账", subtitle: "比对源记忆与共享副本的正文差异" },
+    arbitration: { title: "记忆冲突裁决", subtitle: "处理成员提交的冲突：对比双方后批准或驳回" },
 };
 
 async function switchTab(tab) {
@@ -120,6 +121,8 @@ function renderPage(tabKey, bodyHtml, actionsHtml) {
 /* ---------- 顶栏 ---------- */
 
 async function loadHealth() {
+    // 待裁决数量：管理员一进控制台就能看到有没有事要做
+    if (typeof updateArbitrationBadge === "function") updateArbitrationBadge();
     try {
         const data = await api("/api/health");
         state.config = data;

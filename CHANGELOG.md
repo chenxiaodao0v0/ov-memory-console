@@ -8,6 +8,28 @@
 
 ---
 
+## 0.16.0 — 2026-11-12
+
+### 新增
+
+- **「记忆冲突裁决」导航页（管理员）**：原来点「提交管理员裁决」只落一条 JSON，
+  用户不知道后续、管理员也不知道有这件事，等于断头路
+  - 新导航项带待处理红点（`GET /api/arbitration/stats`）
+  - 列表显示：来源成员、冲突对象、对手方数量、提交时间、处理状态
+  - 「查看对比」并排展示待分享正文与对手方正文（`/api/arbitration/detail`）
+  - 「批准分享」由管理员代该成员执行分享（`POST /api/arbitration/decide`）
+  - 「驳回」需填理由，写回记录便于成员理解
+  - 状态筛选：待裁决 / 已批准 / 已驳回 / 全部
+- 裁决结果写回原记录文件（status、decided_at、decided_by、decision_note），保留追溯
+- 新增 `arbitration.py` / `web/arbitration.js`
+
+### 修复
+
+- `PAGES` 注册方式与其它页面统一：改为各页面文件末尾 `PAGES.xxx = renderXxx`，
+  避免 app.js 提前引用后面才加载的函数导致 `ReferenceError`
+
+---
+
 ## 0.15.1 — 2026-11-12
 
 ### 修复

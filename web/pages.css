@@ -1188,3 +1188,113 @@
     .compose-wrap { grid-template-columns: 1fr; }
     .compose-side { position: static; }
 }
+
+/* 记忆冲突裁决 */
+.nav-badge {
+    margin-left: auto;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--warning);
+    color: #fff;
+    font-size: 10px;
+    line-height: 16px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+}
+.arb-summary {
+    margin-bottom: 10px;
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+}
+.arb-card {
+    margin-bottom: 10px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-panel);
+}
+.arb-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--fs-sm);
+}
+.arb-kind {
+    flex-shrink: 0;
+    padding: 0 6px;
+    height: 16px;
+    line-height: 16px;
+    border-radius: 8px;
+    background: var(--warning-light);
+    color: var(--warning);
+    font-size: var(--fs-xs);
+}
+.arb-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-1);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+}
+.arb-name:hover { text-decoration: underline; }
+.arb-user { flex-shrink: 0; font-size: var(--fs-xs); color: var(--text-3); }
+.arb-status { flex-shrink: 0; font-size: var(--fs-xs); }
+.arb-status.is-pending { color: var(--warning); }
+.arb-status.is-ok { color: var(--success); }
+.arb-status.is-err { color: var(--text-3); }
+.arb-time { flex-shrink: 0; font-size: var(--fs-xs); color: var(--text-3); }
+.arb-targets {
+    margin-top: 5px;
+    font-size: var(--fs-xs);
+    line-height: 1.6;
+    color: var(--text-2);
+}
+.arb-target { padding-left: 10px; }
+.arb-decided {
+    margin-top: 6px;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+}
+.arb-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 9px;
+}
+.arb-detail { margin-top: 10px; }
+.arb-compare {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+.arb-pane {
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    overflow: hidden;
+}
+.arb-pane-head {
+    padding: 6px 10px;
+    background: var(--bg-subtle);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: var(--text-2);
+}
+.arb-pre {
+    margin: 0;
+    padding: 10px;
+    max-height: 320px;
+    overflow: auto;
+    font-size: var(--fs-xs);
+    line-height: 1.7;
+    white-space: pre-wrap;
+    word-break: break-word;
+}

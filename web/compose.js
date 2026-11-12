@@ -26,6 +26,15 @@ function composeUser() {
         || (typeof identity !== "undefined" && identity ? identity.user_id : null);
 }
 
+/** POST JSON。项目里的 api() 只是 fetch 的薄包装，不会自动序列化 body。 */
+function postJson(path, payload) {
+    return api(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+    });
+}
+
 /* ---------- 数据 ---------- */
 
 async function loadComposeCases() {
@@ -305,17 +314,14 @@ async function startCompose() {
     const go = el("composeGo");
     if (go) { go.disabled = true; go.textContent = "生成中…"; }
     try {
-        composeState.preview = await api("/api/compose/preview", {
-            method: "POST",
-            body: {
-                user: composeUser(),
-                case_uris: chosen,
-                instruction: (el("composeInstruction") || {}).value || "",
-            },
+        composeState.preview = await postJson("/api/compose/preview", {
+            user: composeUser(),
+            case_uris: chosen,
+            instruction: (el("composeInstruction") || {}).value || "",
         });
     } catch (error) {
         composeState.preview = null;
-        toast(`生成失败：${error.message}`, "err");
+        setStatus(`生成失败：${error.message}`, "err");
     } finally {
         composeState.busy = false;
         PAGES.compose();
@@ -331,27 +337,26 @@ async function publishCompose() {
         else targets.push({ scope: "team", team_id: box.dataset.team });
     });
     if (!targets.length) {
-        toast("请至少选择一个发布目标", "err");
+        setStatus("请至少选择一个发布目标", "err");
         return;
     }
     const title = (el("composeTitle") || {}).value || preview.title;
     try {
-        const result = await api("/api/compose/publish", {
-            method: "POST",
-            body: { user: composeUser(), title, content: preview.content, targets },
+        const result = await postJson("/api/compose/publish", {
+            user: composeUser(), title, content: preview.content, targets,
         });
         const ok = (result.published || []).length;
         const bad = (result.failed || []).length;
         if (bad) {
-            toast(`已发布 ${ok} 处，${bad} 处失败：${result.failed[0].error}`, "warn");
+            setStatus(`已发布 ${ok} 处，${bad} 处失败：${result.failed[0].error}`, "warn");
         } else {
-            toast(`已发布到 ${ok} 处`, "ok");
+            setStatus(`已发布到 ${ok} 处`, "ok");
         }
         composeState.preview = null;
         composeState.selected.clear();
         await PAGES.compose();
     } catch (error) {
-        toast(`发布失败：${error.message}`, "err");
+        setStatus(`发布失败：${error.message}`, "err");
     }
 }
 
@@ -361,15 +366,14 @@ async function revokeCompose(payload) {
         ? "撤回这个案例包的全部共享？内容会从所有目标空间删除。"
         : "撤回这一处共享？内容会从该空间删除。")) return;
     try {
-        const result = await api("/api/compose/revoke", {
-            method: "POST",
-            body: { user: composeUser(), ...payload },
+        const result = await postJson("/api/compose/revoke", {
+            user: composeUser(), ...payload,
         });
         const ok = (result.revoked || []).length;
         const bad = (result.failed || []).length;
-        toast(bad ? `收回 ${ok} 处，${bad} 处失败` : result.note, bad ? "warn" : "ok");
+        setStatus(bad ? `收回 ${ok} 处，${bad} 处失败` : result.note, bad ? "warn" : "ok");
         await PAGES.compose();
     } catch (error) {
-        toast(`撤回失败：${error.message}`, "err");
+        setStatus(`撤回失败：${error.message}`, "err");
     }
 }

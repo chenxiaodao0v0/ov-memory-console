@@ -20,6 +20,8 @@ from linkfix import scan as scan_links
 from memviews import (route_link_repair, route_link_scan,
                       route_memories)
 from aclviews import clear_boards_cache, route_acl_boards
+from arbitration import (route_arbitration_decide, route_arbitration_detail,
+                          route_arbitration_list, route_arbitration_stats)
 from divergence import route_divergence, route_divergence_known
 from jobviews import (route_job_active, route_job_get, route_job_recent,
                       route_job_start)
@@ -447,6 +449,10 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("POST", "/api/links/scan"): route_link_scan,
     ("POST", "/api/links/repair"): route_link_repair,
     ("GET", "/api/preflight"): route_preflight,
+    ("GET", "/api/arbitration"): route_arbitration_list,
+    ("GET", "/api/arbitration/detail"): route_arbitration_detail,
+    ("POST", "/api/arbitration/decide"): route_arbitration_decide,
+    ("GET", "/api/arbitration/stats"): route_arbitration_stats,
     ("POST", "/api/jobs"): route_job_start,
     ("GET", "/api/jobs/get"): route_job_get,
     ("GET", "/api/jobs/active"): route_job_active,
