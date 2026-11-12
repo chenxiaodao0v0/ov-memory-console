@@ -252,7 +252,21 @@ def route_distill(client: OVClient, query: dict[str, list[str]],
         "   立即停止，只处理清单内的文件。\n"
         "4. 清单外的文件一律不要修改、不要删除。"
     )
-    instruction = f"{base_instruction}\n\n{scope_hint}" if base_instruction else scope_hint
+    # 冲突处理：不裁决、不融合、不二选一。两条经验结论相反时保留双方并各自标注，
+    # 让人在检索时能看到「这里存在分歧」，而不是被静默喂一个结论。
+    conflict_hint = (
+        "冲突处理规则（优先级高于合并）：\n"
+        "1. 如果发现两条记忆对同一问题给出相反或互斥的结论，不要合并、不要二选一、\n"
+        "   不要融合成一个折中说法——那样会丢掉其中一方的信息。\n"
+        "2. 保留两条记忆各自独立，并在这两条的正文末尾各加一节：\n"
+        "   ## 冲突记录\n"
+        "   - 与之冲突的条目：<对方条目的记忆名称>\n"
+        "   - 本条结论的适用前提：<什么条件下本条成立>\n"
+        "   - 对方结论的适用前提：<什么条件下对方成立>\n"
+        "3. 适用前提写不清时，直接写「前提未明确，需人工确认」，不要自己编造条件。\n"
+        "4. 仅当两条记忆讲的是不同对象、不同场景时才算「不冲突」，不要求你判断谁对谁错。"
+    )
+    instruction = "\n\n".join(x for x in (base_instruction, scope_hint, conflict_hint) if x)
 
     if store is not None:
         existing = store.last_run_within(user, category, minutes=10)
