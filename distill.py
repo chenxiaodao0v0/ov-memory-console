@@ -276,18 +276,7 @@ def route_distill(client: OVClient, query: dict[str, list[str]],
         "3. 适用前提写不清时，直接写「前提未明确，需人工确认」，不要自己编造条件。\n"
         "4. 仅当两条记忆讲的是不同对象、不同场景时才算「不冲突」，不要求你判断谁对谁错。"
     )
-    # 删除时必须声明吸收者：OpenViking 的 delete(replacement=X) 会把被删条目的
-    # links/backlinks 迁移到 X 上，引用方（如 cases）自动改指，不会留断链。
-    # 裸 delete() 不做任何迁移——实测一次裸删 3 篇就让 cases 断了 6 条引用。
-    merge_hint = (
-        "合并与删除规则：\n"
-        "1. 如果你把 A 的内容并入了 B（B 既可以是本轮新建的文档，也可以是已有的文档），\n"
-        "   删除 A 时必须写成 A.delete(replacement=B)，不要用裸 delete()。\n"
-        "   系统会据此把原来引用 A 的地方自动改指到 B。\n"
-        "2. 只有内容确实完全冗余、没有任何独立信息时，才允许直接 delete()。\n"
-        "3. 一批里删除多条并入同一个目标时，每条都要写 replacement=同一个目标对象。"
-    )
-    instruction = "\n\n".join(x for x in (base_instruction, scope_hint, conflict_hint, merge_hint) if x)
+    instruction = "\n\n".join(x for x in (base_instruction, scope_hint, conflict_hint) if x)
 
     if store is not None:
         existing = store.last_run_within(user, category, minutes=10)
