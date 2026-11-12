@@ -9,7 +9,7 @@ const composeState = {
     total: 0,
     page: 1,
     pages: 1,
-    size: 30,
+    size: 10,
     query: "",
     selected: new Set(),      // 选中的案例 URI
     preview: null,            // 生成结果
@@ -17,7 +17,7 @@ const composeState = {
     bundles: [],              // 已发布的案例包
 };
 
-const COMPOSE_PAGE_SIZE = 30;
+const COMPOSE_PAGE_SIZE = 10;
 
 /* 当前操作人：以登录身份为准，而不是 state.user
  * （state.user 只在记忆页点选用户行时才赋值，登录后仍是 null） */

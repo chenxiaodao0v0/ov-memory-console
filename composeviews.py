@@ -46,7 +46,8 @@ def route_compose_cases(client: OVClient, query: dict[str, list[str]]) -> dict[s
     user = _need((query.get("user") or [""])[0], "user")
     q = (query.get("q") or [""])[0]
     page = int((query.get("page") or ["1"])[0] or 1)
-    size = min(200, max(10, int((query.get("size") or ["50"])[0] or 50)))
+    # 一页 10 条：只读这一页的正文，避免全量扫描拖慢首屏
+    size = min(100, max(5, int((query.get("size") or ["10"])[0] or 10)))
     return list_cases(client, user, query=q, page=page, size=size)
 
 
