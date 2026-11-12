@@ -71,6 +71,7 @@ function baseName(uri) {
 const TAB_META = {
     memory: { title: "记忆库", subtitle: "" },
     distill: { title: "提炼", subtitle: "把零散经验整合成更完整的结构化文档" },
+    compose: { title: "案例分享", subtitle: "把案例和它的经验整理成一份可直接分享的文档" },
     shares: { title: "共享清单", subtitle: "查看、对账与撤销已共享的记忆" },
     teams: { title: "团队", subtitle: "创建团队、管理成员与团队内共享" },
     acl: { title: "权限", subtitle: "设置每个目录谁能查看与使用" },
@@ -394,6 +395,8 @@ async function previewMemory(uri, row) {
 
 /* ---------- 批量共享 ---------- */
 
+/* 批量任务提交后，按钮恢复由任务完成回调处理，这里只负责发起 */
+
 async function publishSelected() {
     const uris = Array.from(state.selected);
     if (!uris.length) return;
@@ -410,26 +413,17 @@ async function publishSelected() {
     }
     const button = el("publishBtn");
     button.disabled = true;
-    setStatus("共享中…");
     try {
-        const payload = { user: state.user, uris };
+        // 逐条共享单条约 1.36 秒，批量必须异步：提交后立刻返回 job_id，
+        // 进度显示在底部看板，关掉页面任务也会继续
+        const payload = { kind: "share", user: state.user, uris };
         if (team) payload.team_id = team.team_id;
-        const data = await api("/api/share", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-        });
-        let message = `成功 ${data.ok} 条，失败 ${data.failed} 条`;
-        const autoCount = (data.auto_linked || []).length;
-        if (autoCount) message += `（另带上 ${autoCount} 条关联经验）`;
-        const failed = (data.results || []).filter((x) => !x.ok);
-        if (failed.length) message += ` ｜ 首个失败：${failed[0].error || ""}`;
+        await runJob(payload);
         state.selected.clear();
         syncPublishButton();
-        await selectUser(state.user);
-        setStatus(message, failed.length ? "err" : "ok");
+        setStatus(`已提交共享 ${uris.length} 条，进度见底部`, "ok");
     } catch (error) {
-        setStatus(`共享失败：${error.message}`, "err");
+        setStatus(`共享提交失败：${error.message}`, "err");
         button.disabled = false;
     }
 }

@@ -142,7 +142,7 @@ async function saveScopeChanges() {
         closeScopeMenu();
         return;
     }
-    if (save) { save.disabled = true; save.textContent = "保存中…"; }
+    if (save) { save.disabled = true; save.textContent = "已提交…"; }
     if (hint) hint.textContent = "提交中…";
     const memory = draft.memory;
     let failed = 0;
@@ -162,19 +162,16 @@ async function saveScopeChanges() {
         const body = { user: state.user, uris: [memory.uri] };
         if (key !== "all") body.team_id = key;
         try {
-            const data = await api("/api/share", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body),
-            });
-            const record = (data.results || []).find((r) => r.src_uri === memory.uri) || {};
+            // 单条共享约 1.4 秒，撤销可能十几秒（要删副本），统一走后台任务
+            await runJob({ kind: "share", user: state.user,
+                           uris: [memory.uri], team_id: key === "all" ? null : key });
             const team = (state.teamOptions || []).find((t) => t.team_id === key);
             memory.scopes = memory.scopes || [];
             memory.scopes.push({
                 kind: key === "all" ? "all" : "team",
                 team_id: key === "all" ? null : key,
                 team_name: key === "all" ? undefined : (team ? team.name : key.slice(0, 8)),
-                share_id: record.share_id,
+                share_id: null,          // 由任务完成后刷新列表补上
             });
             memory.shared = true;
         } catch (error) {
@@ -187,11 +184,7 @@ async function saveScopeChanges() {
             (s) => (s.kind === "all" ? "all" : s.team_id) === key);
         if (!scope || !scope.share_id) { failed += 1; continue; }
         try {
-            await api("/api/share/revoke", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ share_id: scope.share_id }),
-            });
+            await runJob({ kind: "revoke", user: state.user, share_ids: [scope.share_id] });
             memory.scopes = (memory.scopes || []).filter((s) => s !== scope);
             memory.shared = memory.scopes.length > 0;
         } catch (error) {
@@ -207,7 +200,7 @@ async function saveScopeChanges() {
     refreshRowPills(memory.uri);
     closeScopeMenu();
     if (failed) setStatus(`保存完成，${failed} 项失败`, "err");
-    else setStatus("共享状态已保存", "ok");
+    else setStatus("已提交，进度见底部任务看板", "ok");
 }
 
 /* 点击别处关闭菜单 */

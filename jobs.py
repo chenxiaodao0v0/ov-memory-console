@@ -1,0 +1,151 @@
+"""异步任务看板：把耗时的批量操作挪到后台，前端轮询进度。
+
+背景：共享是逐条写的（单条约 1.36 秒），批量 20 条要 27 秒左右；同步接口会让
+界面一直转圈、看不清进行到哪。改造后：
+    POST 提交 → 立刻返回 job_id
+    后台线程逐条执行，每条完成后更新进度
+    GET 轮询 → 拿到 done/total、当前条目标题、失败明细
+
+任务只放内存：控制台是单机工具，重启后丢历史可以接受；真要留痕有 audit.log。
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+import uuid
+from datetime import datetime, timezone, timedelta
+from typing import Any, Callable
+
+TZ = timezone(timedelta(hours=8))
+# 已完成任务保留多久（秒），避免内存无限增长
+KEEP_SECONDS = 600
+# 最多保留多少个任务
+MAX_JOBS = 50
+
+_LOCK = threading.Lock()
+_JOBS: dict[str, dict[str, Any]] = {}
+
+
+def _now() -> str:
+    return datetime.now(TZ).isoformat(timespec="seconds")
+
+
+def _prune() -> None:
+    """清掉过期与超量的任务（调用方需持锁）。"""
+    now = time.time()
+    expired = [key for key, job in _JOBS.items()
+               if job["status"] in ("done", "failed")
+               and now - job["finished_ts"] > KEEP_SECONDS]
+    for key in expired:
+        _JOBS.pop(key, None)
+    if len(_JOBS) > MAX_JOBS:
+        # 按创建时间丢最老的已完成任务
+        finished = sorted(
+            (key for key, job in _JOBS.items() if job["status"] in ("done", "failed")),
+            key=lambda k: _JOBS[k]["started_ts"])
+        for key in finished[:len(_JOBS) - MAX_JOBS]:
+            _JOBS.pop(key, None)
+
+
+def start(kind: str, label: str, items: list[str],
+          worker: Callable[[str, Callable[[str, bool, str | None], None]], None],
+          actor: str = "") -> dict[str, Any]:
+    """创建并启动一个后台任务。
+
+    kind   任务类型（share / revoke / publish …），前端据此显示文案
+    label  人类可读的目标，例如「test（6 人）」
+    items  逐条处理的标识（URI 或 share_id），用于进度分母与当前项提示
+    worker 真正干活：签名 (item, report) -> None，
+           report(item, ok, error) 由 worker 在每条完成后调用
+    """
+    job_id = uuid.uuid4().hex
+    job = {
+        "id": job_id,
+        "kind": kind,
+        "label": label,
+        "actor": actor,
+        "total": len(items),
+        "done": 0,
+        "ok": 0,
+        "failed": 0,
+        "status": "running",          # running / done / failed
+        "current": "",
+        "errors": [],
+        "started_at": _now(),
+        "finished_at": None,
+        "started_ts": time.time(),
+        "finished_ts": 0.0,
+    }
+    with _LOCK:
+        _prune()
+        _JOBS[job_id] = job
+
+    def report(item: str, ok: bool, error: str | None) -> None:
+        with _LOCK:
+            current = _JOBS.get(job_id)
+            if current is None:
+                return
+            current["done"] += 1
+            if ok:
+                current["ok"] += 1
+            else:
+                current["failed"] += 1
+                if len(current["errors"]) < 20:
+                    current["errors"].append({
+                        "item": item.split("/")[-1] if "/" in item else item,
+                        "error": (error or "")[:200],
+                    })
+
+    def run() -> None:
+        try:
+            for item in items:
+                with _LOCK:
+                    current = _JOBS.get(job_id)
+                    if current is not None:
+                        current["current"] = item.split("/")[-1] if "/" in item else item
+                try:
+                    worker(item, report)
+                except Exception as exc:          # worker 单条出错不应中断整批
+                    report(item, False, str(exc))
+            with _LOCK:
+                current = _JOBS.get(job_id)
+                if current is not None:
+                    current["status"] = "done"
+                    current["current"] = ""
+                    current["finished_at"] = _now()
+                    current["finished_ts"] = time.time()
+        except Exception as exc:
+            with _LOCK:
+                current = _JOBS.get(job_id)
+                if current is not None:
+                    current["status"] = "failed"
+                    current["errors"].append({"item": "", "error": str(exc)[:200]})
+                    current["finished_at"] = _now()
+                    current["finished_ts"] = time.time()
+
+    threading.Thread(target=run, daemon=True).start()
+    return snapshot(job_id)
+
+
+def snapshot(job_id: str) -> dict[str, Any] | None:
+    with _LOCK:
+        job = _JOBS.get(job_id)
+        if job is None:
+            return None
+        data = dict(job)
+        data["errors"] = list(job["errors"])
+        return data
+
+
+def active() -> list[dict[str, Any]]:
+    """未结束的任务（前端进入页面时恢复显示）。"""
+    with _LOCK:
+        return [dict(job, errors=list(job["errors"]))
+                for job in _JOBS.values() if job["status"] == "running"]
+
+
+def recent(limit: int = 10) -> list[dict[str, Any]]:
+    with _LOCK:
+        jobs = sorted(_JOBS.values(), key=lambda j: j["started_ts"], reverse=True)
+        return [dict(job, errors=list(job["errors"])) for job in jobs[:limit]]

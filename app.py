@@ -21,8 +21,13 @@ from memviews import (route_link_repair, route_link_scan,
                       route_memories)
 from aclviews import clear_boards_cache, route_acl_boards
 from divergence import route_divergence, route_divergence_known
+from jobviews import (route_job_active, route_job_get, route_job_recent,
+                      route_job_start)
 from shareviews import (route_conflict_check, route_conflict_list,
                         route_conflict_record, route_shares)
+from composeviews import (route_compose_cases, route_compose_preview,
+                        route_compose_publish, route_compose_published,
+                        route_compose_revoke)
 from distill import (reconcile_pending, route_distill, route_distill_history, route_distill_outputs,
                      route_distill_publish,
                      route_distill_preview, route_distill_status)
@@ -402,6 +407,16 @@ def route_audit(client: OVClient, query: dict[str, list[str]], body: dict[str, A
     return {"entries": tail_audit(client.config.audit_log, limit)}
 
 
+def _compose_get(fn):
+    """把只关心 query 的处理函数适配成统一的三参数签名。"""
+    return lambda client, query, body: fn(client, query)
+
+
+def _compose_post(fn):
+    """把只关心 body 的处理函数适配成统一的三参数签名。"""
+    return lambda client, query, body: fn(client, body)
+
+
 ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str, Any] | None], dict[str, Any]]] = {
     ("GET", "/api/health"): route_health,
     ("GET", "/api/users"): route_users,
@@ -432,6 +447,10 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("POST", "/api/links/scan"): route_link_scan,
     ("POST", "/api/links/repair"): route_link_repair,
     ("GET", "/api/preflight"): route_preflight,
+    ("POST", "/api/jobs"): route_job_start,
+    ("GET", "/api/jobs/get"): route_job_get,
+    ("GET", "/api/jobs/active"): route_job_active,
+    ("GET", "/api/jobs/recent"): route_job_recent,
     ("GET", "/api/divergence"): route_divergence,
     ("GET", "/api/divergence/known"): route_divergence_known,
     ("GET", "/api/distill/preview"): route_distill_preview,
@@ -440,6 +459,12 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/distill/history"): route_distill_history,
     ("GET", "/api/distill/outputs"): route_distill_outputs,
     ("POST", "/api/distill/publish"): route_distill_publish,
+    # 案例分享：只操作当前账号自己的案例
+    ("GET", "/api/compose/cases"): _compose_get(route_compose_cases),
+    ("GET", "/api/compose/published"): _compose_get(route_compose_published),
+    ("POST", "/api/compose/preview"): _compose_post(route_compose_preview),
+    ("POST", "/api/compose/publish"): _compose_post(route_compose_publish),
+    ("POST", "/api/compose/revoke"): _compose_post(route_compose_revoke),
     ("POST", "/api/resync"): route_resync,
     ("POST", "/api/share/acl"): route_share_acl,
     ("GET", "/api/audit"): route_audit,

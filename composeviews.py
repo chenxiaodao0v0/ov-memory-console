@@ -1,0 +1,226 @@
+"""案例分享的 HTTP 路由。
+
+账号隔离原则：**所有操作只针对当前登录身份自己的数据**。
+- 列表只读 `user` 自己的 cases
+- 生成只用 `user` 自己的记忆
+- 发布与撤回只允许 `user` 本人发起，且撤回时校验 owner
+前端不提供「切换账号发别人的案例」这类入口，后端也不接受 `actor != user`。
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from typing import Any
+
+from compose import compose, list_cases
+from ovclient import OVClient, OVError
+from share import STATUS_ACTIVE, STATUS_REVOKED, utc_now
+
+HTTP_BAD_REQUEST = 400
+HTTP_FORBIDDEN = 403
+HTTP_NOT_FOUND = 404
+# 案例包的落点：团队/全员区都放在 _distilled 下，和提炼产物同一个位置
+DISTILLED_DIR = "_distilled"
+# 账本里用这个前缀标记「来自案例分享」，便于与提炼产出区分
+BUNDLE_PREFIX = "compose:"
+
+
+def _need(value: str, name: str) -> str:
+    if not value:
+        raise OVError(HTTP_BAD_REQUEST, f"缺少 {name}")
+    return value
+
+
+def _safe_name(title: str, fallback: str) -> str:
+    """标题转文件名：去掉路径与非法字符，空白归一。"""
+    import re
+    name = re.sub(r"[\\/:*?\"<>|\n\r\t]", "_", title).strip(" ._")
+    name = re.sub(r"\s+", " ", name)
+    return name[:80] or fallback
+
+
+def route_compose_cases(client: OVClient, query: dict[str, list[str]]) -> dict[str, Any]:
+    """列出当前账号自己的案例。"""
+    user = _need((query.get("user") or [""])[0], "user")
+    q = (query.get("q") or [""])[0]
+    page = int((query.get("page") or ["1"])[0] or 1)
+    size = min(200, max(10, int((query.get("size") or ["50"])[0] or 50)))
+    return list_cases(client, user, query=q, page=page, size=size)
+
+
+def route_compose_preview(client: OVClient,
+                          body: dict[str, Any] | None) -> dict[str, Any]:
+    """生成案例包内容，只返回不落盘。"""
+    payload = body or {}
+    user = _need(str(payload.get("user") or ""), "user")
+    case_uris = [str(u) for u in (payload.get("case_uris") or []) if u]
+    if not case_uris:
+        raise OVError(HTTP_BAD_REQUEST, "请至少选择一个案例")
+    # 只允许读自己命名空间下的案例，防止构造别人的 URI
+    own_prefix = f"viking://user/{user}/memories/cases/"
+    for uri in case_uris:
+        if not uri.startswith(own_prefix):
+            raise OVError(HTTP_FORBIDDEN, f"只能使用自己目录下的案例: {uri}")
+    return compose(client, user, case_uris=case_uris,
+                   topic=str(payload.get("topic") or ""),
+                   instruction=str(payload.get("instruction") or ""))
+
+
+def _target_dir(client: OVClient, user: str, target: dict[str, Any]) -> str:
+    """算出某个发布目标的目录。"""
+    scope = str(target.get("scope") or "")
+    if scope == "global":
+        return f"{client.config.share_root.rstrip('/')}/{user}/{DISTILLED_DIR}"
+    if scope == "team":
+        team_id = _need(str(target.get("team_id") or ""), "team_id")
+        return client.team_service.ensure_distilled_dir(team_id)
+    raise OVError(HTTP_BAD_REQUEST, f"未知的发布目标: {scope}")
+
+
+def route_compose_publish(client: OVClient,
+                          body: dict[str, Any] | None) -> dict[str, Any]:
+    """发布到选定空间（可多选），每处独立成一条共享记录。"""
+    payload = body or {}
+    user = _need(str(payload.get("user") or ""), "user")
+    title = _need(str(payload.get("title") or "").strip(), "title")
+    content = str(payload.get("content") or "")
+    if not content.strip():
+        raise OVError(HTTP_BAD_REQUEST, "没有可发布的内容")
+    targets = payload.get("targets") or []
+    if not targets:
+        raise OVError(HTTP_BAD_REQUEST, "请至少选择一个发布目标")
+
+    key = client.user_key(user)
+    bundle_id = BUNDLE_PREFIX + uuid.uuid4().hex[:12]
+    filename = _safe_name(title, "案例分享") + ".md"
+    published: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+
+    for target in targets:
+        scope = str(target.get("scope") or "")
+        try:
+            directory = _target_dir(client, user, target)
+            uri = f"{directory}/{filename}"
+            # content/write 对已存在文件是「合并」语义，重复发布会让正文翻倍，
+            # 所以同名时先删再写（这是我们在记忆写入上踩过的坑）
+            try:
+                client.delete_path(key, uri)
+            except OVError:
+                pass
+            client.write_text(key, uri, content)
+            share_id = _record(client, user, uri, target.get("team_id"),
+                               bundle_id, content)
+            published.append({"scope": scope, "team_id": target.get("team_id"),
+                              "uri": uri, "share_id": share_id})
+        except OVError as exc:
+            failed.append({"scope": scope, "team_id": target.get("team_id"),
+                           "error": str(exc)})
+        except Exception as exc:                        # noqa: BLE001
+            failed.append({"scope": scope, "team_id": target.get("team_id"),
+                           "error": f"{type(exc).__name__}: {exc}"})
+
+    client.config.audit_log and _audit(client, {
+        "action": "compose_publish", "user": user, "title": title,
+        "bundle_id": bundle_id, "ok": len(published), "failed": len(failed)})
+    return {"bundle_id": bundle_id, "published": published, "failed": failed}
+
+
+def route_compose_published(client: OVClient,
+                            query: dict[str, list[str]]) -> dict[str, Any]:
+    """列出自己发布过的案例包（按 bundle 聚合，便于整包撤回）。"""
+    user = _need((query.get("user") or [""])[0], "user")
+    records = client.share_service.store.list([STATUS_ACTIVE, STATUS_REVOKED],
+                                              owner=user)
+    groups: dict[str, dict[str, Any]] = {}
+    for rec in records:
+        note = getattr(rec, "sync_policy", "") or ""
+        if not note.startswith(BUNDLE_PREFIX):
+            continue
+        group = groups.setdefault(note, {"bundle_id": note, "title": "",
+                                         "created_at": rec.shared_at, "targets": []})
+        # 从落点路径反推标题
+        name = rec.share_uri.split("/")[-1]
+        if name.endswith(".md"):
+            group["title"] = name[:-3]
+        group["targets"].append({
+            "share_id": rec.share_id, "scope": "team" if rec.team_id else "global",
+            "team_id": rec.team_id, "uri": rec.share_uri, "status": rec.status})
+    for group in groups.values():
+        group["targets"].sort(key=lambda t: (t["scope"], t["team_id"] or ""))
+    return {"total": len(groups),
+            "bundles": sorted(groups.values(), key=lambda g: g["created_at"],
+                              reverse=True)}
+
+
+def route_compose_revoke(client: OVClient,
+                         body: dict[str, Any] | None) -> dict[str, Any]:
+    """撤回。支持按 share_id 单条，或按 bundle_id 整包全收。"""
+    payload = body or {}
+    user = _need(str(payload.get("user") or ""), "user")
+    share_id = str(payload.get("share_id") or "")
+    bundle_id = str(payload.get("bundle_id") or "")
+    if not share_id and not bundle_id:
+        raise OVError(HTTP_BAD_REQUEST, "需要 share_id 或 bundle_id")
+
+    ids: list[str] = []
+    if share_id:
+        ids = [share_id]
+    else:
+        for rec in client.share_service.store.list([STATUS_ACTIVE], owner=user):
+            if (getattr(rec, "sync_policy", "") or "") == bundle_id:
+                ids.append(rec.share_id)
+    if not ids:
+        raise OVError(HTTP_NOT_FOUND, "没有找到可撤回的记录")
+
+    revoked: list[dict[str, Any]] = []
+    failed: list[dict[str, Any]] = []
+    for rid in ids:
+        try:
+            # revoke 内部会校验 owner，非本人直接 403
+            result = client.share_service.revoke(rid, actor=user)
+            revoked.append({"share_id": rid, "uri": result.get("share_uri"),
+                            "team_id": result.get("team_id")})
+        except OVError as exc:
+            failed.append({"share_id": rid, "error": str(exc)})
+    return {"revoked": revoked, "failed": failed,
+            "note": f"已收回 {len(revoked)} 处共享，检索索引约 1 分钟后清理完毕"
+                    if revoked else "没有收回任何内容"}
+
+
+def _record(client: OVClient, user: str, uri: str, team_id: str | None,
+            bundle_id: str, content: str) -> str:
+    """写共享账本。不写的话列表仍显示私有——共享状态完全由账本驱动。"""
+    import hashlib
+
+    from share import ShareRecord
+
+    store = getattr(client.share_service, "store", None)
+    if store is None:
+        return ""
+    share_id = uuid.uuid4().hex
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    now = utc_now()
+    store.upsert(ShareRecord(
+        share_id=share_id, owner_user_id=user, category="cases",
+        src_uri=uri, src_hash=digest, src_version=1, share_uri=uri,
+        # sync_policy 复用为案例包标识：撤回时按它整包定位
+        sync_policy=bundle_id, status=STATUS_ACTIVE,
+        shared_at=now, synced_at=now, revoked_at=None,
+        last_checked_at=now, team_id=team_id,
+    ))
+    return share_id
+
+
+def _audit(client: OVClient, record: dict[str, Any]) -> None:
+    path = getattr(client.config, "audit_log", None)
+    if not path:
+        return
+    record = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **record}
+    try:
+        from pathlib import Path
+        with Path(path).open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError:
+        pass

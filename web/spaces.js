@@ -9,6 +9,8 @@ function showSpacePicker() {
 }
 
 function hideSpacePicker() {
+    // 进入控制台时恢复未结束的批量任务，刷新页面后仍能看到进度
+    if (typeof resumeJobBoard === "function") resumeJobBoard();
     el("spacePicker").hidden = true;
     el("console").hidden = false;
 }
