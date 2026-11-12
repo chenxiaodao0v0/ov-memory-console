@@ -27,6 +27,8 @@ from jobviews import (route_job_active, route_job_get, route_job_recent,
                       route_job_start)
 from shareviews import (route_conflict_check, route_conflict_list,
                         route_conflict_record, route_shares)
+from transferviews import (route_transfer_history, route_transfer_preview,
+                           route_transfer_sessions, route_transfer_start)
 from composeviews import (route_compose_cases, route_compose_preview,
                         route_compose_publish, route_compose_published, route_compose_start,
                         route_compose_revoke)
@@ -419,6 +421,14 @@ def _compose_post(fn):
     return lambda client, query, body: fn(client, body)
 
 
+def _transfer_get(fn):
+    return lambda client, query, body: fn(client, query)
+
+
+def _transfer_post(fn):
+    return lambda client, query, body: fn(client, body)
+
+
 ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str, Any] | None], dict[str, Any]]] = {
     ("GET", "/api/health"): route_health,
     ("GET", "/api/users"): route_users,
@@ -472,6 +482,11 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("POST", "/api/compose/start"): _compose_post(route_compose_start),
     ("POST", "/api/compose/publish"): _compose_post(route_compose_publish),
     ("POST", "/api/compose/revoke"): _compose_post(route_compose_revoke),
+    # 会话搬运：跨用户，仅管理员
+    ("GET", "/api/transfer/sessions"): _transfer_get(route_transfer_sessions),
+    ("GET", "/api/transfer/history"): _transfer_get(route_transfer_history),
+    ("POST", "/api/transfer/preview"): _transfer_post(route_transfer_preview),
+    ("POST", "/api/transfer/start"): _transfer_post(route_transfer_start),
     ("POST", "/api/resync"): route_resync,
     ("POST", "/api/share/acl"): route_share_acl,
     ("GET", "/api/audit"): route_audit,
