@@ -40,11 +40,17 @@ CONFLICT_DIR = Path("conflicts")
 # 实测同主题内容的相似度在 0.77-0.97，所以矛盾侧要把检索阈值放低到 0.72，
 # 否则 0.77-0.85 之间的同主题条目会被漏掉。
 DIVERGENCE_THRESHOLD = 0.72
-# 结论句里的极性词：一方出现否定词、另一方没有，且主题词重合，就判为可能矛盾
+# 结论句里的极性词：一方出现否定词、另一方没有，且主题词重合，就判为可能矛盾。
+#
+# 只收「否定某个做法」的词，不收「避免某个风险」的词。
+# 反面教材：「先预览能避免低质量内容」和「不要坚持预览」都会被含「避免/不要」
+# 判成同一极性，于是真正的对立被漏掉。所以下面单列 RISK_AVOIDANCE 并排除。
 NEGATIVE_MARKERS = (
-    "不要", "不应", "不该", "禁止", "避免", "不建议", "不可", "不能",
-    "不需要", "不必", "无需", "切勿", "别", "取消", "移除", "废弃", "禁止使用",
+    "不要", "不应", "不该", "禁止", "不建议", "不可", "不能", "不需要",
+    "不必", "无需", "切勿", "别再", "取消这个", "废弃这个", "不推荐", "反对",
 )
+# 「避免/防止/规避」修饰的是风险，不表达对做法的否定，判定时先从文本里剔除
+RISK_AVOIDANCE = ("避免", "防止", "规避", "以免", "免得")
 # 结论句常见前缀，用来定位「结论在说什么」
 CONCLUSION_HEADINGS = ("## Reflect", "## Approach", "## 结论", "## 总结", "## Evidence")
 # 抽结论句时最多看多少字符（避免把整篇拿来比）
@@ -270,8 +276,11 @@ def _polarity_terms(text: str) -> tuple[set[str], bool]:
     """
     import re
 
-    has_negative = any(marker in text for marker in NEGATIVE_MARKERS)
     cleaned = text
+    # 先剔除「避免风险」这类修饰，它们不代表否定某个做法
+    for marker in RISK_AVOIDANCE:
+        cleaned = cleaned.replace(marker, " ")
+    has_negative = any(marker in cleaned for marker in NEGATIVE_MARKERS)
     for marker in NEGATIVE_MARKERS:
         cleaned = cleaned.replace(marker, " ")
     # 中文没有空格分词，用「二元组」做集合：切分粒度比整句细、比分字稳。

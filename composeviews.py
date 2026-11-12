@@ -166,13 +166,20 @@ def route_compose_revoke(client: OVClient,
 
     ids: list[str] = []
     if share_id:
+        # 先校验归属：越权必须整体失败，不能混在 failed 里返回 200
+        record = client.share_service.store.get(share_id)
+        if record is None:
+            raise OVError(HTTP_NOT_FOUND, f"共享不存在: {share_id}")
+        if record.owner_user_id != user:
+            raise OVError(HTTP_FORBIDDEN, "只能撤回自己发布的案例分享")
         ids = [share_id]
     else:
         for rec in client.share_service.store.list([STATUS_ACTIVE], owner=user):
             if (getattr(rec, "sync_policy", "") or "") == bundle_id:
                 ids.append(rec.share_id)
     if not ids:
-        raise OVError(HTTP_NOT_FOUND, "没有找到可撤回的记录")
+        raise OVError(HTTP_NOT_FOUND,
+                      "没有找到可撤回的记录（可能已全部撤回，或不属于当前账号）")
 
     revoked: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []

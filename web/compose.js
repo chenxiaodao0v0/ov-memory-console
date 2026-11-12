@@ -50,7 +50,7 @@ async function loadComposeBundles() {
 
 /* ---------- 渲染：主页面 ---------- */
 
-PAGES.compose = async function renderCompose() {
+async function renderCompose() {
     const user = composeUser();
     if (!user) {
         renderPage("compose", '<div class="empty">请先选择身份</div>');
@@ -59,7 +59,9 @@ PAGES.compose = async function renderCompose() {
     await Promise.all([loadComposeCases(), loadComposeBundles()]);
     renderPage("compose", composeBodyHtml(), composeActionsHtml());
     bindCompose();
-};
+}
+
+PAGES.compose = renderCompose;
 
 function composeBodyHtml() {
     const chosen = composeState.selected.size;
@@ -229,7 +231,7 @@ function teamName(teamId) {
 
 function bindCompose() {
     const reload = el("composeReload");
-    if (reload) reload.onclick = () => renderCompose();
+    if (reload) reload.onclick = () => PAGES.compose();
 
     const search = el("composeSearch");
     if (search) {
@@ -239,7 +241,7 @@ function bindCompose() {
             timer = setTimeout(() => {
                 composeState.query = search.value.trim();
                 composeState.page = 1;
-                renderCompose();
+                PAGES.compose();
             }, 350);
         };
     }
@@ -249,7 +251,7 @@ function bindCompose() {
             const delta = btn.dataset.cpage === "next" ? 1 : -1;
             composeState.page = Math.min(composeState.pages,
                 Math.max(1, composeState.page + delta));
-            renderCompose();
+            PAGES.compose();
         };
     });
 
@@ -282,7 +284,7 @@ function bindCompose() {
         const discard = el("composeDiscard");
         if (discard) discard.onclick = () => {
             composeState.preview = null;
-            renderCompose();
+            PAGES.compose();
         };
         const publish = el("composePublish");
         if (publish) publish.onclick = publishCompose;
@@ -316,7 +318,7 @@ async function startCompose() {
         toast(`生成失败：${error.message}`, "err");
     } finally {
         composeState.busy = false;
-        renderCompose();
+        PAGES.compose();
     }
 }
 
@@ -347,7 +349,7 @@ async function publishCompose() {
         }
         composeState.preview = null;
         composeState.selected.clear();
-        await renderCompose();
+        await PAGES.compose();
     } catch (error) {
         toast(`发布失败：${error.message}`, "err");
     }
@@ -366,7 +368,7 @@ async function revokeCompose(payload) {
         const ok = (result.revoked || []).length;
         const bad = (result.failed || []).length;
         toast(bad ? `收回 ${ok} 处，${bad} 处失败` : result.note, bad ? "warn" : "ok");
-        await renderCompose();
+        await PAGES.compose();
     } catch (error) {
         toast(`撤回失败：${error.message}`, "err");
     }
