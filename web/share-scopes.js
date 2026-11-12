@@ -147,6 +147,17 @@ async function saveScopeChanges() {
     const memory = draft.memory;
     let failed = 0;
 
+    // 分享前查重：命中高相似内容时先让人决定（返回 false 表示放弃这一项）
+    if (toAdd.length && typeof checkConflictsBeforeShare === "function") {
+        const decision = await checkConflictsBeforeShare(state.user, [memory.uri]);
+        if (!decision.proceed) {
+            if (save) { save.disabled = false; save.textContent = "保存"; }
+            closeScopeMenu();
+            setStatus(decision.recordOnly ? "已提交管理员裁决，本次不分享" : "已取消分享", "ok");
+            return;
+        }
+    }
+
     for (const key of toAdd) {
         const body = { user: state.user, uris: [memory.uri] };
         if (key !== "all") body.team_id = key;

@@ -12,8 +12,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from ovclient import OVClient, audit
+import conflicts as conflict_ops
+from ovclient import OVClient, OVError, audit
 
+HTTP_BAD_REQUEST = 400
 ALL_CATEGORIES = "all"
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 200
@@ -23,6 +25,12 @@ MIN_PAGE_SIZE = 5
 def _param(query: dict[str, list[str]], name: str) -> str:
     values = query.get(name) or []
     return values[0].strip() if values else ""
+
+
+def _require(value: str, name: str) -> str:
+    if not value:
+        raise OVError(HTTP_BAD_REQUEST, f"缺少参数 {name}")
+    return value
 
 
 def _truthy(query: dict[str, list[str]], name: str) -> bool:
@@ -83,3 +91,34 @@ def route_shares(client: OVClient, query: dict[str, list[str]],
         "counts": client.share_service.category_counts(owner, include_revoked, team_id),
         "autofix": autofix,
     }
+
+
+def route_conflict_check(client: OVClient, query: dict[str, list[str]],
+                         body: dict[str, Any] | None) -> dict[str, Any]:
+    """分享前查重：返回每条待分享内容在目标空间里的高相似项。"""
+    payload = body or {}
+    user = _require(str(payload.get("user") or ""), "user")
+    uris = [str(u) for u in (payload.get("uris") or []) if str(u).strip()]
+    if not uris:
+        return {"reports": [], "total": 0}
+    team_id = str(payload.get("team_id") or "") or None
+    threshold = float(payload.get("threshold") or conflict_ops.DEFAULT_THRESHOLD)
+    return conflict_ops.check(client, user, uris, team_id, threshold)
+
+
+def route_conflict_record(client: OVClient, query: dict[str, list[str]],
+                          body: dict[str, Any] | None) -> dict[str, Any]:
+    """记录「仍然分享，并标注与哪些内容重复」。"""
+    payload = body or {}
+    user = _require(str(payload.get("user") or ""), "user")
+    uri = _require(str(payload.get("uri") or ""), "uri")
+    targets = [str(t) for t in (payload.get("targets") or []) if str(t).strip()]
+    relation = str(payload.get("relation") or "overlaps")
+    note = str(payload.get("note") or "")
+    return conflict_ops.record(client, user, uri, targets, relation, note)
+
+
+def route_conflict_list(client: OVClient, query: dict[str, list[str]],
+                        body: dict[str, Any] | None) -> dict[str, Any]:
+    """查看已有的冲突标注记录。"""
+    return {"records": conflict_ops.load_records(client)}

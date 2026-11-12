@@ -20,7 +20,8 @@ from linkfix import scan as scan_links
 from memviews import (route_link_repair, route_link_scan,
                       route_memories)
 from aclviews import clear_boards_cache, route_acl_boards
-from shareviews import route_shares
+from shareviews import (route_conflict_check, route_conflict_list,
+                        route_conflict_record, route_shares)
 from distill import (reconcile_pending, route_distill, route_distill_history, route_distill_outputs,
                      route_distill_publish,
                      route_distill_preview, route_distill_status)
@@ -408,6 +409,9 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/content"): route_content,
     ("POST", "/api/publish"): route_publish,
     ("POST", "/api/share"): route_share,
+    ("POST", "/api/conflict/check"): route_conflict_check,
+    ("POST", "/api/conflict/record"): route_conflict_record,
+    ("GET", "/api/conflict/records"): route_conflict_list,
     ("POST", "/api/share/revoke"): route_share_revoke,
     ("GET", "/api/shares"): route_shares,
     ("GET", "/api/share/content"): route_share_content,

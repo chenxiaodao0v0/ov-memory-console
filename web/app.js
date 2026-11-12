@@ -397,6 +397,14 @@ async function publishSelected() {
     const team = (typeof teamState !== "undefined") ? teamState.current : null;
     const where = team ? `团队「${team.name}」` : "全员共享区";
     if (!window.confirm(`即将把 ${state.user} 的 ${uris.length} 条记忆共享到 ${where}，确认？`)) return;
+    // 分享前查重：与已有内容高度相似时先让人决定，避免重复副本堆积
+    if (typeof checkConflictsBeforeShare === "function") {
+        const decision = await checkConflictsBeforeShare(state.user, uris);
+        if (!decision.proceed) {
+            setStatus(decision.recordOnly ? "已提交管理员裁决，本次不分享" : "已取消分享", "ok");
+            return;
+        }
+    }
     const button = el("publishBtn");
     button.disabled = true;
     setStatus("共享中…");

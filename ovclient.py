@@ -321,6 +321,35 @@ class OVClient(AclOpsMixin):
 
     # ---- 记忆提炼（OpenViking 原生 memory 模式编译）----
 
+    def search(self, key: str, query: str, target_uri: str | None = None,
+               limit: int = 10, score_threshold: float = 0.0) -> dict[str, Any]:
+        """语义检索。返回 memories / resources / skills 三类的扁平列表。
+
+        实测要点：
+        - 只对「已建索引」的内容有效；历史存量需先 reindex
+        - 团队目录同样可检索（resources 类），用于分享前查重
+        - 结果按 score 降序，thinking 时不要依赖 entries 字段（实际是 memories/resources/skills）
+        """
+        body: dict[str, Any] = {"query": query, "limit": limit}
+        if target_uri:
+            body["target_uri"] = raw_uri(target_uri)
+        if score_threshold > 0:
+            body["score_threshold"] = score_threshold
+        result = self._request("POST", "/api/v1/search/search", key, body=body) or {}
+        hits: list[dict[str, Any]] = []
+        for kind in ("memories", "resources", "skills"):
+            for item in result.get(kind) or []:
+                hits.append({**item, "kind": kind})
+        hits.sort(key=lambda x: float(x.get("score") or 0), reverse=True)
+        return {"query": query, "target_uri": target_uri, "hits": hits,
+                "total": result.get("total") or len(hits)}
+
+    def reindex(self, key: str, uri: str, mode: str = "semantic_and_vectors",
+                wait: bool = True) -> dict[str, Any]:
+        """重建某个 URI 的语义/向量索引。单文件约 2.4 秒，整目录约 95 秒。"""
+        return self._request("POST", "/api/v1/content/reindex", key,
+                             body={"uri": raw_uri(uri), "mode": mode, "wait": wait}) or {}
+
     def compile_memory(self, key: str, to: str, instruction: str | None = None) -> dict[str, Any]:
         """对记忆目录做原地提炼（`compile --skill memory`）。
 
