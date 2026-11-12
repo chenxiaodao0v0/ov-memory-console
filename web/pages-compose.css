@@ -51,9 +51,12 @@
 .compose-task {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     flex-wrap: wrap;
-    margin-top: 14px;
+    /* 位于生成按钮正下方，侧栏较窄：纵向排列，文字允许换行 */
+    margin-top: 10px;
+    flex-direction: column;
+    align-items: stretch;
     padding: 10px 14px;
     border-radius: 8px;
     border: 1px solid var(--line, #e6e8eb);
@@ -63,9 +66,26 @@
 .compose-task.is-running { border-color: #c7d2fe; background: #eef2ff; }
 .compose-task.is-done    { border-color: #bbf7d0; background: #f0fdf4; }
 .compose-task.is-failed  { border-color: #fecaca; background: #fef2f2; }
-.compose-task-text { color: var(--text, #1f2328); }
-.compose-task-time { font-variant-numeric: tabular-nums; color: var(--text-dim, #6b7280); }
-.compose-task .hint { margin-left: auto; }
+.compose-task-text {
+    color: var(--text, #1f2328);
+    font-size: 12px;
+    line-height: 1.55;
+    word-break: break-all;
+}
+.compose-task-time {
+    font-variant-numeric: tabular-nums;
+    color: var(--text-dim, #6b7280);
+    font-size: 12px;
+}
+.compose-task .hint { font-size: 11px; }
+/* 运行态：圆点与文字同一行 */
+.compose-task.is-running {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.compose-task.is-running .compose-task-text { flex: 1 1 auto; min-width: 0; }
+.compose-task .btn { align-self: flex-start; }
 
 .compose-task-dot {
     width: 8px;

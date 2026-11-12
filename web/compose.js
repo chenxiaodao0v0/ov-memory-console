@@ -113,10 +113,10 @@ function composeBodyHtml() {
                         ${chosen && !composeState.busy ? "" : "disabled"}>
                     ${composeState.busy ? "生成中…" : "生成预览"}
                 </button>
+                ${composeState.task ? composeTaskHtml() : ""}
             </aside>
         </div>
 
-        ${composeTaskHtml()}
         ${composeState.preview ? composePreviewHtml() : ""}
         ${composeBundlesHtml()}
     `;
