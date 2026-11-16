@@ -104,6 +104,8 @@ class Config:
     team_sync_max_sessions: int = 30
     team_sync_max_messages: int = 400
     team_sync_lease_seconds: int = 600
+    team_key_policy: str = "memory-on"
+    team_key_upstreams: tuple[str, ...] = ("company-gateway",)
     console_token: str = ""
 
 def load_config(path: Path | str | None = None) -> Config:
@@ -141,6 +143,8 @@ def load_config(path: Path | str | None = None) -> Config:
         team_sync_max_sessions=int(raw.get("team_sync_max_sessions") or 30),
         team_sync_max_messages=int(raw.get("team_sync_max_messages") or 400),
         team_sync_lease_seconds=int(raw.get("team_sync_lease_seconds") or 600),
+        team_key_policy=str(raw.get("team_key_policy") or "memory-on"),
+        team_key_upstreams=tuple(raw.get("team_key_upstreams") or ("company-gateway",)),
         console_token=str(raw.get("console_token") or os.environ.get("CONSOLE_TOKEN") or ""),
         audit_log=audit_log,
     )
@@ -192,8 +196,10 @@ class OVClient(AclOpsMixin):
                     time.sleep(delay)
                     continue
                 raise
-            # 有的接口（如网关 /admin/keys）直接回数组，没有 {status,result} 外壳
-            return payload.get("result") if isinstance(payload, dict) else payload
+            # 有的接口（如网关 /admin/keys）直接回平铺对象/数组，没有 {status,result} 外壳
+            if isinstance(payload, dict) and "result" in payload:
+                return payload["result"]
+            return payload
         raise last or OVError(ANONYMOUS_STATUS, "请求未执行")
 
     def _send(self, method: str, url: str, headers: dict[str, str], data: bytes | None) -> dict[str, Any]:
@@ -275,6 +281,54 @@ class OVClient(AclOpsMixin):
         """key 的短指纹：只用于台账与展示，不可逆。"""
         import hashlib
         return hashlib.sha256(str(key or "").strip().encode("utf-8")).hexdigest()[:16]
+
+    def create_user(self, user_id: str) -> str:
+        """建 OpenViking 用户，返回一次性下发的 user_key。
+
+        实测 user_id 只接受 ASCII（中文返回 400），调用方需先校验。
+        """
+        account_id = self.resolve_account()
+        payload = self._request("POST", f"/api/v1/admin/accounts/{account_id}/users",
+                                self.config.root_key, body={"user_id": user_id, "role": "user"})
+        return str((payload or {}).get("user_key") or "")
+
+    def delete_user(self, user_id: str) -> None:
+        account_id = self.resolve_account()
+        self._request("DELETE", f"/api/v1/admin/accounts/{account_id}/users/{user_id}",
+                      self.config.root_key)
+
+    def gateway_create_key(self, user_id: str, name: str) -> dict[str, str]:
+        """给某个用户签一把网关 key。明文只返回一次，落库由调用方负责。"""
+        account_id = self.resolve_account()
+        payload = self._request(
+            "POST", f"/gateway/admin/keys?account_id={account_id}", self.config.root_key,
+            body={
+                "name": name,
+                "user_id": user_id,
+                "policy_id": self.config.team_key_policy,
+                "upstream_ids": list(self.config.team_key_upstreams),
+            },
+        )
+        entry = payload if isinstance(payload, dict) else {}
+        return {"key": str(entry.get("key") or ""), "key_id": str(entry.get("id") or "")}
+
+    def gateway_delete_key(self, key_id: str) -> None:
+        if not key_id:
+            return
+        account_id = self.resolve_account()
+        self._request("DELETE", f"/gateway/admin/keys/{key_id}?account_id={account_id}",
+                      self.config.root_key)
+
+    def gateway_key_id_of(self, key: str) -> str:
+        """按明文 key 的前缀反查 key_id（吊销时要用）。"""
+        prefix = str(key or "")[:9]
+        if not prefix:
+            return ""
+        admin_key, _ = self.admin_key()
+        for entry in self.gateway_keys(admin_key):
+            if str(entry.get("prefix") or "") == prefix:
+                return str(entry.get("id") or "")
+        return ""
 
     def gateway_keys(self, key: str) -> list[dict[str, Any]]:
         """读网关侧的 key 目录（只读）：id 是 key 的 sha256，另有 name / user_id / prefix。"""

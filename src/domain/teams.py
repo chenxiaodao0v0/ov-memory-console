@@ -15,14 +15,17 @@ import hashlib
 import json
 import re
 import sqlite3
+import time
 import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Sequence
 
-from src.core.ovclient import OVClient, OVError, utc_now
+from src.core.ovclient import ANONYMOUS_STATUS, OVClient, OVError, utc_now
 
 GROUP_PREFIX = "tm-"
+# 团队标识 = OpenViking 用户 id，实测只接受 ASCII（中文返回 400），长度控制在 40 内
+TEAM_CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,39}$")
 _SAFE = re.compile(r"[^\w\u4e00-\u9fff.\-]+")
 
 _SCHEMA = """
@@ -35,7 +38,8 @@ CREATE TABLE IF NOT EXISTS teams (
   created_at    TEXT NOT NULL,
   memory_user   TEXT,
   gateway_key_id TEXT,
-  gateway_key   TEXT
+  gateway_key   TEXT,
+  provisioned   INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS team_members (
   team_id  TEXT NOT NULL,
@@ -84,6 +88,7 @@ class Team:
     memory_user: str = ""
     gateway_key_id: str = ""
     gateway_key: str = ""
+    provisioned: int = 0
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> "Team":
@@ -97,7 +102,7 @@ class TeamStore:
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
             columns = {row["name"] for row in conn.execute("PRAGMA table_info(teams)")}
-            for column in ("memory_user", "gateway_key_id", "gateway_key"):
+            for column in ("memory_user", "gateway_key_id", "gateway_key", "provisioned"):
                 if column not in columns:
                     conn.execute(f"ALTER TABLE teams ADD COLUMN {column} TEXT")
 
@@ -110,9 +115,10 @@ class TeamStore:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO teams (team_id, name, slug, owner_user_id, group_id, created_at, "
-                "memory_user, gateway_key_id, gateway_key) VALUES (?,?,?,?,?,?,?,?,?)",
+                "memory_user, gateway_key_id, gateway_key, provisioned) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (team.team_id, team.name, team.slug, team.owner_user_id, team.group_id, team.created_at,
-                 team.memory_user, team.gateway_key_id, team.gateway_key),
+                 team.memory_user, team.gateway_key_id, team.gateway_key, team.provisioned),
             )
         return team
 
@@ -272,8 +278,39 @@ class TeamService:
                 }
         return None
 
+    def _provision(self, code: str, name: str) -> dict[str, str]:
+        """新建团队 = 建团队标识用户 + 签团队 key。两步都不能留半成品。"""
+        if not TEAM_CODE.match(code):
+            raise OVError(400, "团队标识只能用英文、数字、下划线、点或短横线（2-40 位），中文名请另填标识")
+        if any(str(u.get("user_id")) == code for u in self.client.list_users_raw()):
+            raise OVError(409, f"团队标识 {code} 已经被一个 OpenViking 用户占用，换一个")
+        if self.store.find_by_memory_user(code) is not None:
+            raise OVError(409, f"团队标识 {code} 已被其他团队使用，换一个")
+        self.client.create_user(code)
+        try:
+            info = self.client.gateway_create_key(code, f"{name} · 团队记忆")
+        except OVError:
+            self._drop_user(code)
+            raise
+        if not info.get("key"):
+            self._drop_user(code)
+            raise OVError(ANONYMOUS_STATUS, "网关没有返回明文 key，团队未创建")
+        return info
+
+    def _drop_user(self, code: str) -> None:
+        try:
+            self.client.delete_user(code)
+        except OVError:
+            pass
+
     def create(self, name: str, owner_user_id: str, members: Sequence[str],
-               gateway_key: str = "") -> dict[str, Any]:
+               gateway_key: str = "", team_code: str = "") -> dict[str, Any]:
+        """新建团队。
+
+        两种入口：
+        - 不传 gateway_key：控制台自动开通「团队标识用户 + 团队 key」，随团队一起管理；
+        - 传 gateway_key：兼容老流程（key 在网关侧手工签好再贴进来）。
+        """
         if self.store.get_by_name(name) is not None:
             raise OVError(409, f"团队名已存在: {name}")
         admin_key, _ = self.client.admin_key()
@@ -288,21 +325,69 @@ class TeamService:
         self._ensure_workspace(admin_key)
 
         slug = readable_slug(name)
+        auto = not str(gateway_key).strip()
+        code = str(team_code or name).strip()
+        provisioned = 0
+        if auto:
+            info = self._provision(code, name)
+            gateway_key = info["key"]
+            provisioned = 1
+
         # group_id 与目录名都用 ASCII：urllib 的 putrequest 只接受 ASCII URL，
         # 中文团队名留在 teams.name 里展示，路径层一律 ASCII。
         group_id = f"{GROUP_PREFIX}{slug}"[:64]
         identity = self.gateway_identity(gateway_key) if gateway_key else None
+        if identity is None:
+            raise OVError(400, "这把 key 不在当前网关里，团队未创建")
         team = Team(
             team_id=uuid.uuid4().hex, name=name, slug=slug,
             owner_user_id=owner_user_id, group_id=group_id, created_at=utc_now(),
-            memory_user=(identity or {}).get("user_id", ""),
-            gateway_key_id=(identity or {}).get("key_id", ""),
-            gateway_key=(str(gateway_key).strip() if identity else ""),
+            memory_user=str(identity.get("user_id") or ""),
+            gateway_key_id=str(identity.get("key_id") or ""),
+            gateway_key=str(gateway_key).strip(),
+            provisioned=provisioned,
         )
 
+        everyone = [owner_user_id, *[m for m in members if m != owner_user_id]]
+        try:
+            self._setup_workspace(team, admin_key, everyone)
+        except Exception:
+            if provisioned:
+                try:
+                    self.client.gateway_delete_key(team.gateway_key_id)
+                except OVError:
+                    pass
+                self._drop_user(team.memory_user)
+            raise
+
+        self.store.insert(team)
+        for user_id in everyone:
+            self.store.add_member(team.team_id, user_id, "owner" if user_id == owner_user_id else "member")
+        return {
+            "team": self._team_dict(team) | {"gateway_key": team.gateway_key},
+            "acl_enabled": True,
+            "members": self.store.members(team.team_id),
+            "team_uri": self.team_uri(slug),
+        }
+
+    def _set_acl(self, admin_key: str, uri: str, entries: list[dict[str, str]]) -> None:
+        """set_acl 兜底：新建目录偶发 "no context record"，重试前先补索引。"""
+        for attempt in range(3):
+            try:
+                self.client.set_acl(admin_key, uri, entries)
+                return
+            except OVError as exc:
+                if "no context record" not in (exc.message or "") or attempt == 2:
+                    raise
+                time.sleep(1.5)
+                self.client.ensure_acl_target(admin_key, uri)
+
+    def _setup_workspace(self, team: Team, admin_key: str, everyone: Sequence[str]) -> None:
+        """建组、建目录、配 ACL。失败时由调用方回滚开通的用户与 key。"""
+        group_id = team.group_id
+        slug = team.slug
         # 1) 建组 + 加成员（管理面，root key）
         self.client.create_group(group_id)
-        everyone = [owner_user_id, *[m for m in members if m != owner_user_id]]
         for user_id in everyone:
             self.client.add_group_member(group_id, user_id)
 
@@ -314,7 +399,7 @@ class TeamService:
         team_uri = self.team_uri(slug)
         self.client.mkdir(admin_key, team_uri)
         self.client.ensure_acl_target(admin_key, team_uri)
-        self.client.set_acl(admin_key, team_uri, [
+        self._set_acl(admin_key, team_uri, [
             {"principal": f"group:{group_id}", "level": "read"},
             {"principal": f"user:{self._admin_user()}", "level": "manage"},
         ])
@@ -323,19 +408,8 @@ class TeamService:
         for user_id in everyone:
             self.client.mkdir(admin_key, self.member_uri(slug, user_id))
             self.client.ensure_acl_target(admin_key, self.member_uri(slug, user_id))
-            self.client.set_acl(admin_key, self.member_uri(slug, user_id),
-                                self._member_acl_entries(user_id, group_id))
-
-        # 4) 登记
-        self.store.insert(team)
-        for user_id in everyone:
-            self.store.add_member(team.team_id, user_id, "owner" if user_id == owner_user_id else "member")
-        return {
-            "team": self._team_dict(team),
-            "acl_enabled": True,
-            "members": self.store.members(team.team_id),
-            "team_uri": team_uri,
-        }
+            self._set_acl(admin_key, self.member_uri(slug, user_id),
+                          self._member_acl_entries(user_id, group_id))
 
     # ---- 成员管理 ----
 
@@ -425,6 +499,13 @@ class TeamService:
                 pass
         self.client.delete_path(admin_key, self.team_uri(team.slug))
         self.client.delete_group(team.group_id)
+        if team.provisioned:
+            # 只有控制台开通的用户才回收，手工绑人类账号的团队不能动用户
+            try:
+                self.client.gateway_delete_key(team.gateway_key_id)
+            except OVError:
+                pass
+            self._drop_user(team.memory_user)
         self.store.delete(team_id)
         return {
             "deleted": True,
@@ -502,6 +583,26 @@ class TeamService:
             })
         return {"rows": rows}
 
+    def rotate_gateway_key(self, team_id: str) -> dict[str, Any]:
+        """重签团队 key：新 key 生效后吊销旧的（旧 key 泄露时就靠这个）。"""
+        team = self._require(team_id)
+        if not team.memory_user:
+            raise OVError(400, "这个团队还没绑定团队标识，先设置团队 key")
+        old_id = team.gateway_key_id
+        new = self.client.gateway_create_key(team.memory_user, f"{team.name} · 团队记忆")
+        if not new.get("key"):
+            raise OVError(ANONYMOUS_STATUS, "网关没有返回明文 key，重签失败")
+        self.store.bind_gateway(team.team_id, team.memory_user, new["key_id"], new["key"])
+        if old_id and old_id != new["key_id"]:
+            try:
+                self.client.gateway_delete_key(old_id)
+            except OVError:
+                pass   # 旧 key 删不掉不影响新 key，审计日志里会留痕
+        key = new["key"]
+        return {"ok": True, "team_code": team.memory_user,
+                "gateway_key": key,
+                "gateway_key_masked": f"{key[:9]}…{key[-6:]}" if len(key) > 18 else ""}
+
     def set_gateway_key(self, team_id: str, key: str) -> dict[str, Any]:
         """登记团队 key：网关侧生成，控制台只负责保存与下发。
 
@@ -511,10 +612,10 @@ class TeamService:
         team = self._require(team_id)
         key = str(key or "").strip()
         if not key:
-            raise OVError(HTTP_BAD_REQUEST, "团队 key 不能为空")
+            raise OVError(400, "团队 key 不能为空")
         identity = self.gateway_identity(key)
         if identity is None:
-            raise OVError(HTTP_BAD_REQUEST, "这把 key 不在当前网关里，确认是从网关管理页复制的")
+            raise OVError(400, "这把 key 不在当前网关里，确认是从网关管理页复制的")
         memory_user = str(identity.get("user_id") or "")
         key_id = str(identity.get("key_id") or "")
         if memory_user != team.memory_user and any(t.memory_user == memory_user
@@ -575,4 +676,6 @@ class TeamService:
             "team_code": team.memory_user or "",
             "gateway_key_masked": (f"{key[:9]}…{key[-6:]}" if len(key) > 18 else ""),
             "has_gateway_key": bool(key),
+            # 1 = 控制台开通（用户+key 都是控制台建的，删团队会一起回收）
+            "provisioned": bool(team.provisioned),
         }

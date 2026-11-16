@@ -162,18 +162,15 @@ function teamDetailHtml() {
 
         <div class="panel-title" style="margin-top:14px">团队 key（发给成员，让他们在小药丸里粘贴）</div>
         <div class="key-box">
+            <span class="chip">${team.provisioned ? "控制台开通" : "手工登记"}</span>
             ${hasKey
                 ? `<code id="teamKeyText" data-full="${esc(team.gateway_key || "")}">${esc(masked)}</code>
                    <button class="btn btn-sm" id="revealKeyBtn">显示</button>
                    <button class="btn btn-sm btn-primary" id="copyKeyBtn">复制</button>`
-                : '<span class="hint">还没有登记团队 key</span>'}
-            <button class="btn btn-sm" id="setKeyBtn">${hasKey ? "更换" : "登记"}团队 key</button>
+                : '<span class="hint">还没有团队 key</span>'}
+            <button class="btn btn-sm" id="rotateKeyBtn">重签团队 key</button>
         </div>
-        <div class="adv-add" id="setKeyForm" hidden>
-            <input type="text" id="teamKeyInput" placeholder="粘贴网关里给这个团队生成的 ovgw_ 开头的 key" autocomplete="off">
-            <button class="btn btn-sm btn-primary" id="saveKeyBtn">保存</button>
-        </div>
-        <div class="panel-note">成员加入：DSH 小药丸 →「添加团队 key」→ 粘贴这把 key，插件会自动登记并开启回流，<b>不需要</b>在这里手动加人。</div>
+        <div class="panel-note">成员加入：DSH 小药丸 →「添加团队 key」→ 粘贴这把 key，插件会自动登记并开启回流，<b>不需要</b>在这里手动加人。重签会立即吊销旧 key，成员要换上新 key 才能继续用团队记忆。</div>
 
         <div class="panel-title" style="margin-top:14px">记忆空间</div>
         <div class="row-sub">${esc(d.team_uri)} · group ${esc(team.group_id)}</div>
@@ -218,10 +215,8 @@ function bindTeamDetail() {
             setStatus("复制被浏览器拦了，请点「显示」后手动选中复制", "warn");
         }
     };
-    const setKey = el("setKeyBtn");
-    if (setKey) setKey.onclick = () => { el("setKeyForm").hidden = false; el("teamKeyInput").focus(); };
-    const saveKey = el("saveKeyBtn");
-    if (saveKey) saveKey.onclick = saveTeamKey;
+    const rotate = el("rotateKeyBtn");
+    if (rotate) rotate.onclick = rotateTeamKey;
 
     const syncBtn = el("syncNowBtn");
     if (syncBtn) syncBtn.onclick = () => runTeamSync(true);
@@ -249,23 +244,24 @@ async function copyText(text) {
     } catch { return false; }
 }
 
-async function saveTeamKey() {
-    const input = el("teamKeyInput");
-    const key = (input.value || "").trim();
-    if (!key) { setStatus("先粘贴团队 key", "warn"); input.focus(); return; }
-    const btn = el("saveKeyBtn");
-    btn.disabled = true;
+async function rotateTeamKey() {
+    if (!teamState.detail) return;
+    const team = teamState.detail.team;
+    const tip = `重签「${team.name}」的团队 key？\n\n`
+        + `旧 key 会立即失效，已经加入的成员要用新 key 重新添加才能继续用团队记忆。\n`
+        + `团队空间（${team.team_code}）里的记忆不受影响。`;
+    if (!window.confirm(tip)) return;
+    setStatus("正在重签团队 key…");
     try {
-        const data = await api("/api/team/key", {
+        const data = await api("/api/team/key/rotate", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ team_id: teamState.detail.team.team_id, key }),
+            body: JSON.stringify({ team_id: team.team_id }),
         });
-        setStatus(`团队 key 已登记（团队代号 ${data.team_code}）`, "ok");
-        await openTeamDetail(teamState.detail.team.team_id);
+        setStatus(`新团队 key 已生效（${data.gateway_key_masked}），旧 key 已吊销`, "ok");
+        await openTeamDetail(team.team_id);
     } catch (error) {
-        setStatus(`登记失败：${error.message}`, "err");
-        btn.disabled = false;
+        setStatus(`重签失败：${error.message}`, "err");
     }
 }
 
@@ -338,8 +334,11 @@ async function openCreateTeam() {
             </select></div>
         </div>
         <div class="field">
-            <span class="field-label">团队 key（可选）</span>
-            <div class="field-control"><input type="text" id="newTeamKey" placeholder="ovgw_… 粘进来就自动认下团队代号" autocomplete="off"></div>
+            <span class="field-label">团队标识</span>
+            <div class="field-control">
+                <input type="text" id="newTeamCode" placeholder="英文标识，例 rd-team；中文团队名必须另填" autocomplete="off">
+                <div class="hint">创建时会建这个标识的 OpenViking 用户 + 自动签发团队 key</div>
+            </div>
         </div>
         <div class="field">
             <span class="field-label">首批成员（可选）</span>
@@ -364,6 +363,16 @@ async function openCreateTeam() {
         </div>
     </div>`;
     // 空间选择页已不再作为入口，新建团队的表单直接叠在控制台上，返回即关闭
+    const nameInput = el("newTeamName");
+    const codeInput = el("newTeamCode");
+    let codeTouched = false;
+    codeInput.addEventListener("input", () => { codeTouched = true; });
+    nameInput.addEventListener("input", () => {
+        const mirrored = /^[A-Za-z0-9][A-Za-z0-9_.-]{1,39}$/.test(nameInput.value.trim());
+        if (!codeTouched || !codeInput.value.trim()) {
+            codeInput.value = mirrored ? nameInput.value.trim() : "";
+        }
+    });
     el("createBack").onclick = () => { hideSpacePicker(); };
     el("createTeamBtn").onclick = createTeam;
     el("newTeamName").focus();
@@ -374,7 +383,7 @@ async function createTeam() {
     const owner = el("newTeamOwner").value;
     if (!name) { setPickerStatus("请填写团队名", true); el("newTeamName").focus(); return; }
     const members = Array.from(el("memberPicker").querySelectorAll("input:checked")).map((i) => i.value);
-    const gateway_key = (el("newTeamKey").value || "").trim();
+    const team_code = (el("newTeamCode").value || "").trim();
     setPickerStatus("", false);
     const button = el("createTeamBtn");
     button.disabled = true;
@@ -383,7 +392,7 @@ async function createTeam() {
         const data = await api("/api/teams", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name, owner, members, gateway_key }),
+            body: JSON.stringify({ name, owner, members, team_code }),
         });
         await loadTeams();
         stopProgress(true);
