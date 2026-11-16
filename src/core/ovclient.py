@@ -104,6 +104,10 @@ class Config:
     team_sync_max_sessions: int = 30
     team_sync_max_messages: int = 400
     team_sync_lease_seconds: int = 600
+    # products = 复制 commit 产物（默认，零 LLM 提炼）；messages = 重放原材料（旧路径）
+    team_backflow_mode: str = "products"
+    team_memcopy_types: tuple[str, ...] = ("cases", "experiences", "entities")
+    team_memcopy_parallel: int = 4
     team_key_policy: str = "memory-on"
     team_key_upstreams: tuple[str, ...] = ("company-gateway",)
     console_token: str = ""
@@ -143,6 +147,9 @@ def load_config(path: Path | str | None = None) -> Config:
         team_sync_max_sessions=int(raw.get("team_sync_max_sessions") or 30),
         team_sync_max_messages=int(raw.get("team_sync_max_messages") or 400),
         team_sync_lease_seconds=int(raw.get("team_sync_lease_seconds") or 600),
+        team_backflow_mode=str(raw.get("team_backflow_mode") or "products").strip(),
+        team_memcopy_types=tuple(raw.get("team_memcopy_types") or ("cases", "experiences", "entities")),
+        team_memcopy_parallel=max(1, int(raw.get("team_memcopy_parallel") or 4)),
         team_key_policy=str(raw.get("team_key_policy") or "memory-on"),
         team_key_upstreams=tuple(raw.get("team_key_upstreams") or ("company-gateway",)),
         console_token=str(raw.get("console_token") or os.environ.get("CONSOLE_TOKEN") or ""),

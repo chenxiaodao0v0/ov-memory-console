@@ -100,12 +100,22 @@ synced_by: ov-memory-console
 ## 团队记忆回流（团队 → 个人）
 
 团队 key 让所有人用同一个记忆空间，但**团队成员自己的记忆里不会自动多出东西**——
-OpenViking 的 commit 只能写进调用者自己的空间，所以回流是「用成员自己的 key 把团队会话重放一遍」。
+OpenViking 的 commit 只能写进调用者自己的空间。
+
+默认回流方式（v0.23+，`team_backflow_mode="products"`）：**复制 commit 产物，不重放原材料。**
+团队会话每轮 commit 后，OV 会在会话归档里写出 `memory_diff.json`（提炼好的结论），
+控制台直接把这些结论写进每个成员的 `memories/团队/<团队标识>/`，带来源标注；
+只写文件 + 建索引，**零模型调用**，实测 12 个会话 23 份记忆 1.4 秒（旧模式同样内容要 48.9 秒起）。
+
+- 只搬结论型记忆：`cases / experiences / entities`（`team_memcopy_types` 可配），
+  过程类（`events / trajectories`）与 `profile` 不搬——后者会覆盖成员自己的画像；
+- 同一份内容按 hash 幂等，改过才重写；删团队时连带清副本台账。
 
 - **自动**：控制台每 30 分钟跑一轮（`config.json` 的 `team_sync_interval_seconds`，0 = 关闭），
   团队卡片直接标注**下一次自动回流时间**（如 `下次回流 16:38（约 29 分钟后）`），
   团队详情页的「记忆回流」区块能看到下次时间、周期、水位与失败原因；
 - **手动**：同一个区块的「立即回流一次」「重置失败记录」；
+- **旧模式**：`team_backflow_mode="messages"` 会退回「重放成员会话」的老路径（需要重跑 LLM 提炼，慢 20 倍以上）；
 - **接口**：`GET /api/team/sync` 看状态，`POST /api/team/sync` `{action: run|pause|resume|reset, team_id?}`。
 
 功能点与待办的状态表见 **[docs/BACKFLOW-CHECKLIST.md](docs/BACKFLOW-CHECKLIST.md)**（每轮讨论后更新）。

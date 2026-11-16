@@ -197,7 +197,10 @@ def main() -> None:
         min_idle_seconds=config.team_sync_min_idle_seconds,
         max_sessions=config.team_sync_max_sessions,
         max_messages=config.team_sync_max_messages,
-        lease_seconds=config.team_sync_lease_seconds)
+        lease_seconds=config.team_sync_lease_seconds,
+        mode=config.team_backflow_mode,
+        copy_types=config.team_memcopy_types,
+        copy_parallel=config.team_memcopy_parallel)
     client.team_sync_service = team_sync
     start_reconciler(client)
     start_scheduler(team_sync, config.team_sync_interval_seconds)

@@ -454,6 +454,10 @@ async function refreshSyncBox() {
         box.innerHTML = '<div class="empty">这个团队还没绑定团队记忆（memory_user），先让成员用团队 gateway key 加入一次。</div>';
         return;
     }
+    if (data.mode === "products") {
+        renderProductCopyBox(box, data, mine, teamId);
+        return;
+    }
     const badge = data.running
         ? '<span class="badge mute">进行中</span>'
         : data.enabled ? '<span class="badge ok">自动</span>' : '<span class="badge bad">已暂停</span>';
@@ -475,6 +479,29 @@ async function refreshSyncBox() {
             </div>
         </div>
         ${rows || '<div class="empty">还没有搬过任何会话</div>'}`;
+}
+
+// 成品复制模式：台账在 memory_copy，不逐条列会话
+function renderProductCopyBox(box, data, mine, teamId) {
+    const report = data.last_report || {};
+    const copied = (data.memcopies || {})[teamId] || 0;
+    const badge = data.running
+        ? '<span class="badge mute">进行中</span>'
+        : data.enabled ? '<span class="badge ok">自动</span>' : '<span class="badge bad">已暂停</span>';
+    const last = report.mode === "products"
+        ? `复制 ${report.copied || 0} · 跳过 ${report.skipped || 0} · 失败 ${report.failed || 0} · ${report.elapsed_seconds || 0} 秒`
+        : "还没有跑过";
+    box.innerHTML = `
+        <div class="row">
+            <div class="row-main">
+                <div class="row-title">团队记忆空间 ${esc(mine.memory_user)} ${badge}
+                    <span class="badge ok">成品复制</span>
+                </div>
+                <div class="row-sub">成员 ${mine.members.length} 人 · 已复制记忆 ${copied} 份 · 上一轮：${esc(last)}</div>
+                <div class="row-sub">下次自动回流 ${nextRunText(mine.next_run_at, data.enabled)} · 周期 ${Math.round((data.interval_seconds || 0) / 60)} 分钟</div>
+                <div class="row-sub">只搬 commit 产物（cases / experiences / entities），不重放原始消息，零模型调用。</div>
+            </div>
+        </div>`;
 }
 
 async function runTeamSync(start) {

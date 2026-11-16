@@ -482,8 +482,16 @@ class TeamService:
                 removed_shares += 1
             except OVError:
                 pass
-        self.client.delete_path(admin_key, self.team_uri(team.slug))
-        self.client.delete_group(team.group_id)
+        warnings: list[str] = []
+        try:
+            self.client.delete_path(admin_key, self.team_uri(team.slug))
+        except OVError as exc:
+            # 目录清不掉不能挡住删账本，否则留下永远删不掉的团队
+            warnings.append(f"目录清理失败 {self.team_uri(team.slug)}: {exc.message}")
+        try:
+            self.client.delete_group(team.group_id)
+        except OVError as exc:
+            warnings.append(f"组清理失败 {team.group_id}: {exc.message}")
         if team.provisioned:
             # 只有控制台开通的用户才回收，手工绑人类账号的团队不能动用户
             try:
@@ -497,6 +505,7 @@ class TeamService:
             "team": {"team_id": team.team_id, "name": team.name, "slug": team.slug},
             "removed_shares": removed_shares,
             "share_count": len(shares),
+            "warnings": warnings,
         }
 
     def shares_of_team(self, team_id: str) -> list[dict[str, Any]]:

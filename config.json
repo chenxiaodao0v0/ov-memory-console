@@ -32,5 +32,12 @@
   "team_key_policy": "memory-on",
   "team_key_upstreams": [
     "company-gateway"
-  ]
+  ],
+  "team_backflow_mode": "products",
+  "team_memcopy_types": [
+    "cases",
+    "experiences",
+    "entities"
+  ],
+  "team_memcopy_parallel": 4
 }

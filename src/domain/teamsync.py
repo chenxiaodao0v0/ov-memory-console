@@ -28,7 +28,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from src.core.ovclient import OVClient, OVError
+from src.core.ovclient import OVClient, OVError, utc_now
+from src.domain.memcopy import DEFAULT_COPY_TYPES, MemoryCopyService, MemoryCopyStore
 from src.domain.transfer import BATCH_LIMIT, MAX_MESSAGES, specs_from_messages, wait_task
 
 # 我们自己生成的回流会话带这个前缀，下次枚举时跳过
@@ -274,7 +275,10 @@ class TeamSyncService:
                  min_idle_seconds: int = DEFAULT_MIN_IDLE_SECONDS,
                  max_sessions: int = DEFAULT_MAX_SESSIONS,
                  max_messages: int = MAX_MESSAGES,
-                 lease_seconds: int = DEFAULT_LEASE_SECONDS) -> None:
+                 lease_seconds: int = DEFAULT_LEASE_SECONDS,
+                 mode: str = "products",
+                 copy_types: tuple[str, ...] = DEFAULT_COPY_TYPES,
+                 copy_parallel: int = 4) -> None:
         self.client = client
         self.team_store = team_store
         self.store = sync_store
@@ -292,6 +296,13 @@ class TeamSyncService:
         self.interval_seconds = 0
         self.next_run_at = 0.0
         self._lock = threading.Lock()
+        # products = 复制 commit 产物（默认，零 LLM）；messages = 重放原材料（旧路径，留作 A/B）
+        self.mode = str(mode or "products")
+        self.memcopy: MemoryCopyService | None = None
+        if self.mode == "products":
+            self.memcopy = MemoryCopyService(
+                client, self, MemoryCopyStore(sync_store.db_path),
+                copy_types=copy_types, parallel=copy_parallel)
         self._member_slots: dict[str, threading.Semaphore] = {}
         self._slots_lock = threading.Lock()
 
@@ -458,10 +469,32 @@ class TeamSyncService:
         teams = {team.team_id: team for team in self.teams() if team.team_id == team_id}
         if not teams:
             raise OVError(404, f"团队不存在或还没绑定团队记忆：{team_id}")
-        return self._run(teams)
+        return self._run_products(teams) if self.memcopy else self._run(teams)
 
     def run_once(self) -> dict[str, Any]:
-        return self._run({team.team_id: team for team in self.teams()})
+        teams = {team.team_id: team for team in self.teams()}
+        return self._run_products(teams) if self.memcopy else self._run(teams)
+
+    def _run_products(self, teams: dict[str, Any]) -> dict[str, Any]:
+        """成品复制模式的一轮：不加锁到任务级，整轮一把锁 + 与旧模式同构的报告。"""
+        with self._lock:
+            if self.running:
+                return {"started": False, "reason": "上一轮还在跑", "last_report": self.last_report}
+            self.running = True
+        started = time.time()
+        try:
+            report = self.memcopy.run_round(teams)
+        except Exception as exc:
+            report = {"mode": "products", "counts": {}, "errors": [str(exc)[:200]]}
+        finally:
+            report["started_at"] = report.get("started_at") or utc_now()
+            report["elapsed_seconds"] = report.get("elapsed_seconds") or round(time.time() - started, 1)
+            report["finished_at"] = utc_now()
+            self.last_run_at = report["finished_at"]
+            self.last_report = report
+            with self._lock:
+                self.running = False
+        return report
 
     def _run(self, teams: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
@@ -518,8 +551,11 @@ class TeamSyncService:
                 "last_at": max((row["updated_at"] for row in mine), default=""),
                 "next_run_at": self.next_run_at,
             })
+        copies = self.memcopy.store.depth() if self.memcopy else {}
         return {
             "enabled": self.enabled,
+            "mode": self.mode,
+            "memcopies": copies,
             "running": self.running,
             "concurrency": self.concurrency,
             "member_concurrency": self.member_concurrency,
