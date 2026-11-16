@@ -333,7 +333,8 @@ class TeamService:
             provisioned=1,
         )
 
-        everyone = [owner_user_id, *[m for m in members if m != owner_user_id]]
+        # 首批成员是预授权（建目录 + 进回流名单），团队标识自己不能当成员
+        everyone = [owner_user_id, *[m for m in members if m not in (owner_user_id, code)]]
         try:
             self._setup_workspace(team, admin_key, everyone)
         except Exception:

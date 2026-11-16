@@ -283,7 +283,8 @@ async function deleteCurrentTeam() {
 /* ---------- 新建团队 ---------- */
 
 async function openCreateTeam() {
-    showSpacePicker();        // 表单需要容器可见（空间选择页已废弃，容器只承载这张表单）
+    showSpacePicker();
+    const teamCodes = new Set((teamState.teams || []).map((t) => t.team_code).filter(Boolean));        // 表单需要容器可见（空间选择页已废弃，容器只承载这张表单）
     let users = [];
     try {
         users = (await api("/api/users")).users || [];
@@ -319,7 +320,7 @@ async function openCreateTeam() {
             <span class="field-label">首批成员（可选）</span>
             <div class="field-control">
                 <div class="member-picker" id="memberPicker">
-                    ${users.map((u) => `<label class="member-item"><input type="checkbox" value="${esc(u.user_id)}"> ${esc(u.user_id)}</label>`).join("")}
+                    ${users.filter((u) => !teamCodes.has(u.user_id)).map((u) => `<label class="member-item"><input type="checkbox" value="${esc(u.user_id)}"> ${esc(u.user_id)}</label>`).join("")}
                 </div>
             </div>
         </div>
