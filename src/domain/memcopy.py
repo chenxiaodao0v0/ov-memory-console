@@ -33,9 +33,12 @@ from src.core.ovclient import OVClient, OVError, utc_now
 # 默认只复制「结论型」记忆，过程类（trajectories / events）噪音大，默认不搬
 DEFAULT_COPY_TYPES = ("cases", "experiences", "entities")
 MEM_DIR = "memories"
-# gateway 召回只认标准类别（实测 allowed: events/entities/preferences/experiences/resources/skills），
-# 自定义目录（如 memories/团队/...）文件在、搜索能查到，但永不注入对话 → 一律落到标准类别目录。
-CATEGORY_DIR = {"cases": "experiences", "experiences": "experiences", "entities": "entities"}
+# gateway 召回只认标准类别目录（allowed: events/entities/preferences/experiences/resources/skills），
+# 自定义目录（如 memories/团队/...）文件在、搜索能查到，但永不注入对话。
+# 注意：cases 保留原类别——官方设定里 cases 是「具体问题情境 + 解决方式」的案例库，
+# 不占配额桶（检索范围是 memory root，报表归 catch-all "memories"），
+# 用途是「遇到类似问题时参考」，靠按需 search 命中，而不是自动注入。
+CATEGORY_DIR = {"cases": "cases", "experiences": "experiences", "entities": "entities"}
 DEST_ROOT = "viking://user/{member}/memories/{category}"
 ARCHIVE_DIR = "viking://user/{user}/sessions/{sid}/history"
 PRIVACY_TOKEN = re.compile(r"\{\{ov_privacy:[^}]*\}\}")

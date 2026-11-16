@@ -8,6 +8,17 @@
 
 ---
 
+## 0.23.2 — 2026-11-16
+
+- **纠正 0.23.1 的过度合并**：`cases` 回到 `memories/cases/`。官方设定里 cases 是
+  「具体问题情境 + 解决方式」的案例库（`core/directories.py`：*concrete problem contexts and
+  resolutions learned from sessions*，用途 *Access when handling similar future problems*），
+  它本来就不占自动注入配额（`MEMORY_CATEGORIES` 只有 events/entities/preferences/experiences），
+  检索范围是 memory root，报表归 catch-all `memories`，靠按需检索命中，合并进 experiences 是错的。
+- 补充事实：`DEFAULT_QUOTAS` 里 `experiences: 0`（`PURPOSE_PRESETS` 的 coding/chat 才给 1），
+  所以成品默认不会被自动注入；只在调用方显式给 experiences 配额、或模型主动检索时可见。
+  实测：默认召回 0 条团队副本，显式 `experiences=5` 后出现 3 条（score 0.806–0.822）。
+
 ## 0.23.1 — 2026-11-16
 
 - **修正成品落点**：原来写到 `memories/团队/<团队标识>/`，但 gateway 召回只认标准类别
