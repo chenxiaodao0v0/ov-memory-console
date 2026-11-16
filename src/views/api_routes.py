@@ -225,10 +225,9 @@ def route_teams(client: OVClient, query: dict[str, list[str]], body: dict[str, A
     name = _require(str(body.get("name") or ""), "name")
     owner = _require(str(body.get("owner") or body.get("owner_user_id") or ""), "owner")
     members = [str(m) for m in (body.get("members") or []) if str(m).strip()]
-    gateway_key = str(body.get("gateway_key") or "").strip()
     team_code = str(body.get("team_code") or "").strip()
     clear_boards_cache()   # ACL/团队变了，板块快照作废
-    return client.team_service.create(name, owner, members, gateway_key, team_code)
+    return client.team_service.create(name, owner, members, team_code)
 
 
 def route_team_detail(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
@@ -293,22 +292,6 @@ def route_identity_resolve(client: OVClient, query: dict[str, list[str]],
             "user_id": (identity or {}).get("user_id") or "",
         })
     return {"items": items}
-
-
-def route_team_key(client: OVClient, query: dict[str, list[str]],
-                   body: dict[str, Any] | None) -> dict[str, Any]:
-    """POST 登记/更新团队 key：{team_id, key}。key 由网关侧生成，控制台只保存与下发。"""
-    payload = body or {}
-    team_id = _require(str(payload.get("team_id") or ""), "team_id")
-    key = _require(str(payload.get("key") or "").strip(), "key")
-    return client.team_service.set_gateway_key(team_id, key)
-
-
-def route_team_key_rotate(client: OVClient, query: dict[str, list[str]],
-                          body: dict[str, Any] | None) -> dict[str, Any]:
-    """POST 重签团队 key：{team_id}。新 key 生效后吊销旧 key。"""
-    team_id = _require(str((body or {}).get("team_id") or ""), "team_id")
-    return client.team_service.rotate_gateway_key(team_id)
 
 
 def route_team_sync(client: OVClient, query: dict[str, list[str]],
@@ -543,8 +526,6 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("POST", "/api/teams"): route_teams,
     ("GET", "/api/team"): route_team_detail,
     ("POST", "/api/team/members"): route_team_members,
-    ("POST", "/api/team/key"): route_team_key,
-    ("POST", "/api/team/key/rotate"): route_team_key_rotate,
     ("POST", "/api/team/join"): route_team_join,
     ("POST", "/api/identity/resolve"): route_identity_resolve,
     ("GET", "/api/team/sync"): route_team_sync,

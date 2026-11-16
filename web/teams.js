@@ -162,15 +162,13 @@ function teamDetailHtml() {
 
         <div class="panel-title" style="margin-top:14px">团队 key（发给成员，让他们在小药丸里粘贴）</div>
         <div class="key-box">
-            <span class="chip">${team.provisioned ? "控制台开通" : "手工登记"}</span>
             ${hasKey
                 ? `<code id="teamKeyText" data-full="${esc(team.gateway_key || "")}">${esc(masked)}</code>
                    <button class="btn btn-sm" id="revealKeyBtn">显示</button>
                    <button class="btn btn-sm btn-primary" id="copyKeyBtn">复制</button>`
                 : '<span class="hint">还没有团队 key</span>'}
-            <button class="btn btn-sm" id="rotateKeyBtn">重签团队 key</button>
         </div>
-        <div class="panel-note">成员加入：DSH 小药丸 →「添加团队 key」→ 粘贴这把 key，插件会自动登记并开启回流，<b>不需要</b>在这里手动加人。重签会立即吊销旧 key，成员要换上新 key 才能继续用团队记忆。</div>
+        <div class="panel-note">成员加入：DSH 小药丸 →「添加团队 key」→ 粘贴这把 key，插件会自动登记并开启回流，<b>不需要</b>在这里手动加人。</div>
 
         <div class="panel-title" style="margin-top:14px">记忆空间</div>
         <div class="row-sub">${esc(d.team_uri)} · group ${esc(team.group_id)}</div>
@@ -215,8 +213,6 @@ function bindTeamDetail() {
             setStatus("复制被浏览器拦了，请点「显示」后手动选中复制", "warn");
         }
     };
-    const rotate = el("rotateKeyBtn");
-    if (rotate) rotate.onclick = rotateTeamKey;
 
     const syncBtn = el("syncNowBtn");
     if (syncBtn) syncBtn.onclick = () => runTeamSync(true);
@@ -242,27 +238,6 @@ async function copyText(text) {
         document.body.removeChild(ta);
         return ok;
     } catch { return false; }
-}
-
-async function rotateTeamKey() {
-    if (!teamState.detail) return;
-    const team = teamState.detail.team;
-    const tip = `重签「${team.name}」的团队 key？\n\n`
-        + `旧 key 会立即失效，已经加入的成员要用新 key 重新添加才能继续用团队记忆。\n`
-        + `团队空间（${team.team_code}）里的记忆不受影响。`;
-    if (!window.confirm(tip)) return;
-    setStatus("正在重签团队 key…");
-    try {
-        const data = await api("/api/team/key/rotate", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ team_id: team.team_id }),
-        });
-        setStatus(`新团队 key 已生效（${data.gateway_key_masked}），旧 key 已吊销`, "ok");
-        await openTeamDetail(team.team_id);
-    } catch (error) {
-        setStatus(`重签失败：${error.message}`, "err");
-    }
 }
 
 async function removeTeamMember(userId) {

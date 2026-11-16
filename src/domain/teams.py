@@ -304,13 +304,8 @@ class TeamService:
             pass
 
     def create(self, name: str, owner_user_id: str, members: Sequence[str],
-               gateway_key: str = "", team_code: str = "") -> dict[str, Any]:
-        """新建团队。
-
-        两种入口：
-        - 不传 gateway_key：控制台自动开通「团队标识用户 + 团队 key」，随团队一起管理；
-        - 传 gateway_key：兼容老流程（key 在网关侧手工签好再贴进来）。
-        """
+               team_code: str = "") -> dict[str, Any]:
+        """新建团队 = 开通一个团队标识用户并签团队 key，key 一律由服务端生成。"""
         if self.store.get_by_name(name) is not None:
             raise OVError(409, f"团队名已存在: {name}")
         admin_key, _ = self.client.admin_key()
@@ -325,39 +320,28 @@ class TeamService:
         self._ensure_workspace(admin_key)
 
         slug = readable_slug(name)
-        auto = not str(gateway_key).strip()
         code = str(team_code or name).strip()
-        provisioned = 0
-        if auto:
-            info = self._provision(code, name)
-            gateway_key = info["key"]
-            provisioned = 1
+        info = self._provision(code, name)
 
         # group_id 与目录名都用 ASCII：urllib 的 putrequest 只接受 ASCII URL，
         # 中文团队名留在 teams.name 里展示，路径层一律 ASCII。
         group_id = f"{GROUP_PREFIX}{slug}"[:64]
-        identity = self.gateway_identity(gateway_key) if gateway_key else None
-        if identity is None:
-            raise OVError(400, "这把 key 不在当前网关里，团队未创建")
         team = Team(
             team_id=uuid.uuid4().hex, name=name, slug=slug,
             owner_user_id=owner_user_id, group_id=group_id, created_at=utc_now(),
-            memory_user=str(identity.get("user_id") or ""),
-            gateway_key_id=str(identity.get("key_id") or ""),
-            gateway_key=str(gateway_key).strip(),
-            provisioned=provisioned,
+            memory_user=code, gateway_key_id=info["key_id"], gateway_key=info["key"],
+            provisioned=1,
         )
 
         everyone = [owner_user_id, *[m for m in members if m != owner_user_id]]
         try:
             self._setup_workspace(team, admin_key, everyone)
         except Exception:
-            if provisioned:
-                try:
-                    self.client.gateway_delete_key(team.gateway_key_id)
-                except OVError:
-                    pass
-                self._drop_user(team.memory_user)
+            try:
+                self.client.gateway_delete_key(team.gateway_key_id)
+            except OVError:
+                pass
+            self._drop_user(team.memory_user)
             raise
 
         self.store.insert(team)
@@ -583,48 +567,6 @@ class TeamService:
             })
         return {"rows": rows}
 
-    def rotate_gateway_key(self, team_id: str) -> dict[str, Any]:
-        """重签团队 key：新 key 生效后吊销旧的（旧 key 泄露时就靠这个）。"""
-        team = self._require(team_id)
-        if not team.memory_user:
-            raise OVError(400, "这个团队还没绑定团队标识，先设置团队 key")
-        old_id = team.gateway_key_id
-        new = self.client.gateway_create_key(team.memory_user, f"{team.name} · 团队记忆")
-        if not new.get("key"):
-            raise OVError(ANONYMOUS_STATUS, "网关没有返回明文 key，重签失败")
-        self.store.bind_gateway(team.team_id, team.memory_user, new["key_id"], new["key"])
-        if old_id and old_id != new["key_id"]:
-            try:
-                self.client.gateway_delete_key(old_id)
-            except OVError:
-                pass   # 旧 key 删不掉不影响新 key，审计日志里会留痕
-        key = new["key"]
-        return {"ok": True, "team_code": team.memory_user,
-                "gateway_key": key,
-                "gateway_key_masked": f"{key[:9]}…{key[-6:]}" if len(key) > 18 else ""}
-
-    def set_gateway_key(self, team_id: str, key: str) -> dict[str, Any]:
-        """登记团队 key：网关侧生成，控制台只负责保存与下发。
-
-        key 决定「团队代号」（它在 OpenViking 里是哪个用户）以及团队记忆空间，
-        换了 key 等于换团队空间，成员必须拿新 key 重新加入。
-        """
-        team = self._require(team_id)
-        key = str(key or "").strip()
-        if not key:
-            raise OVError(400, "团队 key 不能为空")
-        identity = self.gateway_identity(key)
-        if identity is None:
-            raise OVError(400, "这把 key 不在当前网关里，确认是从网关管理页复制的")
-        memory_user = str(identity.get("user_id") or "")
-        key_id = str(identity.get("key_id") or "")
-        if memory_user != team.memory_user and any(t.memory_user == memory_user
-                                                  for t in self.store.list() if t.team_id != team_id):
-            raise OVError(409, f"这把 key 已经属于另一个团队（团队代号 {memory_user}）")
-        self.store.bind_gateway(team.team_id, memory_user, key_id, key)
-        return {"ok": True, "team_code": memory_user, "gateway_key_masked":
-                f"{key[:9]}…{key[-6:]}" if len(key) > 18 else ""}
-
     def target_uri_for(self, team_id: str, owner_user_id: str, category: str, slug: str) -> str:
         """共享到团队时的落点：team-memory/<team>/<owner>/<category>/<name>.md
 
@@ -676,6 +618,4 @@ class TeamService:
             "team_code": team.memory_user or "",
             "gateway_key_masked": (f"{key[:9]}…{key[-6:]}" if len(key) > 18 else ""),
             "has_gateway_key": bool(key),
-            # 1 = 控制台开通（用户+key 都是控制台建的，删团队会一起回收）
-            "provisioned": bool(team.provisioned),
         }
