@@ -56,14 +56,35 @@ async function enterTeam(teamId) {
 
 /* ---------- 团队页 ---------- */
 
+/** 下次回流时间：本地 HH:MM + 距离现在多久。0 表示还没排上（调度未启动）。 */
+function nextRunText(epoch, enabled) {
+    if (!enabled) return "回流已暂停";
+    const at = Number(epoch || 0);
+    if (!at) return "回流时间待定";
+    const d = new Date(at * 1000);
+    const hhmm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    const minutes = Math.max(0, Math.round((at * 1000 - Date.now()) / 60000));
+    const when = minutes >= 60 ? `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分` : `${minutes} 分钟`;
+    return `${hhmm}（约 ${when}后）`;
+}
+
+
 async function renderTeamsPage() {
     await loadTeams();
+    // 一次拉回所有团队的下次回流时间，卡片上直接显示
+    let nextByTeam = new Map();
+    let syncEnabled = true;
+    try {
+        const sync = await api("/api/team/sync");
+        syncEnabled = sync.enabled !== false;
+        nextByTeam = new Map((sync.teams || []).map((t) => [t.team_id, t.next_run_at]));
+    } catch { /* 拉不到就不显示，不影响团队页 */ }
     const cards = (teamState.teams || []).map((t) => `
         <div class="team-card${teamState.current && teamState.current.team_id === t.team_id ? " is-current" : ""}">
             <div class="team-name">${esc(t.name)}</div>
             <div class="team-stats">
                 <span>${t.member_count} 位成员</span>
-                <span>${t.name === (teamState.current || {}).name ? "当前空间" : ""}</span>
+                <span>下次回流 ${nextRunText(nextByTeam.get(t.team_id), syncEnabled)}</span>
             </div>
             <div class="row-sub">${esc(t.team_uri)}</div>
             <div class="team-actions">
@@ -412,6 +433,7 @@ async function refreshSyncBox() {
             <div class="row-main">
                 <div class="row-title">团队记忆空间 ${esc(mine.memory_user)} ${badge}</div>
                 <div class="row-sub">成员 ${mine.members.length} 人 · 已同步会话 ${mine.sessions} 个 · 完成 ${mine.done} · 失败 ${mine.failed} · 最后 ${esc((mine.last_at || "—").slice(0, 19))}</div>
+                <div class="row-sub">下次自动回流 ${nextRunText(mine.next_run_at, data.enabled)} · 周期 ${Math.round((data.interval_seconds || 0) / 60)} 分钟</div>
             </div>
         </div>
         ${rows || '<div class="empty">还没有搬过任何会话</div>'}`;

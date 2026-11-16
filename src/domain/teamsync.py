@@ -288,6 +288,9 @@ class TeamSyncService:
         self.running = False
         self.last_run_at = ""
         self.last_report: dict[str, Any] = {}
+        # 调度节奏：start_scheduler 写入，summary 透给界面显示“下次回流时间”
+        self.interval_seconds = 0
+        self.next_run_at = 0.0
         self._lock = threading.Lock()
         self._member_slots: dict[str, threading.Semaphore] = {}
         self._slots_lock = threading.Lock()
@@ -513,6 +516,7 @@ class TeamSyncService:
                 "done": sum(1 for row in mine if row["status"] == "done"),
                 "failed": sum(1 for row in mine if row["status"] == "failed"),
                 "last_at": max((row["updated_at"] for row in mine), default=""),
+                "next_run_at": self.next_run_at,
             })
         return {
             "enabled": self.enabled,
@@ -522,6 +526,8 @@ class TeamSyncService:
             "min_idle_seconds": self.min_idle_seconds,
             "queue": self.store.depth(),
             "last_run_at": self.last_run_at,
+            "next_run_at": self.next_run_at,
+            "interval_seconds": self.interval_seconds,
             "last_report": self.last_report,
             "teams": teams,
             "rows": rows[:200],
@@ -533,9 +539,14 @@ def start_scheduler(service: TeamSyncService, interval_seconds: int) -> None:
     if interval_seconds <= 0:
         return
 
+    service.interval_seconds = interval_seconds
+    service.next_run_at = time.time() + 60
+
     def loop() -> None:
         time.sleep(60)
         while True:
+            # 先把“下一轮”的时间点定下来，跑的时候界面也能看到下一轮
+            service.next_run_at = time.time() + interval_seconds
             try:
                 if service.enabled and not service.running:
                     service.run_once()

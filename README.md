@@ -83,10 +83,13 @@ synced_by: ov-memory-console
 团队 key 让所有人用同一个记忆空间，但**团队成员自己的记忆里不会自动多出东西**——
 OpenViking 的 commit 只能写进调用者自己的空间，所以回流是「用成员自己的 key 把团队会话重放一遍」。
 
-- **自动**：控制台每 15 分钟跑一轮（`config.json` 的 `team_sync_interval_seconds`，0 = 关闭），
-  团队详情页的「记忆回流」区块能看到水位与失败原因；
+- **自动**：控制台每 30 分钟跑一轮（`config.json` 的 `team_sync_interval_seconds`，0 = 关闭），
+  团队卡片直接标注**下一次自动回流时间**（如 `下次回流 16:38（约 29 分钟后）`），
+  团队详情页的「记忆回流」区块能看到下次时间、周期、水位与失败原因；
 - **手动**：同一个区块的「立即回流一次」「重置失败记录」；
 - **接口**：`GET /api/team/sync` 看状态，`POST /api/team/sync` `{action: run|pause|resume|reset, team_id?}`。
+
+功能点与待办的状态表见 **[docs/BACKFLOW-CHECKLIST.md](docs/BACKFLOW-CHECKLIST.md)**（每轮讨论后更新）。
 
 实现文件 `src/domain/teamsync.py`，口径与踩坑见 `docs/TEAM-MEMORY-SCHEME.md` 第三章；
 团队级并发与公司服务器部署见 `docs/BACKFLOW-TEAM-ROLLOUT-PLAN.md`。
@@ -97,7 +100,10 @@ OpenViking 的 commit 只能写进调用者自己的空间，所以回流是「�
 - 任务落 `team_sync` 队列，`ThreadPoolExecutor(team_sync_concurrency)` 并发领取，单成员并发受限；
   实测 4 成员 × 5 会话（20 个 commit）在 12 并发下 **359 秒**跑完，重跑一轮 4 秒全部 `current`；
 - 只搬**静默 30 分钟以上**的会话（`team_sync_min_idle_seconds`），避免半截对话被蒸馏；
-- `config.json` 里设了 `console_token` 后，除 `/api/health` 外所有 API 都要带 `X-Console-Token`；
+- `config.json` 里设了 `console_token` 后，除 `/api/health`、`/api/team/join`、`/api/identity/resolve`
+  外所有 API 都要带 `X-Console-Token`；这三个免 token 是刻意的：成员机器上的插件只调后两个，
+  身份由「贴进来的 gateway key 能反查到本账号用户」保证，且都只回名字 / user_id、不回 key 本身，
+  token 因此不必下发给任何人；
   控制台网页第一次 401 会提示输入 token；同事的插件用安装参数写入：
 
 ```powershell

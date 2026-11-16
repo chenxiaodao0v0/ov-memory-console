@@ -381,7 +381,8 @@ class TeamService:
                 self.store.bind_gateway(team.team_id, memory_user, key_id)
                 team = self.store.get(team.team_id) or team
             result = self.add_member(team.team_id, personal_user)
-            joined.append({"team_id": team.team_id, "name": team.name, "added": bool(result.get("added"))})
+            joined.append({"team_id": team.team_id, "name": team.name, "key_id": key_id,
+                           "added": bool(result.get("added"))})
         return {
             "personal_user": personal_user,
             "personal_label": str(personal.get("name") or ""),

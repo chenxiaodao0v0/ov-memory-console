@@ -28,6 +28,12 @@ from src.domain.share import ShareService, ShareStore
 from src.domain.teams import TeamService, TeamStore
 from src.domain.teamsync import TeamSyncService, TeamSyncStore, start_scheduler
 
+# 免 token 的 API：健康检查；以及 /api/team/join —— 插件在同事机器上用这把接口
+# 自助登记回流关系，身份由「贴进来的 gateway key 能反查到本账号用户」保证，
+# 不再另发控制台 token（控制台界面同事本来也用不到）。/api/identity/resolve 同理：
+# 只回 key 的名字与 user_id、不回 key 本身，用来给同事机器上的掩码标签补名字。其余 /api/* 仍要 token。
+TOKEN_FREE_PATHS = frozenset({"/api/health", "/api/team/join", "/api/identity/resolve"})
+
 class ConsoleServer(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -77,7 +83,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         expected = str(getattr(self.server.client.config, "console_token", "") or "")
         if not expected:
             return True
-        if not parsed.path.startswith("/api/") or parsed.path == "/api/health":
+        if not parsed.path.startswith("/api/") or parsed.path in TOKEN_FREE_PATHS:
             return True
         supplied = self.headers.get("X-Console-Token") or (query.get("token") or [""])[0]
         return hmac.compare_digest(str(supplied or ""), expected)
