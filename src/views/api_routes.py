@@ -294,6 +294,15 @@ def route_identity_resolve(client: OVClient, query: dict[str, list[str]],
     return {"items": items}
 
 
+def route_team_key(client: OVClient, query: dict[str, list[str]],
+                   body: dict[str, Any] | None) -> dict[str, Any]:
+    """POST 登记/更新团队 key：{team_id, key}。key 由网关侧生成，控制台只保存与下发。"""
+    payload = body or {}
+    team_id = _require(str(payload.get("team_id") or ""), "team_id")
+    key = _require(str(payload.get("key") or "").strip(), "key")
+    return client.team_service.set_gateway_key(team_id, key)
+
+
 def route_team_sync(client: OVClient, query: dict[str, list[str]],
                     body: dict[str, Any] | None) -> dict[str, Any]:
     """GET 看回流状态；POST 触发/暂停/重置。
@@ -526,6 +535,7 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("POST", "/api/teams"): route_teams,
     ("GET", "/api/team"): route_team_detail,
     ("POST", "/api/team/members"): route_team_members,
+    ("POST", "/api/team/key"): route_team_key,
     ("POST", "/api/team/join"): route_team_join,
     ("POST", "/api/identity/resolve"): route_identity_resolve,
     ("GET", "/api/team/sync"): route_team_sync,

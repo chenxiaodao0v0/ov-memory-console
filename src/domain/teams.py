@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS teams (
   group_id      TEXT NOT NULL,
   created_at    TEXT NOT NULL,
   memory_user   TEXT,
-  gateway_key_id TEXT
+  gateway_key_id TEXT,
+  gateway_key   TEXT
 );
 CREATE TABLE IF NOT EXISTS team_members (
   team_id  TEXT NOT NULL,
@@ -82,6 +83,7 @@ class Team:
     created_at: str
     memory_user: str = ""
     gateway_key_id: str = ""
+    gateway_key: str = ""
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> "Team":
@@ -95,7 +97,7 @@ class TeamStore:
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
             columns = {row["name"] for row in conn.execute("PRAGMA table_info(teams)")}
-            for column in ("memory_user", "gateway_key_id"):
+            for column in ("memory_user", "gateway_key_id", "gateway_key"):
                 if column not in columns:
                     conn.execute(f"ALTER TABLE teams ADD COLUMN {column} TEXT")
 
@@ -107,10 +109,10 @@ class TeamStore:
     def insert(self, team: Team) -> Team:
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO teams (team_id, name, slug, owner_user_id, group_id, created_at, memory_user, gateway_key_id) "
-                "VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO teams (team_id, name, slug, owner_user_id, group_id, created_at, "
+                "memory_user, gateway_key_id, gateway_key) VALUES (?,?,?,?,?,?,?,?,?)",
                 (team.team_id, team.name, team.slug, team.owner_user_id, team.group_id, team.created_at,
-                 team.memory_user, team.gateway_key_id),
+                 team.memory_user, team.gateway_key_id, team.gateway_key),
             )
         return team
 
@@ -162,12 +164,17 @@ class TeamStore:
             row = conn.execute("SELECT * FROM teams WHERE gateway_key_id = ?", (key_id,)).fetchone()
         return Team.from_row(row) if row else None
 
-    def bind_gateway(self, team_id: str, memory_user: str, key_id: str) -> None:
+    def bind_gateway(self, team_id: str, memory_user: str, key_id: str,
+                     gateway_key: str = "") -> None:
         with self._connect() as conn:
-            conn.execute(
-                "UPDATE teams SET memory_user = ?, gateway_key_id = ? WHERE team_id = ?",
-                (memory_user, key_id, team_id),
-            )
+            if gateway_key:
+                conn.execute(
+                    "UPDATE teams SET memory_user = ?, gateway_key_id = ?, gateway_key = ? "
+                    "WHERE team_id = ?", (memory_user, key_id, gateway_key, team_id))
+            else:
+                conn.execute(
+                    "UPDATE teams SET memory_user = ?, gateway_key_id = ? WHERE team_id = ?",
+                    (memory_user, key_id, team_id))
 
     def teams_of_user(self, user_id: str) -> list[Team]:
         with self._connect() as conn:
@@ -290,6 +297,7 @@ class TeamService:
             owner_user_id=owner_user_id, group_id=group_id, created_at=utc_now(),
             memory_user=(identity or {}).get("user_id", ""),
             gateway_key_id=(identity or {}).get("key_id", ""),
+            gateway_key=(str(gateway_key).strip() if identity else ""),
         )
 
         # 1) 建组 + 加成员（管理面，root key）
@@ -459,9 +467,14 @@ class TeamService:
     def detail(self, team_id: str) -> dict[str, Any]:
         team = self._require(team_id)
         team_uri = self.team_uri(team.slug)
+        item = self._team_dict(team)
+        # 完整 key 只在这里给：管理员要复制下发，列表页不返回
+        item["gateway_key"] = team.gateway_key or ""
+        # 团队代号是「团队记忆空间的主人」，不能混进人类成员列表
+        people = [m for m in self.store.members(team_id) if m["user_id"] != team.memory_user]
         return {
-            "team": self._team_dict(team),
-            "members": self.store.members(team_id),
+            "team": item,
+            "members": people,
             "team_uri": team_uri,
             "acl": self.acl_snapshot(team),
         }
@@ -488,6 +501,28 @@ class TeamService:
                 "inherited": report.get("inherited_entries") or [],
             })
         return {"rows": rows}
+
+    def set_gateway_key(self, team_id: str, key: str) -> dict[str, Any]:
+        """登记团队 key：网关侧生成，控制台只负责保存与下发。
+
+        key 决定「团队代号」（它在 OpenViking 里是哪个用户）以及团队记忆空间，
+        换了 key 等于换团队空间，成员必须拿新 key 重新加入。
+        """
+        team = self._require(team_id)
+        key = str(key or "").strip()
+        if not key:
+            raise OVError(HTTP_BAD_REQUEST, "团队 key 不能为空")
+        identity = self.gateway_identity(key)
+        if identity is None:
+            raise OVError(HTTP_BAD_REQUEST, "这把 key 不在当前网关里，确认是从网关管理页复制的")
+        memory_user = str(identity.get("user_id") or "")
+        key_id = str(identity.get("key_id") or "")
+        if memory_user != team.memory_user and any(t.memory_user == memory_user
+                                                  for t in self.store.list() if t.team_id != team_id):
+            raise OVError(409, f"这把 key 已经属于另一个团队（团队代号 {memory_user}）")
+        self.store.bind_gateway(team.team_id, memory_user, key_id, key)
+        return {"ok": True, "team_code": memory_user, "gateway_key_masked":
+                f"{key[:9]}…{key[-6:]}" if len(key) > 18 else ""}
 
     def target_uri_for(self, team_id: str, owner_user_id: str, category: str, slug: str) -> str:
         """共享到团队时的落点：team-memory/<team>/<owner>/<category>/<name>.md
@@ -530,8 +565,14 @@ class TeamService:
 
     @staticmethod
     def _team_dict(team: Team) -> dict[str, Any]:
+        key = team.gateway_key or ""
         return {
             "team_id": team.team_id, "name": team.name, "slug": team.slug,
             "owner_user_id": team.owner_user_id, "group_id": team.group_id,
             "created_at": team.created_at,
+            # team_code 是 OpenViking 里的团队用户（旧字段名 memory_user），
+            # 面板上叫「团队代号」，它是记忆空间的主人，不是成员也不是负责人
+            "team_code": team.memory_user or "",
+            "gateway_key_masked": (f"{key[:9]}…{key[-6:]}" if len(key) > 18 else ""),
+            "has_gateway_key": bool(key),
         }

@@ -82,6 +82,7 @@ async function renderTeamsPage() {
     const cards = (teamState.teams || []).map((t) => `
         <div class="team-card${teamState.current && teamState.current.team_id === t.team_id ? " is-current" : ""}">
             <div class="team-name">${esc(t.name)}</div>
+            <div class="row-sub">团队代号 ${esc(t.team_code || "未绑定")} · 管理员 ${esc(t.owner_user_id)}</div>
             <div class="team-stats">
                 <span>${t.member_count} 位成员</span>
                 <span>下次回流 ${nextRunText(nextByTeam.get(t.team_id), syncEnabled)}</span>
@@ -128,11 +129,15 @@ async function openTeamDetail(teamId) {
 
 function teamDetailHtml() {
     const d = teamState.detail;
+    const team = d.team;
+    const code = team.team_code || "";
+    const masked = team.gateway_key_masked || "";
+    const hasKey = Boolean(team.has_gateway_key);
     const memberRows = (d.members || []).map((m) => `
         <div class="row">
             <div class="row-main">
                 <div class="row-title">${esc(m.user_id)}
-                    <span class="badge ${m.role === "owner" ? "ok" : "mute"}">${esc(m.role)}</span>
+                    <span class="badge ${m.role === "owner" ? "ok" : "mute"}">${m.role === "owner" ? "管理员" : "成员"}</span>
                 </div>
             </div>
             <div class="row-actions">
@@ -142,21 +147,40 @@ function teamDetailHtml() {
     const shares = d.shares || [];
     return `<div class="panel">
         <div class="panel-head">
-            <span class="panel-title">${esc(d.team.name)} 详情</span>
+            <span class="panel-title">${esc(team.name)}</span>
             <div class="row-actions">
-                <button class="btn btn-sm" data-enter="${esc(d.team.team_id)}">进入空间</button>
+                <button class="btn btn-sm" data-enter="${esc(team.team_id)}">进入空间</button>
                 <button class="btn btn-sm btn-danger" id="deleteTeamBtn">删除团队</button>
             </div>
         </div>
-        <div class="row-sub">目录 ${esc(d.team_uri)} · group ${esc(d.team.group_id)}</div>
-        <div class="panel-note">隔离模型：团队目录组员只读，每人子目录只有本人可写。外部成员完全不可见。</div>
+        <div class="team-meta">
+            <span class="chip">团队代号 <b>${esc(code || "未绑定")}</b></span>
+            <span class="chip">管理员 <b>${esc(team.owner_user_id)}</b></span>
+            <span class="chip">${(d.members || []).length} 位成员</span>
+        </div>
+        <div class="hint">团队 = 用户组名字 + 团队代号（OpenViking 用户 ${esc(code || "—")}，团队记忆空间的主人）+ 团队 key（成员凭它加入）。</div>
+
+        <div class="panel-title" style="margin-top:14px">团队 key（发给成员，让他们在小药丸里粘贴）</div>
+        <div class="key-box">
+            ${hasKey
+                ? `<code id="teamKeyText" data-full="${esc(team.gateway_key || "")}">${esc(masked)}</code>
+                   <button class="btn btn-sm" id="revealKeyBtn">显示</button>
+                   <button class="btn btn-sm btn-primary" id="copyKeyBtn">复制</button>`
+                : '<span class="hint">还没有登记团队 key</span>'}
+            <button class="btn btn-sm" id="setKeyBtn">${hasKey ? "更换" : "登记"}团队 key</button>
+        </div>
+        <div class="adv-add" id="setKeyForm" hidden>
+            <input type="text" id="teamKeyInput" placeholder="粘贴网关里给这个团队生成的 ovgw_ 开头的 key" autocomplete="off">
+            <button class="btn btn-sm btn-primary" id="saveKeyBtn">保存</button>
+        </div>
+        <div class="panel-note">成员加入：DSH 小药丸 →「添加团队 key」→ 粘贴这把 key，插件会自动登记并开启回流，<b>不需要</b>在这里手动加人。</div>
+
+        <div class="panel-title" style="margin-top:14px">记忆空间</div>
+        <div class="row-sub">${esc(d.team_uri)} · group ${esc(team.group_id)}</div>
+        <div class="panel-note">团队目录组员只读，每人子目录只有本人可写；外部成员完全不可见。团队代号 ${esc(code || "—")} 的空间就是团队记忆本体。</div>
 
         <div class="panel-title" style="margin-top:14px">成员（${(d.members || []).length}）</div>
-        <div>${memberRows || '<div class="empty">暂无成员</div>'}</div>
-        <div class="adv-add">
-            <select id="addMemberSel"><option value="">加载中…</option></select>
-            <button class="btn btn-sm" id="addMemberBtn">加入团队</button>
-        </div>
+        <div>${memberRows || '<div class="empty">还没有成员，把上面的团队 key 发给他们即可</div>'}</div>
 
         <div class="panel-title" style="margin-top:14px">团队内共享（${shares.length}）</div>
         <div class="hint">切到「共享清单」页可按分类查看与撤销。</div>
@@ -167,7 +191,7 @@ function teamDetailHtml() {
             <button class="btn btn-sm" id="syncNowBtn">立即回流一次</button>
             <button class="btn btn-sm" id="syncResetBtn">重置失败记录</button>
         </div>
-        <div class="hint">每 15 分钟自动跑一轮：读团队空间会话（live + 全部 archive），只搬上次水位之后的消息，用成员自己的 key 重放后立刻 commit。</div>
+        <div class="hint">自动把团队代号空间里的会话，按成员各自的水位增量重放进成员自己的记忆空间。</div>
     </div>`;
 }
 
@@ -178,9 +202,26 @@ function bindTeamDetail() {
     });
     const delBtn = el("deleteTeamBtn");
     if (delBtn) delBtn.onclick = deleteCurrentTeam;
-    const addBtn = el("addMemberBtn");
-    if (addBtn) addBtn.onclick = addTeamMember;
-    if (teamState.detail) fillMemberSelect();
+    const reveal = el("revealKeyBtn");
+    if (reveal) reveal.onclick = () => {
+        const code = el("teamKeyText");
+        const shown = code.textContent !== code.dataset.full;
+        code.textContent = shown ? code.dataset.full : code.dataset.full.slice(0, 9) + "…" + code.dataset.full.slice(-6);
+        reveal.textContent = shown ? "隐藏" : "显示";
+    };
+    const copy = el("copyKeyBtn");
+    if (copy) copy.onclick = async () => {
+        const full = el("teamKeyText").dataset.full || "";
+        if (await copyText(full)) {
+            setStatus("团队 key 已复制，发给成员即可", "ok");
+        } else {
+            setStatus("复制被浏览器拦了，请点「显示」后手动选中复制", "warn");
+        }
+    };
+    const setKey = el("setKeyBtn");
+    if (setKey) setKey.onclick = () => { el("setKeyForm").hidden = false; el("teamKeyInput").focus(); };
+    const saveKey = el("saveKeyBtn");
+    if (saveKey) saveKey.onclick = saveTeamKey;
 
     const syncBtn = el("syncNowBtn");
     if (syncBtn) syncBtn.onclick = () => runTeamSync(true);
@@ -189,35 +230,42 @@ function bindTeamDetail() {
     if (teamState.detail) refreshSyncBox().catch(() => {});
 }
 
-async function fillMemberSelect() {
-    const sel = el("addMemberSel");
-    if (!sel || !teamState.detail) return;
+/** 复制文本：局域网 http 下 navigator.clipboard 不可用，退回 execCommand。 */
+async function copyText(text) {
+    if (!text) return false;
     try {
-        const users = await api("/api/users");
-        const existing = new Set((teamState.detail.members || []).map((m) => m.user_id));
-        const candidates = (users.users || []).filter((u) => !existing.has(u.user_id));
-        sel.innerHTML = candidates.length
-            ? candidates.map((u) => `<option value="${esc(u.user_id)}">${esc(u.user_id)}</option>`).join("")
-            : '<option value="">（没有可加入的成员）</option>';
-    } catch (error) {
-        sel.innerHTML = '<option value="">加载失败</option>';
-    }
+        if (navigator.clipboard) { await navigator.clipboard.writeText(text); return true; }
+    } catch { /* 落到下面 */ }
+    try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        return ok;
+    } catch { return false; }
 }
 
-async function addTeamMember() {
-    const userId = el("addMemberSel").value;
-    if (!userId || !teamState.detail) return;
-    setStatus(`正在把 ${userId} 加入团队…`);
+async function saveTeamKey() {
+    const input = el("teamKeyInput");
+    const key = (input.value || "").trim();
+    if (!key) { setStatus("先粘贴团队 key", "warn"); input.focus(); return; }
+    const btn = el("saveKeyBtn");
+    btn.disabled = true;
     try {
-        await api("/api/team/members", {
+        const data = await api("/api/team/key", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ team_id: teamState.detail.team.team_id, user_id: userId, action: "add" }),
+            body: JSON.stringify({ team_id: teamState.detail.team.team_id, key }),
         });
-        setStatus(`${userId} 已加入团队`, "ok");
+        setStatus(`团队 key 已登记（团队代号 ${data.team_code}）`, "ok");
         await openTeamDetail(teamState.detail.team.team_id);
     } catch (error) {
-        setStatus(`加入失败：${error.message}`, "err");
+        setStatus(`登记失败：${error.message}`, "err");
+        btn.disabled = false;
     }
 }
 
@@ -280,17 +328,21 @@ async function openCreateTeam() {
             <span class="hint">账号权限：${acl.enabled ? "已启用" : "未启用（团队隔离需要它）"}</span>
         </div>
         <div class="field">
-            <span class="field-label">团队名</span>
+            <span class="field-label">团队名（用户组名）</span>
             <div class="field-control"><input type="text" id="newTeamName" placeholder="例：研发团队" autocomplete="off"></div>
         </div>
         <div class="field">
-            <span class="field-label">负责人</span>
+            <span class="field-label">管理员（人类负责人）</span>
             <div class="field-control"><select id="newTeamOwner">
-                ${users.map((u) => `<option value="${esc(u.user_id)}">${esc(u.user_id)}${u.role === "admin" ? "（管理员）" : ""}</option>`).join("")}
+                ${users.map((u) => `<option value="${esc(u.user_id)}"${u.role === "admin" ? " selected" : ""}>${esc(u.user_id)}${u.role === "admin" ? "（管理员）" : ""}</option>`).join("")}
             </select></div>
         </div>
         <div class="field">
-            <span class="field-label">成员</span>
+            <span class="field-label">团队 key（可选）</span>
+            <div class="field-control"><input type="text" id="newTeamKey" placeholder="ovgw_… 粘进来就自动认下团队代号" autocomplete="off"></div>
+        </div>
+        <div class="field">
+            <span class="field-label">首批成员（可选）</span>
             <div class="field-control">
                 <div class="member-picker" id="memberPicker">
                     ${users.map((u) => `<label class="member-item"><input type="checkbox" value="${esc(u.user_id)}"> ${esc(u.user_id)}</label>`).join("")}
@@ -322,6 +374,7 @@ async function createTeam() {
     const owner = el("newTeamOwner").value;
     if (!name) { setPickerStatus("请填写团队名", true); el("newTeamName").focus(); return; }
     const members = Array.from(el("memberPicker").querySelectorAll("input:checked")).map((i) => i.value);
+    const gateway_key = (el("newTeamKey").value || "").trim();
     setPickerStatus("", false);
     const button = el("createTeamBtn");
     button.disabled = true;
@@ -330,7 +383,7 @@ async function createTeam() {
         const data = await api("/api/teams", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name, owner, members }),
+            body: JSON.stringify({ name, owner, members, gateway_key }),
         });
         await loadTeams();
         stopProgress(true);
