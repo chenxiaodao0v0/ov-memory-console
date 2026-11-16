@@ -54,8 +54,27 @@ function setPickerStatus(text, isError) {
     node.className = isError ? "err" : "ok";
 }
 
+const TOKEN_KEY = "ov-console-token";
+
+function consoleToken() {
+    return localStorage.getItem(TOKEN_KEY) || "";
+}
+
 async function api(path, options) {
-    const response = await fetch(path, options);
+    const opts = { ...(options || {}) };
+    opts.headers = { ...(opts.headers || {}) };
+    const token = consoleToken();
+    if (token) opts.headers["X-Console-Token"] = token;
+    let response = await fetch(path, opts);
+    if (response.status === 401) {
+        // 控制台启用了 token：问一次，存本地，再重试
+        const typed = window.prompt("控制台 token（找团队管理员要）：", token);
+        if (typed && typed.trim()) {
+            localStorage.setItem(TOKEN_KEY, typed.trim());
+            opts.headers["X-Console-Token"] = typed.trim();
+            response = await fetch(path, opts);
+        }
+    }
     const payload = await response.json().catch(() => ({ error: "响应不是 JSON" }));
     if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
     return payload;

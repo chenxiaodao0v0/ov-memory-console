@@ -8,7 +8,7 @@
 ```powershell
 # 本地（端口 8765）
 $env:OV_LOCAL_ROOT_KEY = "<本地 root key，向项目负责人索取>"
-.\start.local.ps1
+.\scripts\start.local.ps1
 
 # 公司（端口 8766）
 $env:OV_COMPANY_ROOT_KEY = "<公司 root key>"
@@ -139,8 +139,8 @@ test2 团队  16 条
 
 ## 九、后端提醒
 
-- `ovclient.py` **698 行**，再改必须先拆（建议把 reindex/ACL 挪到 `ovacl.py`）
-- `share.py` 609 行，`app.py` 524 行，`teams.py` 401 行
+- `src/core/ovclient.py` **580 行**，再改先评估拆分（ACL 已在 `aclops.py`）
+- `src/domain/share.py` 607 行、`src/domain/distill.py` 571 行，其余均 < 500 行
 - ACL 改动会自动异步 reindex（约 1 分钟生效）
 - 共享清单接口会自动补登记未同步副本（`autofix` 字段回报结果）
 

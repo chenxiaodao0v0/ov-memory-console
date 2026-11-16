@@ -19,5 +19,6 @@
     "retry_delay_seconds": 0.8,
     "tls_verify": true,
     "share_readonly": false,
-    "audit_log": "audit.log"
+    "audit_log": "data/audit.log",
+    "share_db": "data/shares.db"
 }

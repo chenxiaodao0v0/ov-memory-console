@@ -120,3 +120,8 @@
     font-variant-numeric: tabular-nums;
 }
 
+
+/* 团队记忆回流面板 */
+.sync-box { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.sync-box .row { padding: 6px 8px; border-radius: 8px; background: rgba(127,127,127,.06); }
+.sync-box .badge { margin-left: 6px; }

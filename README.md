@@ -78,6 +78,56 @@ synced_by: ov-memory-console
 ---
 ```
 
+## 团队记忆回流（团队 → 个人）
+
+团队 key 让所有人用同一个记忆空间，但**团队成员自己的记忆里不会自动多出东西**——
+OpenViking 的 commit 只能写进调用者自己的空间，所以回流是「用成员自己的 key 把团队会话重放一遍」。
+
+- **自动**：控制台每 15 分钟跑一轮（`config.json` 的 `team_sync_interval_seconds`，0 = 关闭），
+  团队详情页的「记忆回流」区块能看到水位与失败原因；
+- **手动**：同一个区块的「立即回流一次」「重置失败记录」；
+- **接口**：`GET /api/team/sync` 看状态，`POST /api/team/sync` `{action: run|pause|resume|reset, team_id?}`。
+
+实现文件 `src/domain/teamsync.py`，口径与踩坑见 `docs/TEAM-MEMORY-SCHEME.md` 第三章；
+团队级并发与公司服务器部署见 `docs/BACKFLOW-TEAM-ROLLOUT-PLAN.md`。
+
+### 并发与鉴权（v0.19+）
+
+- 时序图：[`docs/BACKFLOW-SEQUENCE.svg`](docs/BACKFLOW-SEQUENCE.svg)（由 `docs/diagrams/gen_backflow_sequence.py` 生成）；
+- 任务落 `team_sync` 队列，`ThreadPoolExecutor(team_sync_concurrency)` 并发领取，单成员并发受限；
+  实测 4 成员 × 5 会话（20 个 commit）在 12 并发下 **359 秒**跑完，重跑一轮 4 秒全部 `current`；
+- 只搬**静默 30 分钟以上**的会话（`team_sync_min_idle_seconds`），避免半截对话被蒸馏；
+- `config.json` 里设了 `console_token` 后，除 `/api/health` 外所有 API 都要带 `X-Console-Token`；
+  控制台网页第一次 401 会提示输入 token；同事的插件用安装参数写入：
+
+```powershell
+node scripts/install.mjs --profile "<profile 目录>" `
+  --sync-url "http://<本机 LAN IP>:8765" --sync-token "<console_token>"
+```
+
+可调项：`team_sync_interval_seconds`（默认 1800）、`team_sync_concurrency`（12）、
+`team_sync_member_concurrency`（2）、`team_sync_max_sessions`（30）、
+`team_sync_max_messages`（400）、`team_sync_lease_seconds`（600）。
+
+压测：`python scripts/loadtest_sync.py --members bob,Baogen_Zhang`（自动建临时团队、跑两轮、清理现场）。
+
+## 代码结构
+
+```
+app.py                入口：装配 + HTTP 服务 + token 校验（185 行）
+src/paths.py          运行时路径唯一来源（ROOT/DATA/WEB/BACKUPS）
+src/core/             平台访问层：ovclient、aclops、linkfix、snapshot、replacement
+src/domain/           业务层：share、teams、teamsync、distill、compose、transfer…
+src/views/            路由层：route_*(client, query, body) → dict
+src/tools/            版本索引校验
+web/                  前端（无构建，纯 HTML+JS）
+scripts/              启动/停止/重启/发布脚本 + 并发压测
+data/                 运行期数据：shares*.db、transfers.db、*.log、backups/、conflicts/
+docs/                 方案、部署、代码地图、时序图
+```
+
+完整模块职责、四条数据流、建议的阅读顺序见 **[docs/CODE-MAP.md](docs/CODE-MAP.md)**。
+
 ## 接口
 
 | 方法 | 路径 | 说明 |
@@ -119,7 +169,7 @@ synced_by: ov-memory-console
 git log --oneline          # 看历史
 git tag                    # 看发布点
 
-.\release.ps1 0.2.1 "修复 xxx"   # 升版本 + 提交 + 打 tag
+.\scripts\release.ps1 0.2.1 "修复 xxx"   # 升版本 + 提交 + 打 tag
 ```
 
 版本规则：主版本 = 破坏性变更（接口/表结构），次版本 = 新增功能，修订号 = 修复与微调。

@@ -1,497 +1,32 @@
-"""OpenViking 共享记忆控制台 —— 本地 HTTP 服务。
+"""OpenViking 共享记忆控制台 —— 本地 HTTP 服务与进程装配。
 
-只监听本机，root key 与各用户 key 始终留在服务端进程内，浏览器拿不到任何密钥。
+只监听本机（或指定网卡），root key 与各用户 key 始终留在服务端进程内，浏览器拿不到任何密钥。
+路由函数在 `api_routes.py`。
 """
 
 from __future__ import annotations
 
+import hmac
 import json
-import subprocess
+import logging
 import threading
 import time
 import urllib.parse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
-
-from ovclient import OVClient, OVError, audit, load_config, tail_audit
-from linkfix import scan as scan_links
-from memviews import (route_link_repair, route_link_scan,
-                      route_memories)
-from aclviews import clear_boards_cache, route_acl_boards
-from arbitration import (route_arbitration_decide, route_arbitration_detail,
-                          route_arbitration_list, route_arbitration_stats)
-from divergence import route_divergence, route_divergence_known
-from jobviews import (route_job_active, route_job_get, route_job_recent,
-                      route_job_start)
-from shareviews import (route_conflict_check, route_conflict_list,
-                        route_conflict_record, route_shares)
-from transferviews import (route_transfer_history, route_transfer_preview,
-                           route_transfer_sessions, route_transfer_start)
-from composeviews import (route_compose_cases, route_compose_preview,
-                        route_compose_publish, route_compose_published, route_compose_start,
-                        route_compose_revoke)
-from distill import (reconcile_pending, route_distill, route_distill_history, route_distill_outputs,
-                     route_distill_publish,
-                     route_distill_preview, route_distill_status)
-from distill_store import DistillStore
-from share import ShareService, ShareStore
-from teams import TeamService, TeamStore
-
-BASE_DIR = Path(__file__).resolve().parent
-VERSION_FILE = BASE_DIR / "VERSION"
-
-
-def read_version() -> dict[str, str]:
-    """读取控制台版本：VERSION 文件 + git 短哈希 + 启动时间。
-
-    版本号是唯一的发布标识；commit 用于把界面上的版本对应到具体代码。
-    """
-    try:
-        version = VERSION_FILE.read_text(encoding="utf-8").strip() or "0.0.0"
-    except OSError:
-        version = "0.0.0"
-    commit = ""
-    try:
-        out = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=BASE_DIR, capture_output=True, text=True, timeout=3,
-        )
-        if out.returncode == 0:
-            commit = out.stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        commit = ""
-    return {"version": version, "commit": commit, "started_at": STARTED_AT}
-
-
-STARTED_AT = datetime.now().astimezone().isoformat(timespec="seconds")
-WEB_DIR = BASE_DIR / "web"
-AUDIT_TAIL_DEFAULT = 50
-AUDIT_TAIL_MAX = 500
-HTTP_OK = 200
-HTTP_BAD_REQUEST = 400
-HTTP_NOT_FOUND = 404
-HTTP_SERVER_ERROR = 500
-HTTP_BAD_GATEWAY = 502
-# 默认只列 case：case 是父，experience 通过 links 挂在它下面
-DEFAULT_LIST_CATEGORY = "cases"
-ALL_CATEGORIES = "all"
-STATIC_TYPES = {
-    ".css": "text/css; charset=utf-8",
-    ".js": "application/javascript; charset=utf-8",
-}
-
-
-def _param(query: dict[str, list[str]], name: str) -> str:
-    values = query.get(name) or []
-    return values[0].strip() if values else ""
-
-
-def _require(value: str, name: str) -> str:
-    if not value:
-        raise OVError(HTTP_BAD_REQUEST, f"缺少参数 {name}")
-    return value
-
-
-def route_health(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    _, admin_user = client.admin_key()
-    version_info = read_version()
-    return {
-        "ok": True,
-        "version": version_info["version"],
-        "commit": version_info["commit"],
-        "server": client.config.server_url,
-        "account": client.resolve_account(),
-        "admin_user": admin_user,
-        "publish_root": client.config.publish_root,
-        "share_root": client.config.share_root,
-        "categories": list(client.config.categories),
-        "acl_enabled": client.acl_enabled(),
-        "share_readonly": client.config.share_readonly,
-    }
-
-
-def route_users(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    return {"users": client.users()}
-
-
-def route_groups(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    """供 ACL 面板选择 group principal。"""
-    return {"groups": client.list_groups()}
-
-
-def _match_share_filter(scopes: list[dict[str, Any]], wanted: str) -> bool:
-    """共享状态筛选：private / global / team / shared。"""
-    if wanted == "private":
-        return not scopes
-    if wanted == "shared":
-        return bool(scopes)
-    if wanted == "global":
-        return any(s["kind"] == "all" for s in scopes)
-    if wanted == "team":
-        return any(s["kind"] == "team" for s in scopes)
-    return True
-
-
-def route_content(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    user = _require(_param(query, "user"), "user")
-    uri = _require(_param(query, "uri"), "uri")
-    content = client.read_content(user, uri)
-    audit(client.config.audit_log, {"action": "read_content", "user": user, "uri": uri})
-    return {"user": user, "uri": uri, "content": content}
-
-
-def route_publish(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    payload = body or {}
-    user = _require(str(payload.get("user") or ""), "user")
-    uris = [str(item) for item in (payload.get("uris") or []) if str(item).strip()]
-    if not uris:
-        raise OVError(HTTP_BAD_REQUEST, "缺少 uris")
-    target = str(payload.get("target") or "").strip() or None
-    outcome = client.publish(user, uris, target)
-    audit(
-        client.config.audit_log,
-        {
-            "action": "publish",
-            "user": user,
-            "target_root": outcome["target_root"],
-            "requested": len(uris),
-            "succeeded": sum(1 for item in outcome["results"] if item.get("ok")),
-        },
-    )
-    return outcome
-
-
-def route_share_acl(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    target = str((body or {}).get("target") or "").strip() or None
-    outcome = client.tighten_share_acl(target)
-    audit(client.config.audit_log, {"action": "tighten_share_acl", "target_root": outcome["target_root"], "ok": not outcome["acl_warning"]})
-    return outcome
-
-
-def route_share(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    payload = body or {}
-    user = _require(str(payload.get("user") or ""), "user")
-    uris = [str(item) for item in (payload.get("uris") or []) if str(item).strip()]
-    if not uris:
-        raise OVError(HTTP_BAD_REQUEST, "缺少 uris")
-    policy = str(payload.get("policy") or "follow")
-    with_linked = payload.get("with_linked")
-    with_linked = True if with_linked is None else bool(with_linked)
-    team_id = str(payload.get("team_id") or "").strip() or None
-    return client.share_service.share(user, uris, policy, with_linked, team_id)
-
-
-def route_share_revoke(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    share_id = _require(str((body or {}).get("share_id") or _param(query, "share_id")), "share_id")
-    record = client.share_service.store.get(share_id)
-    if record is None:
-        raise OVError(HTTP_NOT_FOUND, f"共享不存在: {share_id}")
-    # 控制台是管理员工具：以 owner 本人身份撤销（用自己的 key），并额外留痕是谁操作的
-    result = client.share_service.revoke(share_id, record.owner_user_id)
-    client.share_service.store.audit("console", "revoke_on_behalf", share_id, True, {"owner": record.owner_user_id})
-    return result
-
-
-def route_share_content(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    """读取某条共享的副本正文（供清单里「查看」用）。"""
-    share_id = _require(_param(query, "share_id"), "share_id")
-    record = client.share_service.store.get(share_id)
-    if record is None:
-        raise OVError(HTTP_NOT_FOUND, f"共享不存在: {share_id}")
-    if record.status == "revoked":
-        return {**record.to_dict(), "content": None, "note": "已撤销，副本已删除"}
-    key = client.user_key(record.owner_user_id)
-    content = client.read_uri(key, record.share_uri)
-    return {**record.to_dict(), "content": content}
-
-
-def route_resync(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    payload = body or {}
-    share_id = str(payload.get("share_id") or "").strip() or None
-    dry_run = payload.get("dry_run")
-    dry_run = True if dry_run is None else bool(dry_run)
-    return client.share_service.resync(share_id, dry_run)
-
-
-def route_teams(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    """GET 列团队；POST 建团队。"""
-    if body is None:
-        user_id = _param(query, "user") or None
-        return {"teams": client.team_service.list_teams(user_id)}
-    name = _require(str(body.get("name") or ""), "name")
-    owner = _require(str(body.get("owner") or body.get("owner_user_id") or ""), "owner")
-    members = [str(m) for m in (body.get("members") or []) if str(m).strip()]
-    clear_boards_cache()   # ACL/团队变了，板块快照作废
-    return client.team_service.create(name, owner, members)
-
-
-def route_team_detail(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    team_id = _require(_param(query, "team_id") or str((body or {}).get("team_id") or ""), "team_id")
-    detail = client.team_service.detail(team_id)
-    shares = client.share_service.list_shares(None, False, None)
-    detail["shares"] = [s for s in shares if s.get("team_id") == team_id]
-    return detail
-
-
-def route_team_members(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    """POST 加成员；body.action=remove 移成员。"""
-    payload = body or {}
-    team_id = _require(str(payload.get("team_id") or ""), "team_id")
-    user_id = _require(str(payload.get("user_id") or ""), "user_id")
-    action = str(payload.get("action") or "add")
-    if action == "remove":
-        return client.team_service.remove_member(team_id, user_id)
-    clear_boards_cache()   # ACL/团队变了，板块快照作废
-    return client.team_service.add_member(team_id, user_id)
-
-
-def route_team_delete(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    """删除团队：清目录 + 删组 + 清账本。"""
-    payload = body or {}
-    team_id = _require(str(payload.get("team_id") or ""), "team_id")
-    result = client.team_service.delete_team(team_id)
-    audit(client.config.audit_log, {"action": "delete_team", **result.get("team", {})})
-    clear_boards_cache()   # ACL/团队变了，板块快照作废
-    return result
-
-
-def route_acl_account(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    """GET 查账号 ACL 开关；POST body {enabled: bool} 开关它。"""
-    if body is None:
-        return {"account": client.resolve_account(), "enabled": client.acl_enabled()}
-    if "enabled" not in body:
-        raise OVError(HTTP_BAD_REQUEST, "缺少 enabled")
-    enabled = client.set_account_acl(bool(body.get("enabled")))
-    audit(client.config.audit_log, {"action": "set_account_acl", "enabled": enabled})
-    return {"account": client.resolve_account(), "enabled": enabled}
-
-
-def route_acl_get(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    """读某个 URI 的 ACL 报告。"""
-    uri = _require(_param(query, "uri"), "uri")
-    admin_key, admin_user = client.admin_key()
-    report = client.get_acl(admin_key, uri)
-    return {"uri": uri, "via": admin_user, "report": report}
-
-
-def route_acl_set(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    """设置某个 URI 的 ACL。body {uri, acl_mode?, entries?, reindex?}。
-
-    ACL 改完后自动异步重建索引：否则「直读已拒绝」但「搜索仍能命中」。
-    """
-    payload = body or {}
-    uri = _require(str(payload.get("uri") or ""), "uri")
-    entries = payload.get("entries")
-    acl_mode = str(payload.get("acl_mode") or ("restricted" if entries is not None else "inherit"))
-    admin_key, admin_user = client.admin_key()
-    result = client.set_acl(admin_key, uri, entries or [], acl_mode)
-
-    reindex_info: dict[str, Any] = {"triggered": False}
-    if payload.get("reindex", True) is not False and not _is_acl_root(uri):
-        try:
-            accepted = client.reindex(admin_key, uri, mode="semantic_and_vectors", wait=False)
-            reindex_info = {
-                "triggered": True,
-                "status": accepted.get("status"),
-                "task_id": accepted.get("task_id"),
-                "note": "索引在后台重建，约 1 分钟内生效",
-            }
-        except OVError as exc:
-            reindex_info = {"triggered": False, "error": exc.message}
-
-    audit(
-        client.config.audit_log,
-        {"action": "set_acl", "uri": uri, "acl_mode": acl_mode, "via": admin_user,
-         "entries": len(entries or []), "reindex": reindex_info.get("triggered")},
-    )
-    clear_boards_cache()   # ACL/团队变了，板块快照作废
-    return {"uri": uri, "report": result, "reindex": reindex_info}
-
-
-def _is_acl_root(uri: str) -> bool:
-    return str(uri or "").rstrip("/") == "viking://resources"
-
-
-def route_share_orphans(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    """GET 列出磁盘上有、登记表里没有的副本。
-
-    POST body {uri} 补登记单个；body {all: true} 批量补登记全部。
-    """
-    if body is None:
-        return client.share_service.scan_orphans()
-    if body.get("all"):
-        result = client.share_service.adopt_orphans(bool(body.get("dry_run")))
-        audit(client.config.audit_log,
-              {"action": "adopt_orphans", "total": result["total"], "ok": result["ok"]})
-        return result
-    uri = _require(str(body.get("uri") or ""), "uri")
-    return {"adopted": client.share_service.adopt_orphan(uri)}
-
-
-def route_acl_prepare(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    """准备控制台所需的公共目录（幂等）：建 team-memory 与 share 并设全员只读。
-
-    新环境（公司实例）首次使用时这两个目录都不存在，权限页会显示为待创建；
-    点一下按钮即可建好，之后建团队就不会因为缺目录而失败。
-    """
-    admin_key, admin_user = client.admin_key()
-    client.team_service._ensure_workspace(admin_key)
-    audit(client.config.audit_log, {"action": "prepare_workspace", "via": admin_user})
-    share_root = client.config.share_root.rstrip("/")
-    team_root = share_root.rsplit("/", 1)[0] + "/team-memory"
-    clear_boards_cache()   # ACL/团队变了，板块快照作废
-    return {"ok": True, "created": [team_root, share_root]}
-
-
-def route_preflight(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    """环境自检：换到新环境（如公司实例）后先跑一次，确认控制台需要的条件都满足。
-
-    只读检查，不创建任何目录。
-    """
-    checks: list[dict[str, Any]] = []
-
-    def add(name: str, ok: bool, detail: str = "", fatal: bool = False) -> None:
-        checks.append({"name": name, "ok": ok, "detail": detail, "fatal": fatal})
-
-    try:
-        account = client.resolve_account()
-        add("账号可解析", True, account, fatal=True)
-    except Exception as exc:
-        add("账号可解析", False, str(exc), fatal=True)
-        return {"ok": False, "checks": checks}
-
-    try:
-        users = client.users()
-        admins = [u["user_id"] for u in users if u.get("role") == "admin"]
-        add("能列出用户", bool(users), f"{len(users)} 人，管理员 {len(admins)} 个", fatal=True)
-        add("存在管理员账号", bool(admins), ", ".join(admins[:3]), fatal=True)
-    except Exception as exc:
-        add("能列出用户", False, str(exc), fatal=True)
-        return {"ok": False, "checks": checks}
-
-    try:
-        enabled = client.acl_enabled()
-        add("账号 ACL 已启用", enabled,
-            "已启用，团队隔离可用" if enabled else "未启用，建团队会被拒绝；到「权限」页开启", fatal=True)
-    except Exception as exc:
-        add("账号 ACL 已启用", False, str(exc), fatal=True)
-
-    admin_key, _ = client.admin_key()
-    for label, uri in (("团队根目录", client.team_service._team_root()),
-                       ("共享区目录", client.config.share_root.rstrip("/"))):
-        try:
-            nodes = client.list_tree(admin_key, uri)
-            add(f"{label}可访问", True, f"{len(nodes)} 个节点")
-        except Exception as exc:
-            msg = getattr(exc, "message", str(exc))
-            exists = "not found" not in msg.lower()
-            add(f"{label}可访问", exists,
-                "目录尚不存在，首次创建团队时会自动建立" if not exists else msg)
-
-    try:
-        groups = client.list_groups()
-        add("能读取组列表", True, f"{len(groups)} 个组")
-    except Exception as exc:
-        add("能读取组列表", False, str(exc))
-
-    fatals = [c for c in checks if c["fatal"] and not c["ok"]]
-    return {"ok": not fatals, "account": client.config.account_id,
-            "server": client.config.server_url, "checks": checks}
-
-
-def route_audit(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    raw = _param(query, "limit")
-    try:
-        limit = int(raw) if raw else AUDIT_TAIL_DEFAULT
-    except ValueError as exc:
-        raise OVError(HTTP_BAD_REQUEST, f"limit 不是整数: {raw}") from exc
-    limit = max(1, min(limit, AUDIT_TAIL_MAX))
-    return {"entries": tail_audit(client.config.audit_log, limit)}
-
-
-def _compose_get(fn):
-    """把只关心 query 的处理函数适配成统一的三参数签名。"""
-    return lambda client, query, body: fn(client, query)
-
-
-def _compose_post(fn):
-    """把只关心 body 的处理函数适配成统一的三参数签名。"""
-    return lambda client, query, body: fn(client, body)
-
-
-def _transfer_get(fn):
-    return lambda client, query, body: fn(client, query)
-
-
-def _transfer_post(fn):
-    return lambda client, query, body: fn(client, body)
-
-
-ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str, Any] | None], dict[str, Any]]] = {
-    ("GET", "/api/health"): route_health,
-    ("GET", "/api/users"): route_users,
-    ("GET", "/api/groups"): route_groups,
-    ("GET", "/api/memories"): route_memories,
-    ("GET", "/api/content"): route_content,
-    ("POST", "/api/publish"): route_publish,
-    ("POST", "/api/share"): route_share,
-    ("POST", "/api/conflict/check"): route_conflict_check,
-    ("POST", "/api/conflict/record"): route_conflict_record,
-    ("GET", "/api/conflict/records"): route_conflict_list,
-    ("POST", "/api/share/revoke"): route_share_revoke,
-    ("GET", "/api/shares"): route_shares,
-    ("GET", "/api/share/content"): route_share_content,
-    ("GET", "/api/share/orphans"): route_share_orphans,
-    ("POST", "/api/share/orphans"): route_share_orphans,
-    ("GET", "/api/teams"): route_teams,
-    ("POST", "/api/teams"): route_teams,
-    ("GET", "/api/team"): route_team_detail,
-    ("POST", "/api/team/members"): route_team_members,
-    ("POST", "/api/team/delete"): route_team_delete,
-    ("GET", "/api/acl/account"): route_acl_account,
-    ("POST", "/api/acl/account"): route_acl_account,
-    ("GET", "/api/acl"): route_acl_get,
-    ("POST", "/api/acl"): route_acl_set,
-    ("GET", "/api/acl/boards"): route_acl_boards,
-    ("POST", "/api/acl/prepare"): route_acl_prepare,
-    ("POST", "/api/links/scan"): route_link_scan,
-    ("POST", "/api/links/repair"): route_link_repair,
-    ("GET", "/api/preflight"): route_preflight,
-    ("GET", "/api/arbitration"): route_arbitration_list,
-    ("GET", "/api/arbitration/detail"): route_arbitration_detail,
-    ("POST", "/api/arbitration/decide"): route_arbitration_decide,
-    ("GET", "/api/arbitration/stats"): route_arbitration_stats,
-    ("POST", "/api/jobs"): route_job_start,
-    ("GET", "/api/jobs/get"): route_job_get,
-    ("GET", "/api/jobs/active"): route_job_active,
-    ("GET", "/api/jobs/recent"): route_job_recent,
-    ("GET", "/api/divergence"): route_divergence,
-    ("GET", "/api/divergence/known"): route_divergence_known,
-    ("GET", "/api/distill/preview"): route_distill_preview,
-    ("POST", "/api/distill"): route_distill,
-    ("GET", "/api/distill/status"): route_distill_status,
-    ("GET", "/api/distill/history"): route_distill_history,
-    ("GET", "/api/distill/outputs"): route_distill_outputs,
-    ("POST", "/api/distill/publish"): route_distill_publish,
-    # 案例分享：只操作当前账号自己的案例
-    ("GET", "/api/compose/cases"): _compose_get(route_compose_cases),
-    ("GET", "/api/compose/published"): _compose_get(route_compose_published),
-    ("POST", "/api/compose/preview"): _compose_post(route_compose_preview),
-    ("POST", "/api/compose/start"): _compose_post(route_compose_start),
-    ("POST", "/api/compose/publish"): _compose_post(route_compose_publish),
-    ("POST", "/api/compose/revoke"): _compose_post(route_compose_revoke),
-    # 会话搬运：跨用户，仅管理员
-    ("GET", "/api/transfer/sessions"): _transfer_get(route_transfer_sessions),
-    ("GET", "/api/transfer/history"): _transfer_get(route_transfer_history),
-    ("POST", "/api/transfer/preview"): _transfer_post(route_transfer_preview),
-    ("POST", "/api/transfer/start"): _transfer_post(route_transfer_start),
-    ("POST", "/api/resync"): route_resync,
-    ("POST", "/api/share/acl"): route_share_acl,
-    ("GET", "/api/audit"): route_audit,
-}
-
+from typing import Any
+
+from src.core.ovclient import OVClient, OVError, load_config
+from src.paths import DATA
+from src.views.api_routes import (BASE_DIR, HTTP_BAD_GATEWAY, HTTP_BAD_REQUEST, HTTP_NOT_FOUND,
+                        HTTP_OK, HTTP_SERVER_ERROR, HTTP_UNAUTHORIZED, ROUTES,
+                        STATIC_TYPES, WEB_DIR, read_version)
+from src.domain.distill import reconcile_pending
+from src.domain.distill_store import DistillStore
+from src.domain.share import ShareService, ShareStore
+from src.domain.teams import TeamService, TeamStore
+from src.domain.teamsync import TeamSyncService, TeamSyncStore, start_scheduler
 
 class ConsoleServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -526,6 +61,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if route is None:
             self._send_json(HTTP_NOT_FOUND, {"error": f"未知路由 {method} {parsed.path}"})
             return
+        if not self._token_ok(parsed, query):
+            self._send_json(HTTP_UNAUTHORIZED, {"error": "控制台 token 缺失或不匹配"})
+            return
         try:
             body = self._read_json() if method == "POST" else None
             self._send_json(HTTP_OK, route(self.server.client, query, body))
@@ -533,6 +71,16 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             self._send_json(exc.status or HTTP_BAD_GATEWAY, {"error": exc.message})
         except Exception as exc:  # 兜底：任何异常都要回到浏览器，而不是静默断开
             self._send_json(HTTP_SERVER_ERROR, {"error": f"{type(exc).__name__}: {exc}"})
+
+    def _token_ok(self, parsed: Any, query: dict[str, list[str]]) -> bool:
+        """配置了 console_token 时，除健康检查外的 API 都要带 token。"""
+        expected = str(getattr(self.server.client.config, "console_token", "") or "")
+        if not expected:
+            return True
+        if not parsed.path.startswith("/api/") or parsed.path == "/api/health":
+            return True
+        supplied = self.headers.get("X-Console-Token") or (query.get("token") or [""])[0]
+        return hmac.compare_digest(str(supplied or ""), expected)
 
     def _send_static(self, path: str) -> bool:
         """提供 web/ 下的静态资源（css/js）。只允许白名单后缀，杜绝路径穿越。"""
@@ -625,6 +173,8 @@ def start_reconciler(client: OVClient) -> None:
 
 def main() -> None:
     config = load_config()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s",
+                        handlers=[logging.FileHandler(DATA / "sync.log", encoding="utf-8")])
     client = OVClient(config)
     client.distill_store = DistillStore(BASE_DIR / config.share_db)
     store = ShareStore(BASE_DIR / config.share_db)
@@ -634,7 +184,17 @@ def main() -> None:
     client.share_service = ShareService(client, store, team_service)
     account = client.resolve_account()
     _, admin_user = client.admin_key()
+    team_sync = TeamSyncService(
+        client, team_store, TeamSyncStore(BASE_DIR / config.share_db),
+        concurrency=config.team_sync_concurrency,
+        member_concurrency=config.team_sync_member_concurrency,
+        min_idle_seconds=config.team_sync_min_idle_seconds,
+        max_sessions=config.team_sync_max_sessions,
+        max_messages=config.team_sync_max_messages,
+        lease_seconds=config.team_sync_lease_seconds)
+    client.team_sync_service = team_sync
     start_reconciler(client)
+    start_scheduler(team_sync, config.team_sync_interval_seconds)
 
     server = ConsoleServer((config.http_host, config.http_port), client)
     url = f"http://{config.http_host}:{config.http_port}/"

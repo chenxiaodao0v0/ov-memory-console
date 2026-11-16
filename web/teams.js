@@ -139,6 +139,14 @@ function teamDetailHtml() {
 
         <div class="panel-title" style="margin-top:14px">团队内共享（${shares.length}）</div>
         <div class="hint">切到「共享清单」页可按分类查看与撤销。</div>
+
+        <div class="panel-title" style="margin-top:14px">记忆回流（团队空间 → 成员个人记忆）</div>
+        <div id="syncBox" class="sync-box"><div class="empty">加载中…</div></div>
+        <div class="row-actions" style="margin-top:8px">
+            <button class="btn btn-sm" id="syncNowBtn">立即回流一次</button>
+            <button class="btn btn-sm" id="syncResetBtn">重置失败记录</button>
+        </div>
+        <div class="hint">每 15 分钟自动跑一轮：读团队空间会话（live + 全部 archive），只搬上次水位之后的消息，用成员自己的 key 重放后立刻 commit。</div>
     </div>`;
 }
 
@@ -152,6 +160,12 @@ function bindTeamDetail() {
     const addBtn = el("addMemberBtn");
     if (addBtn) addBtn.onclick = addTeamMember;
     if (teamState.detail) fillMemberSelect();
+
+    const syncBtn = el("syncNowBtn");
+    if (syncBtn) syncBtn.onclick = () => runTeamSync(true);
+    const resetBtn = el("syncResetBtn");
+    if (resetBtn) resetBtn.onclick = () => runTeamSync(false);
+    if (teamState.detail) refreshSyncBox().catch(() => {});
 }
 
 async function fillMemberSelect() {
@@ -367,3 +381,74 @@ function syncShareTarget() {
 }
 
 PAGES.teams = renderTeamsPage;
+
+
+// ---------- 团队记忆回流 ----------
+
+async function refreshSyncBox() {
+    const box = el("syncBox");
+    if (!box || !teamState.detail) return;
+    const data = await api("/api/team/sync");
+    const teamId = teamState.detail.team.team_id;
+    const mine = (data.teams || []).find((t) => t.team_id === teamId);
+    if (!mine) {
+        box.innerHTML = '<div class="empty">这个团队还没绑定团队记忆（memory_user），先让成员用团队 gateway key 加入一次。</div>';
+        return;
+    }
+    const badge = data.running
+        ? '<span class="badge mute">进行中</span>'
+        : data.enabled ? '<span class="badge ok">自动</span>' : '<span class="badge bad">已暂停</span>';
+    const rows = (data.rows || []).filter((r) => r.team_id === teamId).slice(0, 6).map((r) => `
+        <div class="row">
+            <div class="row-main">
+                <div class="row-title">${esc(r.session_id)} → ${esc(r.personal_user)}
+                    <span class="badge ${r.status === "done" ? "ok" : r.status === "failed" ? "bad" : "mute"}">${esc(r.status)}</span>
+                </div>
+                <div class="row-sub">已搬 ${r.messages} 条 · 水位 ${esc((r.watermark || "—").slice(0, 19))}${r.error ? " · " + esc(r.error) : ""}</div>
+            </div>
+        </div>`).join("");
+    box.innerHTML = `
+        <div class="row">
+            <div class="row-main">
+                <div class="row-title">团队记忆空间 ${esc(mine.memory_user)} ${badge}</div>
+                <div class="row-sub">成员 ${mine.members.length} 人 · 已同步会话 ${mine.sessions} 个 · 完成 ${mine.done} · 失败 ${mine.failed} · 最后 ${esc((mine.last_at || "—").slice(0, 19))}</div>
+            </div>
+        </div>
+        ${rows || '<div class="empty">还没有搬过任何会话</div>'}`;
+}
+
+async function runTeamSync(start) {
+    const teamId = teamState.detail?.team?.team_id || "";
+    const buttons = [el("syncNowBtn"), el("syncResetBtn")].filter(Boolean);
+    buttons.forEach((btn) => { btn.disabled = true; });
+    try {
+        const payload = await api("/api/team/sync", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: start ? "run" : "reset", team_id: teamId }),
+        });
+        if (!start) {
+            setStatus(`已重置 ${payload.reset} 条失败记录`, "ok");
+            buttons.forEach((btn) => { btn.disabled = false; });
+            await refreshSyncBox();
+            return;
+        }
+        if (!payload.started) {
+            setStatus(payload.reason || "上一轮还在跑", "warn");
+            buttons.forEach((btn) => { btn.disabled = false; });
+            await refreshSyncBox();
+            return;
+        }
+        setStatus("回流已启动，正在重放并 commit…", "ok");
+        // commit 要等抽取，30 秒内每 5 秒刷一次状态
+        for (let i = 0; i < 6; i += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 5000));
+            await refreshSyncBox();
+        }
+        setStatus("回流这一轮已跑完，可以看上面的台账", "ok");
+    } catch (error) {
+        setStatus(`回流失败：${error.message}`, "err");
+    } finally {
+        buttons.forEach((btn) => { btn.disabled = false; });
+    }
+}

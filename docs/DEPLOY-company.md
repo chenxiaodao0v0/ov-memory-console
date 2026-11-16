@@ -6,7 +6,7 @@
 
 | | 本地 | 公司 |
 |---|---|---|
-| 启动脚本 | `start.local.ps1` | `start.company.ps1` |
+| 启动脚本 | `scripts/start.local.ps1` | `scripts/start.company.ps1` |
 | 配置文件 | `config.json` | `config.company.json` |
 | 服务端 | `http://localhost:1933` | `https://intra-dev-openviking-memory.exexm.com` |
 | 账号 | `demo` | `default` |
@@ -22,7 +22,7 @@
 ```powershell
 # 本地
 $env:OV_LOCAL_ROOT_KEY = "<本地 root key>"
-.\start.local.ps1
+.\scripts\start.local.ps1
 
 # 公司
 $env:OV_COMPANY_ROOT_KEY = "<公司 root key>"

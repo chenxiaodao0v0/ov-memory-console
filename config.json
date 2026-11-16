@@ -19,5 +19,14 @@
   "retry_delay_seconds": 0.8,
   "tls_verify": false,
   "share_readonly": false,
-  "audit_log": "audit.log"
+  "audit_log": "data/audit.log",
+  "team_sync_interval_seconds": 1800,
+  "team_sync_concurrency": 12,
+  "team_sync_member_concurrency": 2,
+  "team_sync_min_idle_seconds": 1800,
+  "team_sync_max_sessions": 30,
+  "team_sync_max_messages": 400,
+  "team_sync_lease_seconds": 600,
+  "console_token": "ovs-5d948d80f0eeb6aa60251a117b2c9f57",
+  "share_db": "data/shares.db"
 }

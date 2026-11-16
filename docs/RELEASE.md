@@ -2,7 +2,7 @@
 
 ## 一句话
 
-每次发版：改 `VERSION` → 写 `CHANGELOG` → 打标签 → 跑一次 `tools/version_index.py`。
+每次发版：改 `VERSION` → 写 `CHANGELOG` → 打标签 → 跑一次 `src/tools/version_index.py`。
 
 ## 发版四步
 
@@ -44,7 +44,7 @@ git tag -a v0.14.1 -m "v0.14.1 一句话说明"
 ### 4. 生成速查表并校验
 
 ```powershell
-python tools/version_index.py
+python src/tools/version_index.py
 ```
 
 它会做三件事：
