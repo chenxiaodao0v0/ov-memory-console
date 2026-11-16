@@ -111,7 +111,8 @@ OpenViking 的 commit 只能写进调用者自己的空间，所以回流是「�
 功能点与待办的状态表见 **[docs/BACKFLOW-CHECKLIST.md](docs/BACKFLOW-CHECKLIST.md)**（每轮讨论后更新）。
 
 实现文件 `src/domain/teamsync.py`，口径与踩坑见 `docs/TEAM-MEMORY-SCHEME.md` 第三章；
-团队级并发与公司服务器部署见 `docs/BACKFLOW-TEAM-ROLLOUT-PLAN.md`。
+团队级并发与公司服务器部署见 `docs/BACKFLOW-TEAM-ROLLOUT-PLAN.md`；
+并发场景、实测耗时与 20 人规模推演见 `docs/并发与容量梳理.md`。
 
 ### 并发与鉴权（v0.19+）
 
