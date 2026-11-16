@@ -33,7 +33,10 @@ from src.core.ovclient import OVClient, OVError, utc_now
 # 默认只复制「结论型」记忆，过程类（trajectories / events）噪音大，默认不搬
 DEFAULT_COPY_TYPES = ("cases", "experiences", "entities")
 MEM_DIR = "memories"
-DEST_ROOT = "viking://user/{member}/memories/团队/{team_code}"
+# gateway 召回只认标准类别（实测 allowed: events/entities/preferences/experiences/resources/skills），
+# 自定义目录（如 memories/团队/...）文件在、搜索能查到，但永不注入对话 → 一律落到标准类别目录。
+CATEGORY_DIR = {"cases": "experiences", "experiences": "experiences", "entities": "entities"}
+DEST_ROOT = "viking://user/{member}/memories/{category}"
 ARCHIVE_DIR = "viking://user/{user}/sessions/{sid}/history"
 PRIVACY_TOKEN = re.compile(r"\{\{ov_privacy:[^}]*\}\}")
 PROVENANCE = "> 来源：团队「{team}」· {source_uri}\n> 由控制台复制于 {at}\n\n"
@@ -202,6 +205,13 @@ class MemoryCopyService:
                 out.append({"kind": kind, "uri": uri, "text": str(item["after"])})
         return out
 
+    def _dest(self, member: str, code: str, op: dict[str, Any] | None, relative: str) -> str:
+        """标准类别目录 + 团队前缀文件名；cases 归并到 experiences（cases 不被召回）。"""
+        kind = str((op or {}).get("memory_type") or relative.split("/")[0])
+        category = CATEGORY_DIR.get(kind, "experiences")
+        name = _clean_name(relative.rsplit("/", 1)[-1])
+        return f"{DEST_ROOT.format(member=member, category=category)}/{code}-{name}"
+
     def copy_session(self, team: Any, session_id: str, *, dry_run: bool = False) -> dict[str, Any]:
         """把一个会话的 commit 产物复制给团队所有成员。"""
         members = self.sync.members_of(team)
@@ -234,7 +244,7 @@ class MemoryCopyService:
                 if dry_run:
                     result["written"] += 1
                     continue
-                dest = f"{DEST_ROOT.format(member=member, team_code=code)}/{_clean_name(relative)}"
+                dest = self._dest(member, code, op, relative)
                 try:
                     self.client.write_text(self.client.user_key(member), dest, body)
                 except OVError as exc:
@@ -256,7 +266,7 @@ class MemoryCopyService:
             relative = _relative(source_uri, code)
             if not relative:
                 continue
-            dest = f"{DEST_ROOT.format(member=member, team_code=code)}/{_clean_name(relative)}"
+            dest = self._dest(member, code, None, relative)
             try:
                 self.client.delete_path(self.client.user_key(member), dest)
                 removed += 1

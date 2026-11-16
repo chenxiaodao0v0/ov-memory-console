@@ -8,6 +8,15 @@
 
 ---
 
+## 0.23.1 — 2026-11-16
+
+- **修正成品落点**：原来写到 `memories/团队/<团队标识>/`，但 gateway 召回只认标准类别
+  （`events / entities / preferences / experiences / resources / skills`），自定义目录的文件
+  搜索能查到、对话里永远不注入。改为 `/api/v1/search/recall` 验证过的标准目录：
+  `memories/experiences/<团队标识>-<原文件名>`、`memories/entities/<团队标识>-<原文件名>`。
+- `cases` 归并到 `experiences`（服务端 allowed quota keys 里没有 cases，写了也不会被召回）。
+- 实测：改写后 30 秒内召回命中 5 条团队副本（score 0.807–0.822），改写前 0 条。
+
 ## 0.23.0 — 2026-11-16
 
 - **团队记忆回流改为「复制成品」**：读团队会话归档的 `memory_diff.json`（commit 已提炼好的

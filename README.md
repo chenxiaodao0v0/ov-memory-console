@@ -104,10 +104,10 @@ OpenViking 的 commit 只能写进调用者自己的空间。
 
 默认回流方式（v0.23+，`team_backflow_mode="products"`）：**复制 commit 产物，不重放原材料。**
 团队会话每轮 commit 后，OV 会在会话归档里写出 `memory_diff.json`（提炼好的结论），
-控制台直接把这些结论写进每个成员的 `memories/团队/<团队标识>/`，带来源标注；
+控制台直接把这些结论写进每个成员的标准记忆目录（`memories/experiences/`、`memories/entities/`，文件名带团队标识前缀），带来源标注；
 只写文件 + 建索引，**零模型调用**，实测 12 个会话 23 份记忆 1.4 秒（旧模式同样内容要 48.9 秒起）。
 
-- 只搬结论型记忆：`cases / experiences / entities`（`team_memcopy_types` 可配），
+- 只搬结论型记忆：`cases / experiences / entities`（`team_memcopy_types` 可配），其中 `cases` 落到 `experiences/`（gateway 召回没有 cases 类别）；
   过程类（`events / trajectories`）与 `profile` 不搬——后者会覆盖成员自己的画像；
 - 同一份内容按 hash 幂等，改过才重写；删团队时连带清副本台账。
 
