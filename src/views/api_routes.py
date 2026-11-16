@@ -328,10 +328,12 @@ def route_team_delete(client: OVClient, query: dict[str, list[str]], body: dict[
     """删除团队：清目录 + 删组 + 清账本。"""
     payload = body or {}
     team_id = _require(str(payload.get("team_id") or ""), "team_id")
-    result = client.team_service.delete_team(team_id)
+    team = client.team_service.get(team_id)
     memcopy = getattr(getattr(client, "team_sync_service", None), "memcopy", None)
-    if memcopy is not None:
-        result["forgot_copies"] = memcopy.store.forget(team_id)
+    purged = memcopy.purge_team(team) if (memcopy is not None and team is not None) else None
+    result = client.team_service.delete_team(team_id)
+    if purged is not None:
+        result.update(purged)
     audit(client.config.audit_log, {"action": "delete_team", **result.get("team", {})})
     clear_boards_cache()   # ACL/团队变了，板块快照作废
     return result

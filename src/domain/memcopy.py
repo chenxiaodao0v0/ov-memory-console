@@ -90,6 +90,25 @@ class MemoryCopyStore:
                 (team_id, source_uri, member)).fetchone()
         return str(row["content_hash"]) if row else ""
 
+    def hashes(self, team_id: str, member: str) -> dict[str, str]:
+        """一次取出某成员已复制的全部内容指纹，避免上千次开关连接。"""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT source_uri, content_hash FROM memory_copy WHERE team_id=? AND member=?",
+                (team_id, member)).fetchall()
+        return {str(row["source_uri"]): str(row["content_hash"]) for row in rows}
+
+    def record_many(self, entries: list[tuple[str, str, str, str]]) -> None:
+        """批量落账：(team_id, source_uri, member, hash)，单事务。"""
+        if not entries:
+            return
+        now = utc_now()
+        with self._connect() as conn:
+            conn.executemany(
+                "INSERT OR REPLACE INTO memory_copy"
+                " (team_id, source_uri, member, content_hash, copied_at) VALUES (?,?,?,?,?)",
+                [(t, u, m, h, now) for t, u, m, h in entries])
+
     def record(self, team_id: str, source_uri: str, member: str, digest: str) -> None:
         with self._connect() as conn:
             conn.execute(
@@ -105,6 +124,12 @@ class MemoryCopyStore:
             args += (source_uri,)
         with self._connect() as conn:
             return conn.execute(sql, args).rowcount
+
+    def rows_of(self, team_id: str) -> list[tuple[str, str]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT member, source_uri FROM memory_copy WHERE team_id=?", (team_id,)).fetchall()
+        return [(str(row["member"]), str(row["source_uri"])) for row in rows]
 
     def depth(self) -> dict[str, int]:
         with self._connect() as conn:
@@ -189,6 +214,11 @@ class MemoryCopyService:
             return result
         ops = self._ops(self.diff_of(team, archive))
         result["files"] = len(ops)
+        if not ops:
+            return result
+        known = {member: self.store.hashes(team.team_id, member) for member in members}
+        pending: list[tuple[str, str, str, str]] = []
+        code = getattr(team, "memory_user", "") or getattr(team, "slug", "")
         for op in ops:
             relative = _relative(op["uri"], team.memory_user)
             if not relative:
@@ -198,13 +228,12 @@ class MemoryCopyService:
             digest = _digest(f"{team.name}\n{op['uri']}\n{content}")
             body = PROVENANCE.format(team=team.name, source_uri=op["uri"], at=utc_now()) + content
             for member in members:
-                if self.store.hash_of(team.team_id, op["uri"], member) == digest:
+                if known[member].get(op["uri"]) == digest:
                     result["skipped"] += 1
                     continue
                 if dry_run:
                     result["written"] += 1
                     continue
-                code = getattr(team, "memory_user", "") or getattr(team, "slug", "")
                 dest = f"{DEST_ROOT.format(member=member, team_code=code)}/{_clean_name(relative)}"
                 try:
                     self.client.write_text(self.client.user_key(member), dest, body)
@@ -212,9 +241,29 @@ class MemoryCopyService:
                     result["failed"] += 1
                     result["errors"].append(f"{member} {relative}: {exc.message}")
                     continue
-                self.store.record(team.team_id, op["uri"], member, digest)
+                pending.append((team.team_id, op["uri"], member, digest))
+                known[member][op["uri"]] = digest
                 result["written"] += 1
+        if not dry_run:
+            self.store.record_many(pending)
         return result
+
+    def purge_team(self, team: Any, *, limit: int = 2000) -> dict[str, int]:
+        """删团队前清掉成员空间里的成品副本，避免团队没了记忆还在。"""
+        code = getattr(team, "memory_user", "") or getattr(team, "slug", "")
+        removed = failed = 0
+        for member, source_uri in self.store.rows_of(team.team_id)[:limit]:
+            relative = _relative(source_uri, code)
+            if not relative:
+                continue
+            dest = f"{DEST_ROOT.format(member=member, team_code=code)}/{_clean_name(relative)}"
+            try:
+                self.client.delete_path(self.client.user_key(member), dest)
+                removed += 1
+            except OVError:
+                failed += 1
+        self.store.forget(team.team_id)
+        return {"removed_copies": removed, "failed_copies": failed}
 
     def run_round(self, teams: dict[str, Any], *, session_limit: int = 0,
                   dry_run: bool = False) -> dict[str, Any]:
