@@ -32,7 +32,8 @@ from src.domain.teamsync import TeamSyncService, TeamSyncStore, start_scheduler
 # 自助登记回流关系，身份由「贴进来的 gateway key 能反查到本账号用户」保证，
 # 不再另发控制台 token（控制台界面同事本来也用不到）。/api/identity/resolve 同理：
 # 只回 key 的名字与 user_id、不回 key 本身，用来给同事机器上的掩码标签补名字。其余 /api/* 仍要 token。
-TOKEN_FREE_PATHS = frozenset({"/api/health", "/api/team/join", "/api/identity/resolve"})
+TOKEN_FREE_PATHS = frozenset({"/api/health", "/api/team/join", "/api/team/leave",
+                              "/api/identity/resolve"})
 
 class ConsoleServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -200,7 +201,10 @@ def main() -> None:
         lease_seconds=config.team_sync_lease_seconds,
         mode=config.team_backflow_mode,
         copy_types=config.team_memcopy_types,
-        copy_parallel=config.team_memcopy_parallel)
+        copy_parallel=config.team_memcopy_parallel,
+        copy_limit=config.team_memcopy_per_member_limit,
+        copy_prune_batch=config.team_memcopy_prune_batch,
+        copy_retention_days=config.team_memcopy_retention_days)
     client.team_sync_service = team_sync
     start_reconciler(client)
     start_scheduler(team_sync, config.team_sync_interval_seconds)

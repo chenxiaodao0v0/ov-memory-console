@@ -278,7 +278,10 @@ class TeamSyncService:
                  lease_seconds: int = DEFAULT_LEASE_SECONDS,
                  mode: str = "products",
                  copy_types: tuple[str, ...] = DEFAULT_COPY_TYPES,
-                 copy_parallel: int = 4) -> None:
+                 copy_parallel: int = 4,
+                 copy_limit: int = 300,
+                 copy_prune_batch: int = 50,
+                 copy_retention_days: int = 0) -> None:
         self.client = client
         self.team_store = team_store
         self.store = sync_store
@@ -302,7 +305,9 @@ class TeamSyncService:
         if self.mode == "products":
             self.memcopy = MemoryCopyService(
                 client, self, MemoryCopyStore(sync_store.db_path),
-                copy_types=copy_types, parallel=copy_parallel)
+                copy_types=copy_types, parallel=copy_parallel,
+                per_member_limit=copy_limit, prune_batch=copy_prune_batch,
+                retention_days=copy_retention_days)
         self._member_slots: dict[str, threading.Semaphore] = {}
         self._slots_lock = threading.Lock()
 

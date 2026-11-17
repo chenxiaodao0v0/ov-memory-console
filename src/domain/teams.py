@@ -406,8 +406,9 @@ class TeamService:
         self.client.add_group_member(team.group_id, user_id)
         self.client.mkdir(admin_key, self.member_uri(team.slug, user_id))
         self.client.ensure_acl_target(admin_key, self.member_uri(team.slug, user_id))
-        self.client.set_acl(admin_key, self.member_uri(team.slug, user_id),
-                            self._member_acl_entries(user_id, team.group_id))
+        # 新建目录偶发 "no context record"，走带重试的 helper
+        self._set_acl(admin_key, self.member_uri(team.slug, user_id),
+                      self._member_acl_entries(user_id, team.group_id))
         self.store.add_member(team_id, user_id)
         return {"added": True, "user_id": user_id}
 
@@ -458,12 +459,56 @@ class TeamService:
         }
 
     def remove_member(self, team_id: str, user_id: str) -> dict[str, Any]:
+        """移除成员：同时清掉他空间里的团队副本，避免离职后还持有团队记忆。"""
         team = self._require(team_id)
         if user_id == team.owner_user_id:
             raise OVError(400, "不能移除团队 owner")
+        purged: dict[str, int] = {}
+        memcopy = getattr(getattr(self.client, "team_sync_service", None), "memcopy", None)
+        if memcopy is not None:
+            purged = memcopy.purge_member(team, user_id)
         self.client.remove_group_member(team.group_id, user_id)
         self.store.remove_member(team_id, user_id)
-        return {"removed": True, "user_id": user_id}
+        return {"removed": True, "user_id": user_id, **purged}
+
+    def leave(self, personal_key: str, team_keys: Sequence[str]) -> dict[str, Any]:
+        """成员自助退出团队：与 register_join 对称，按 key 反查身份后移出并清副本。
+
+        只处理团队 key 指向的团队；owner 不能被退出（需先转移 owner）。
+        """
+        if len(str(personal_key or "").strip()) < 8:
+            raise OVError(400, "缺少个人 gateway key")
+        admin_key, _ = self.client.admin_key()
+        catalog = {entry.get("id"): entry for entry in self.client.gateway_keys(admin_key)}
+
+        def lookup(key: str) -> dict[str, Any] | None:
+            return catalog.get(hashlib.sha256(key.encode("utf-8")).hexdigest())
+
+        personal = lookup(str(personal_key).strip())
+        if personal is None or not personal.get("user_id"):
+            raise OVError(400, "这把个人 key 不在当前账号里")
+        personal_user = str(personal["user_id"])
+
+        left: list[dict[str, Any]] = []
+        missing: list[str] = []
+        for team_key in [str(key).strip() for key in team_keys if str(key).strip()]:
+            entry = lookup(team_key)
+            if entry is None or not entry.get("user_id"):
+                missing.append("这把团队 key 不在当前账号里")
+                continue
+            team = self.store.find_by_memory_user(str(entry["user_id"])) \
+                or self.store.find_by_key_id(str(entry.get("id") or "")[:16])
+            if team is None:
+                missing.append(str(entry.get("name") or entry.get("user_id")))
+                continue
+            try:
+                result = self.remove_member(team.team_id, personal_user)
+            except OVError as exc:
+                missing.append(f"{team.name}: {exc.message}")
+                continue
+            left.append({"team_id": team.team_id, "name": team.name,
+                         "removed_copies": int(result.get("removed_copies") or 0)})
+        return {"personal_user": personal_user, "teams": left, "missing": missing}
 
     def delete_team(self, team_id: str) -> dict[str, Any]:
         """删除团队：清磁盘目录 + 删组 + 清账本。

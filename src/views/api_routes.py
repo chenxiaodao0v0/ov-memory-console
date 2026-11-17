@@ -266,6 +266,24 @@ def route_team_join(client: OVClient, query: dict[str, list[str]], body: dict[st
     return result
 
 
+def route_team_leave(client: OVClient, query: dict[str, list[str]],
+                      body: dict[str, Any] | None) -> dict[str, Any]:
+    """客户端自助退团：body {personal_key, team_keys[]} → 移出团队并清理他的团队副本。"""
+    payload = body or {}
+    personal_key = str(payload.get("personal_key") or "").strip()
+    if not personal_key:
+        raise OVError(HTTP_BAD_REQUEST, "缺少 personal_key")
+    raw = payload.get("team_keys")
+    team_keys = [str(key) for key in (raw if isinstance(raw, list) else []) if str(key).strip()]
+    result = client.team_service.leave(personal_key, team_keys)
+    audit(client.config.audit_log, {"action": "team_leave", "personal_user": result["personal_user"],
+                                    "teams": [item["name"] for item in result["teams"]],
+                                    "removed_copies": sum(item["removed_copies"] for item in result["teams"]),
+                                    "missing": result["missing"]})
+    clear_boards_cache()
+    return result
+
+
 def route_identity_resolve(client: OVClient, query: dict[str, list[str]],
                             body: dict[str, Any] | None) -> dict[str, Any]:
     """把若干把网关 key 解析成名字/身份，供插件取名，永不回明文 key。
@@ -532,6 +550,7 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/team"): route_team_detail,
     ("POST", "/api/team/members"): route_team_members,
     ("POST", "/api/team/join"): route_team_join,
+    ("POST", "/api/team/leave"): route_team_leave,
     ("POST", "/api/identity/resolve"): route_identity_resolve,
     ("GET", "/api/team/sync"): route_team_sync,
     ("POST", "/api/team/sync"): route_team_sync,

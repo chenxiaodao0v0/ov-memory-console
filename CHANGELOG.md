@@ -8,6 +8,20 @@
 
 ---
 
+## 0.24.0 — 2026-11-17
+
+- **团队记忆治理四个缺口全部落地**（方案见 `docs/团队记忆治理实施方案.md`）：
+  - 删除传播：团队侧删除的记忆会同步删掉成员副本（原来 `deletes` 被忽略，错误结论永久残留）；
+  - 版本收敛：一轮内先并行读全部 diff，按 `extracted_at` 合并成「每 uri 一条最新操作」再写，
+    台账新增 `source_ts` 水位，旧版本不再覆盖新版本（原来同一文件被多会话更新时会来回翻转）；
+  - 成员生命周期：`remove_member` 会清理该成员空间里的团队副本；新增免 token 的
+    `POST /api/team/leave` 供插件退团调用；
+  - 副本生命周期：每成员每团队保留上限（默认 300，`cases` 豁免），超限淘汰最旧副本并留墓碑，
+    避免「删掉又被下一轮写回来」的振荡。
+- 修复台账 SQLite 连接泄漏（`with Connection` 只提交不关闭，Windows 下会锁库文件）。
+- 修复 `add_member` 未走 ACL 重试导致的 `ACL target has no context record` 500。
+- 新增 13 项单测（`python -m unittest discover -s test`）。
+
 ## 0.23.2 — 2026-11-16
 
 - **纠正 0.23.1 的过度合并**：`cases` 回到 `memories/cases/`。官方设定里 cases 是

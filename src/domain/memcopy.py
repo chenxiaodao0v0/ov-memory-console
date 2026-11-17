@@ -6,14 +6,21 @@
   复制只是写文件 + 建索引，秒级、零 LLM 调用。
 
 产物来源：`viking://user/<memory_user>/sessions/<sid>/history/archive_NNN/memory_diff.json`
-  {"operations": {"adds": [{"uri","memory_type","after"}],
+  {"extracted_at": "...",
+   "operations": {"adds": [{"uri","memory_type","after"}],
                   "updates": [{"uri","memory_type","before","after"}],
                   "deletes": [{"uri","memory_type","before"}]}}
 
-落地位置：`viking://user/<member>/memories/团队/<team_code>/<相对路径>`
-  - 相对路径保留团队侧的分类结构（cases/ / experiences/ / entities/ ...）；
+一轮分三段（见 docs/团队记忆治理实施方案.md）：
+  1. 并行读：所有会话的 memory_diff.json
+  2. 合并：按 uri 只保留 extracted_at 最新的一条操作（先 add 后 delete 则最终是删除）
+  3. 并行写：一个 uri 只写一次，写给团队全部成员；删除类操作同步删成员副本
+最后按成员做一次上限淘汰（留墓碑，避免“删掉又被下一轮写回来”的振荡）。
+
+落地位置：`viking://user/<member>/memories/<category>/<team_code>-<文件名>`
+  - 只落 gateway 召回认可的标准类别目录；
   - 正文加来源头，避免个人 AI 把团队结论误当自己的经历；
-  - 台账按 (team_id, source_uri, member) 记内容 hash，同内容不重复写。
+  - 台账按 (team_id, source_uri, member) 记内容指纹 + 源时间戳，同版本不重复写。
 """
 
 from __future__ import annotations
@@ -25,6 +32,7 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -44,6 +52,11 @@ ARCHIVE_DIR = "viking://user/{user}/sessions/{sid}/history"
 PRIVACY_TOKEN = re.compile(r"\{\{ov_privacy:[^}]*\}\}")
 PROVENANCE = "> 来源：团队「{team}」· {source_uri}\n> 由控制台复制于 {at}\n\n"
 
+# 淘汰时豁免的类别：cases 是按需检索的高价值内容，量小，不参与上限淘汰
+PRUNE_EXEMPT_TYPES = ("cases",)
+DEFAULT_PER_MEMBER_LIMIT = 300
+DEFAULT_PRUNE_BATCH = 50
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS memory_copy (
     team_id   TEXT NOT NULL,
@@ -51,9 +64,17 @@ CREATE TABLE IF NOT EXISTS memory_copy (
     member    TEXT NOT NULL,
     content_hash TEXT NOT NULL,
     copied_at TEXT NOT NULL,
+    source_ts TEXT NOT NULL DEFAULT '',
+    state     TEXT NOT NULL DEFAULT 'active',
     PRIMARY KEY (team_id, source_uri, member)
 );
 """
+
+# 老库补列（可重复执行）
+MIGRATIONS = (
+    ("source_ts", "ALTER TABLE memory_copy ADD COLUMN source_ts TEXT NOT NULL DEFAULT ''"),
+    ("state", "ALTER TABLE memory_copy ADD COLUMN state TEXT NOT NULL DEFAULT 'active'"),
+)
 
 
 def _digest(text: str) -> str:
@@ -75,19 +96,46 @@ def _clean_name(name: str) -> str:
     return PRIVACY_TOKEN.sub("_", name)
 
 
+def merge_ops(entries: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """按 uri 只保留最新一条操作（纯函数，便于单测）。
+
+    排序键：(ts, rank)。ts 取 memory_diff.json 的 extracted_at，
+    rank 取归档序号，用于同一秒内多次提取时的兜底排序。
+    这样「会话 A 早先 add、会话 B 后来 delete」合并后就是 delete。
+    """
+    best: dict[tuple[str, str], dict[str, Any]] = {}
+    for entry in entries:
+        key = (str(entry.get("team_id") or ""), str(entry.get("uri") or ""))
+        current = best.get(key)
+        if current is None or (entry.get("ts") or "", entry.get("rank") or 0) > \
+                (current.get("ts") or "", current.get("rank") or 0):
+            best[key] = entry
+    return list(best.values())
+
+
 class MemoryCopyStore:
-    """成品复制台账：记录每个 (团队, 源记忆, 成员) 已复制到哪个内容版本。"""
+    """成品复制台账：记录每个 (团队, 源记忆, 成员) 的版本、状态与源时间戳。"""
 
     def __init__(self, db_path: str | Path) -> None:
         self.path = str(db_path)
         with self._connect() as conn:
             conn.execute(SCHEMA)
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(memory_copy)")}
+            for column, statement in MIGRATIONS:
+                if column not in columns:
+                    conn.execute(statement)
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self):
+        """连接用完即关：with sqlite3.Connection 只提交不关闭，Windows 下会锁住库文件。"""
         conn = sqlite3.connect(self.path, timeout=30)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=30000")
-        return conn
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def hash_of(self, team_id: str, source_uri: str, member: str) -> str:
         with self._connect() as conn:
@@ -96,31 +144,34 @@ class MemoryCopyStore:
                 (team_id, source_uri, member)).fetchone()
         return str(row["content_hash"]) if row else ""
 
-    def hashes(self, team_id: str, member: str) -> dict[str, str]:
-        """一次取出某成员已复制的全部内容指纹，避免上千次开关连接。"""
+    def states(self, team_id: str, member: str) -> dict[str, dict[str, str]]:
+        """一次取出某成员在该团队的全部台账行：uri → {hash, state, source_ts}。"""
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT source_uri, content_hash FROM memory_copy WHERE team_id=? AND member=?",
-                (team_id, member)).fetchall()
-        return {str(row["source_uri"]): str(row["content_hash"]) for row in rows}
+                "SELECT source_uri, content_hash, state, source_ts FROM memory_copy"
+                " WHERE team_id=? AND member=?", (team_id, member)).fetchall()
+        return {str(row["source_uri"]): {"hash": str(row["content_hash"]),
+                                         "state": str(row["state"]),
+                                         "source_ts": str(row["source_ts"])} for row in rows}
 
-    def record_many(self, entries: list[tuple[str, str, str, str]]) -> None:
-        """批量落账：(team_id, source_uri, member, hash)，单事务。"""
+    def hashes(self, team_id: str, member: str) -> dict[str, str]:
+        return {uri: row["hash"] for uri, row in self.states(team_id, member).items()}
+
+    def record_many(self, entries: list[tuple[str, str, str, str, str, str]]) -> None:
+        """批量落账：(team_id, source_uri, member, hash, source_ts, state)，单事务。"""
         if not entries:
             return
         now = utc_now()
         with self._connect() as conn:
             conn.executemany(
                 "INSERT OR REPLACE INTO memory_copy"
-                " (team_id, source_uri, member, content_hash, copied_at) VALUES (?,?,?,?,?)",
-                [(t, u, m, h, now) for t, u, m, h in entries])
+                " (team_id, source_uri, member, content_hash, copied_at, source_ts, state)"
+                " VALUES (?,?,?,?,?,?,?)",
+                [(t, u, m, h, now, ts, st) for t, u, m, h, ts, st in entries])
 
-    def record(self, team_id: str, source_uri: str, member: str, digest: str) -> None:
-        with self._connect() as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO memory_copy"
-                " (team_id, source_uri, member, content_hash, copied_at) VALUES (?,?,?,?,?)",
-                (team_id, source_uri, member, digest, utc_now()))
+    def record(self, team_id: str, source_uri: str, member: str, digest: str,
+               source_ts: str = "", state: str = "active") -> None:
+        self.record_many([(team_id, source_uri, member, digest, source_ts, state)])
 
     def forget(self, team_id: str, source_uri: str | None = None) -> int:
         sql = "DELETE FROM memory_copy WHERE team_id=?"
@@ -131,30 +182,90 @@ class MemoryCopyStore:
         with self._connect() as conn:
             return conn.execute(sql, args).rowcount
 
+    def forget_one(self, team_id: str, source_uri: str, member: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "DELETE FROM memory_copy WHERE team_id=? AND source_uri=? AND member=?",
+                (team_id, source_uri, member))
+
+    def forget_member(self, team_id: str, member: str) -> int:
+        with self._connect() as conn:
+            return conn.execute(
+                "DELETE FROM memory_copy WHERE team_id=? AND member=?", (team_id, member)).rowcount
+
     def rows_of(self, team_id: str) -> list[tuple[str, str]]:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT member, source_uri FROM memory_copy WHERE team_id=?", (team_id,)).fetchall()
         return [(str(row["member"]), str(row["source_uri"])) for row in rows]
 
+    def rows_of_member(self, team_id: str, member: str) -> list[str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT source_uri FROM memory_copy WHERE team_id=? AND member=?",
+                (team_id, member)).fetchall()
+        return [str(row["source_uri"]) for row in rows]
+
+    def oldest_active(self, team_id: str, member: str, count: int,
+                      exempt: Iterable[str] = PRUNE_EXEMPT_TYPES) -> list[str]:
+        """取最旧的 active 行（按 copied_at），排除豁免类别。"""
+        clause = " AND ".join(f"source_uri NOT LIKE '%/memories/{kind}/%'" for kind in exempt)
+        sql = ("SELECT source_uri FROM memory_copy"
+               " WHERE team_id=? AND member=? AND state='active'")
+        if clause:
+            sql += " AND " + clause
+        sql += " ORDER BY copied_at ASC, source_uri ASC LIMIT ?"
+        with self._connect() as conn:
+            rows = conn.execute(sql, (team_id, member, max(0, int(count)))).fetchall()
+        return [str(row["source_uri"]) for row in rows]
+
+    def count_active(self, team_id: str, member: str,
+                     exempt: Iterable[str] = PRUNE_EXEMPT_TYPES) -> int:
+        """统计可淘汰的 active 条目（豁免类别不计入上限）。"""
+        clause = " AND ".join(f"source_uri NOT LIKE '%/memories/{kind}/%'" for kind in exempt)
+        sql = ("SELECT COUNT(*) AS n FROM memory_copy"
+               " WHERE team_id=? AND member=? AND state='active'")
+        if clause:
+            sql += " AND " + clause
+        with self._connect() as conn:
+            row = conn.execute(sql, (team_id, member)).fetchone()
+        return int(row["n"]) if row else 0
+
+    def mark_pruned(self, team_id: str, member: str, uris: list[str]) -> None:
+        """标墓碑：不删行，保留内容指纹，避免下一轮把同一版本重新写回来。"""
+        if not uris:
+            return
+        with self._connect() as conn:
+            conn.executemany(
+                "UPDATE memory_copy SET state='pruned'"
+                " WHERE team_id=? AND member=? AND source_uri=?",
+                [(team_id, member, uri) for uri in uris])
+
     def depth(self) -> dict[str, int]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT team_id, COUNT(*) AS n FROM memory_copy GROUP BY team_id")
+                "SELECT team_id, COUNT(*) AS n FROM memory_copy WHERE state='active' GROUP BY team_id"
+            ).fetchall()
         return {str(row["team_id"]): int(row["n"]) for row in rows}
 
 
 class MemoryCopyService:
-    """把团队 commit 产物复制到成员个人记忆。"""
+    """把团队 commit 产物复制到成员个人记忆（读 → 合并 → 写 → 淘汰）。"""
 
     def __init__(self, client: OVClient, sync: Any, store: MemoryCopyStore, *,
                  copy_types: Iterable[str] = DEFAULT_COPY_TYPES,
-                 parallel: int = 4) -> None:
+                 parallel: int = 4,
+                 per_member_limit: int = DEFAULT_PER_MEMBER_LIMIT,
+                 prune_batch: int = DEFAULT_PRUNE_BATCH,
+                 retention_days: int = 0) -> None:
         self.client = client
         self.sync = sync                      # 复用 sessions_of / members_of
         self.store = store
         self.copy_types = tuple(str(t).strip() for t in copy_types if str(t).strip())
         self.parallel = max(1, int(parallel))
+        self.per_member_limit = max(0, int(per_member_limit))
+        self.prune_batch = max(1, int(prune_batch))
+        self.retention_days = max(0, int(retention_days))
         self.last_report: dict[str, Any] = {}
 
     # ---------- 产物发现 ----------
@@ -188,88 +299,192 @@ class MemoryCopyService:
         except ValueError:
             return {}
 
-    # ---------- 复制 ----------
+    # ---------- 操作展开 ----------
 
-    def _ops(self, diff: dict[str, Any]) -> list[dict[str, Any]]:
+    def _ops(self, diff: dict[str, Any], *, team_id: str, rank: int = 0) -> list[dict[str, Any]]:
+        """把一份 diff 展开成操作列表（含删除），带排序键 ts/rank。"""
         operations = (diff or {}).get("operations") or {}
+        ts = str((diff or {}).get("extracted_at") or "")
         out: list[dict[str, Any]] = []
-        for kind in ("adds", "updates"):
+        for kind in ("adds", "updates", "deletes"):
             for item in operations.get(kind) or []:
                 uri = str(item.get("uri") or "")
-                if not uri or not item.get("after"):
+                if not uri:
                     continue
                 relative = _relative(uri, "")
-                kind_name = str(item.get("memory_type") or relative.split("/")[0])
+                memory_type = str(item.get("memory_type") or relative.split("/")[0])
                 # profile 是成员自己的画像，团队版本写进去会覆盖真人画像，永久排除
-                if relative.startswith("profile") or kind_name == "profile":
+                if relative.startswith("profile") or memory_type == "profile":
                     continue
-                if self.copy_types and kind_name not in self.copy_types:
+                if self.copy_types and memory_type not in self.copy_types:
                     continue
-                out.append({"kind": kind, "uri": uri, "text": str(item["after"])})
+                deleting = kind == "deletes"
+                if not deleting and not item.get("after"):
+                    continue
+                out.append({"team_id": team_id, "uri": uri,
+                            "kind": "delete" if deleting else "write",
+                            "memory_type": memory_type,
+                            "text": "" if deleting else str(item["after"]),
+                            "ts": ts, "rank": int(rank)})
         return out
 
-    def _dest(self, member: str, code: str, op: dict[str, Any] | None, relative: str) -> str:
-        """标准类别目录 + 团队前缀文件名；cases 归并到 experiences（cases 不被召回）。"""
-        kind = str((op or {}).get("memory_type") or relative.split("/")[0])
-        category = CATEGORY_DIR.get(kind, "experiences")
+    def collect_entries(self, team: Any, session_ids: list[str]) -> list[dict[str, Any]]:
+        """阶段一：并行读各会话的 diff，展开成操作列表。"""
+        lock = threading.Lock()
+        entries: list[dict[str, Any]] = []
+        errors: list[str] = []
+
+        def one(session_id: str) -> None:
+            try:
+                archive = self.latest_archive(team, session_id)
+                if not archive:
+                    return
+                rank = int(re.search(r"archive_(\d+)", archive).group(1)) \
+                    if re.search(r"archive_(\d+)", archive) else 0
+                ops = self._ops(self.diff_of(team, archive), team_id=team.team_id, rank=rank)
+            except Exception as exc:                  # 单会话失败不影响整轮
+                with lock:
+                    errors.append(f"{session_id}: {str(exc)[:160]}")
+                return
+            with lock:
+                entries.extend(ops)
+
+        if not session_ids:
+            return entries
+        with ThreadPoolExecutor(max_workers=self.parallel, thread_name_prefix="memcopy-read") as pool:
+            list(pool.map(one, session_ids))
+        if errors:
+            self.last_report.setdefault("errors", []).extend(errors)
+        return entries
+
+    # ---------- 落盘 ----------
+
+    def _dest(self, member: str, code: str, memory_type: str, relative: str) -> str:
+        """标准类别目录 + 团队前缀文件名。"""
+        category = CATEGORY_DIR.get(memory_type, "experiences")
         name = _clean_name(relative.rsplit("/", 1)[-1])
         return f"{DEST_ROOT.format(member=member, category=category)}/{code}-{name}"
 
-    def copy_session(self, team: Any, session_id: str, *, dry_run: bool = False) -> dict[str, Any]:
-        """把一个会话的 commit 产物复制给团队所有成员。"""
+    def _write_one(self, team: Any, op: dict[str, Any], member: str, code: str,
+                   known: dict[str, dict[str, str]]) -> tuple[str, tuple[str, str, str, str, str, str] | None]:
+        """写一份产物给一个成员；返回 (动作, 待落账行)。"""
+        relative = _relative(op["uri"], team.memory_user)
+        if not relative:
+            return "skip", None
+        content = _clean(op["text"])
+        # 幂等指纹只认「团队内容」，不含复制时间，否则每轮都会被当成变更
+        digest = _digest(f"{team.name}\n{op['uri']}\n{content}")
+        row = known.get(op["uri"]) or {}
+        if row.get("hash") == digest and row.get("state") == "pruned":
+            return "skip", None            # 这一版已淘汰，不再回流（墓碑）
+        if row.get("hash") == digest:
+            return "skip", None            # 已是当前版本
+        if row.get("source_ts") and op["ts"] and row["source_ts"] > op["ts"]:
+            return "skip", None            # 库里更新，不能拿旧的覆盖
+        body = PROVENANCE.format(team=team.name, source_uri=op["uri"], at=utc_now()) + content
+        dest = self._dest(member, code, op["memory_type"], relative)
+        try:
+            self.client.write_text(self.client.user_key(member), dest, body)
+        except OVError as exc:
+            raise OVError(exc.status, f"{member} {relative}: {exc.message}") from exc
+        known[op["uri"]] = {"hash": digest, "state": "active", "source_ts": op["ts"]}
+        return "copied", (team.team_id, op["uri"], member, digest, op["ts"], "active")
+
+    def _delete_one(self, team: Any, op: dict[str, Any], member: str, code: str,
+                    known: dict[str, dict[str, str]]) -> str:
+        if op["uri"] not in known:
+            return "skip"                  # 没复制过，不用删
+        relative = _relative(op["uri"], team.memory_user)
+        if not relative:
+            return "skip"
+        dest = self._dest(member, code, op["memory_type"], relative)
+        try:
+            self.client.delete_path(self.client.user_key(member), dest)
+        except OVError as exc:
+            if getattr(exc, "status", 0) != 404:
+                raise OVError(exc.status, f"{member} {relative}: {exc.message}") from exc
+        self.store.forget_one(team.team_id, op["uri"], member)
+        known.pop(op["uri"], None)
+        return "deleted"
+
+    def apply_ops(self, team: Any, ops: list[dict[str, Any]], *,
+                  dry_run: bool = False) -> dict[str, Any]:
+        """阶段三：每条操作写给团队全部成员（一个 uri 只写一次）。"""
+        result = {"copied": 0, "skipped": 0, "deleted": 0, "failed": 0, "errors": []}
         members = self.sync.members_of(team)
-        result = {"session_id": session_id, "written": 0, "skipped": 0,
-                  "failed": 0, "files": 0, "errors": []}
-        if not members:
+        if not members or not ops:
             return result
-        archive = self.latest_archive(team, session_id)
-        if not archive:
-            return result
-        ops = self._ops(self.diff_of(team, archive))
-        result["files"] = len(ops)
-        if not ops:
-            return result
-        known = {member: self.store.hashes(team.team_id, member) for member in members}
-        pending: list[tuple[str, str, str, str]] = []
         code = getattr(team, "memory_user", "") or getattr(team, "slug", "")
+        known = {member: self.store.states(team.team_id, member) for member in members}
+        pending: list[tuple[str, str, str, str, str, str]] = []
         for op in ops:
-            relative = _relative(op["uri"], team.memory_user)
-            if not relative:
-                continue
-            content = _clean(op["text"])
-            # 幂等指纹只认「团队内容」，不含复制时间，否则每轮都会被当成变更
-            digest = _digest(f"{team.name}\n{op['uri']}\n{content}")
-            body = PROVENANCE.format(team=team.name, source_uri=op["uri"], at=utc_now()) + content
             for member in members:
-                if known[member].get(op["uri"]) == digest:
-                    result["skipped"] += 1
-                    continue
-                if dry_run:
-                    result["written"] += 1
-                    continue
-                dest = self._dest(member, code, op, relative)
                 try:
-                    self.client.write_text(self.client.user_key(member), dest, body)
+                    if op["kind"] == "delete":
+                        action = self._delete_one(team, op, member, code, known[member])
+                        result["deleted" if action == "deleted" else "skipped"] += 1
+                    else:
+                        if dry_run:
+                            result["copied"] += 1
+                            continue
+                        action, row = self._write_one(team, op, member, code, known[member])
+                        result["copied" if action == "copied" else "skipped"] += 1
+                        if row:
+                            pending.append(row)
                 except OVError as exc:
                     result["failed"] += 1
-                    result["errors"].append(f"{member} {relative}: {exc.message}")
-                    continue
-                pending.append((team.team_id, op["uri"], member, digest))
-                known[member][op["uri"]] = digest
-                result["written"] += 1
+                    result["errors"].append(str(exc.message)[:200])
         if not dry_run:
             self.store.record_many(pending)
         return result
+
+    def prune(self, team: Any, *, dry_run: bool = False) -> dict[str, int]:
+        """超上限时淘汰最旧副本（留墓碑，避免下一轮重新写回）。"""
+        result = {"pruned": 0, "failed": 0}
+        if self.per_member_limit <= 0:
+            return result
+        code = getattr(team, "memory_user", "") or getattr(team, "slug", "")
+        for member in self.sync.members_of(team):
+            excess = self.store.count_active(team.team_id, member) - self.per_member_limit
+            if excess <= 0:
+                continue
+            uris = self.store.oldest_active(team.team_id, member, min(excess, self.prune_batch))
+            for uri in uris:
+                memory_type = _relative(uri, team.memory_user).split("/")[0]
+                relative = _relative(uri, team.memory_user)
+                dest = self._dest(member, code, memory_type, relative)
+                try:
+                    if not dry_run:
+                        self.client.delete_path(self.client.user_key(member), dest)
+                except OVError as exc:
+                    if getattr(exc, "status", 0) != 404:
+                        result["failed"] += 1
+                        continue
+                if not dry_run:
+                    self.store.mark_pruned(team.team_id, member, [uri])
+                result["pruned"] += 1
+        return result
+
+    # ---------- 兼容入口 ----------
+
+    def copy_session(self, team: Any, session_id: str, *, dry_run: bool = False) -> dict[str, Any]:
+        """单会话复制（保留给调试与旧调用方）。"""
+        entries = self.collect_entries(team, [session_id])
+        ops = merge_ops(entries)
+        one = self.apply_ops(team, ops, dry_run=dry_run)
+        return {"session_id": session_id, "written": one["copied"], "skipped": one["skipped"],
+                "failed": one["failed"], "files": len(ops), "errors": one["errors"]}
 
     def purge_team(self, team: Any, *, limit: int = 2000) -> dict[str, int]:
         """删团队前清掉成员空间里的成品副本，避免团队没了记忆还在。"""
         code = getattr(team, "memory_user", "") or getattr(team, "slug", "")
         removed = failed = 0
         for member, source_uri in self.store.rows_of(team.team_id)[:limit]:
+            memory_type = _relative(source_uri, code).split("/")[0]
             relative = _relative(source_uri, code)
             if not relative:
                 continue
-            dest = self._dest(member, code, None, relative)
+            dest = self._dest(member, code, memory_type, relative)
             try:
                 self.client.delete_path(self.client.user_key(member), dest)
                 removed += 1
@@ -278,43 +493,55 @@ class MemoryCopyService:
         self.store.forget(team.team_id)
         return {"removed_copies": removed, "failed_copies": failed}
 
+    def purge_member(self, team: Any, member: str) -> dict[str, int]:
+        """成员离开团队时清掉他空间里的团队副本（只删台账登记过的）。"""
+        code = getattr(team, "memory_user", "") or getattr(team, "slug", "")
+        removed = failed = 0
+        for source_uri in self.store.rows_of_member(team.team_id, member):
+            relative = _relative(source_uri, code)
+            if not relative:
+                continue
+            memory_type = relative.split("/")[0]
+            dest = self._dest(member, code, memory_type, relative)
+            try:
+                self.client.delete_path(self.client.user_key(member), dest)
+                removed += 1
+            except OVError as exc:
+                if getattr(exc, "status", 0) != 404:
+                    failed += 1
+        self.store.forget_member(team.team_id, member)
+        return {"removed_copies": removed, "failed_copies": failed}
+
+    # ---------- 一轮 ----------
+
     def run_round(self, teams: dict[str, Any], *, session_limit: int = 0,
                   dry_run: bool = False) -> dict[str, Any]:
-        """一轮：团队 × 会话（每个会话一次性写给全部成员）。"""
+        """一轮：读 → 合并 → 写 → 淘汰。"""
         started = time.time()
-        report: dict[str, Any] = {"mode": "products", "teams": sorted(teams),
-                                  "sessions": 0, "files": 0, "copied": 0, "skipped": 0,
-                                  "failed": 0, "errors": [], "dry_run": dry_run}
-        jobs: list[tuple[Any, str]] = []
+        report: dict[str, Any] = {"mode": "products", "teams": sorted(teams), "sessions": 0,
+                                  "files": 0, "deduped": 0, "copied": 0, "skipped": 0,
+                                  "deleted": 0, "pruned": 0, "failed": 0, "errors": [],
+                                  "dry_run": dry_run}
+        session_total = 0
         for team in teams.values():
             sessions = self.sync.sessions_of(team)
             if session_limit > 0:
                 sessions = sessions[:session_limit]
-            jobs.extend((team, row["session_id"]) for row in sessions)
-        report["sessions"] = len(jobs)
-        if not jobs:
-            report["elapsed_seconds"] = round(time.time() - started, 1)
-            self.last_report = report
-            return report
-
-        lock = threading.Lock()
-
-        def work(job: tuple[Any, str]) -> None:
-            team, session_id = job
-            try:
-                one = self.copy_session(team, session_id, dry_run=dry_run)
-            except Exception as exc:                      # 单会话失败不影响整轮
-                with lock:
-                    report["errors"].append(f"{session_id}: {str(exc)[:160]}")
-                return
-            with lock:
-                for field in ("written", "skipped", "failed", "files"):
-                    report["copied" if field == "written" else field] += one[field]
-                report["errors"].extend(one["errors"])
-
-        with ThreadPoolExecutor(max_workers=self.parallel, thread_name_prefix="memcopy") as pool:
-            list(pool.map(work, jobs))
-
+            session_total += len(sessions)
+            entries = self.collect_entries(team, [row["session_id"] for row in sessions])
+            ops = merge_ops(entries)
+            report["deduped"] += max(0, len(entries) - len(ops))
+            report["files"] += len(ops)
+            one = self.apply_ops(team, ops, dry_run=dry_run)
+            for field in ("copied", "skipped", "deleted", "failed"):
+                report[field] += one[field]
+            report["errors"].extend(one["errors"])
+            if not dry_run:
+                pruned = self.prune(team)
+                report["pruned"] += pruned["pruned"]
+                if pruned["failed"]:
+                    report["errors"].append(f"{team.team_id} 淘汰失败 {pruned['failed']} 条")
+        report["sessions"] = session_total
         report["elapsed_seconds"] = round(time.time() - started, 1)
         report["finished_at"] = utc_now()
         report["queue"] = self.store.depth()

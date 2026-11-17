@@ -1,0 +1,219 @@
+"""团队记忆治理：合并、删除传播、水位、墓碑、上限淘汰的单元测试。
+
+全部用假 client，不碰真实 OpenViking，可离线跑：
+
+    python -m unittest discover -s test -v
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from src.core.ovclient import OVError                      # noqa: E402
+from src.domain.memcopy import (                          # noqa: E402
+    MemoryCopyService, MemoryCopyStore, merge_ops,
+)
+
+TEAM = SimpleNamespace(team_id="t1", name="研发团队", memory_user="TeamRD", slug="team-1")
+SRC_A = "viking://user/TeamRD/memories/experiences/a.md"
+SRC_B = "viking://user/TeamRD/memories/experiences/b.md"
+SRC_C = "viking://user/TeamRD/memories/experiences/c.md"
+SRC_CASE = "viking://user/TeamRD/memories/cases/x.md"
+
+
+class FakeClient:
+    """只实现复制用到的最小面：写文件、删文件、按成员取 key。"""
+
+    def __init__(self) -> None:
+        self.files: dict[str, str] = {}
+        self.deleted: list[str] = []
+
+    def user_key(self, member: str) -> str:
+        return f"key:{member}"
+
+    def write_text(self, key: str, uri: str, content: str) -> None:
+        self.files[uri] = content
+
+    def delete_path(self, key: str, uri: str, recursive: bool = True) -> None:
+        if uri not in self.files:
+            raise OVError(404, f"File not found: {uri}")
+        self.files.pop(uri)
+        self.deleted.append(uri)
+
+
+class FakeSync:
+    def __init__(self, members: list[str]) -> None:
+        self._members = list(members)
+
+    def members_of(self, team) -> list[str]:
+        return list(self._members)
+
+    def sessions_of(self, team) -> list[dict]:
+        return []
+
+
+def _op(uri: str, kind: str, text: str, ts: str, memory_type: str = "experiences",
+        rank: int = 1) -> dict:
+    return {"team_id": TEAM.team_id, "uri": uri, "kind": kind, "memory_type": memory_type,
+            "text": text, "ts": ts, "rank": rank}
+
+
+class GovernanceTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.tmp.close()
+        self.store = MemoryCopyStore(self.tmp.name)
+        self.client = FakeClient()
+        self.sync = FakeSync(["alice"])
+        self.service = MemoryCopyService(self.client, self.sync, self.store, parallel=1,
+                                         per_member_limit=0)
+
+    def tearDown(self) -> None:
+        os.unlink(self.tmp.name)
+
+    # ---- 合并 ----
+
+    def test_merge_keeps_newest(self) -> None:
+        old = _op(SRC_A, "write", "old", "2026-11-16T10:00:00+00:00")
+        new = _op(SRC_A, "write", "new", "2026-11-16T11:00:00+00:00")
+        merged = merge_ops([old, new])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["text"], "new")
+
+    def test_merge_same_ts_uses_rank(self) -> None:
+        low = _op(SRC_A, "write", "older", "2026-11-16T10:00:00+00:00", rank=1)
+        high = _op(SRC_A, "write", "newer", "2026-11-16T10:00:00+00:00", rank=5)
+        self.assertEqual(merge_ops([low, high])[0]["text"], "newer")
+
+    def test_delete_wins_over_older_add(self) -> None:
+        add = _op(SRC_A, "write", "内容", "2026-11-16T10:00:00+00:00")
+        delete = _op(SRC_A, "delete", "", "2026-11-16T11:00:00+00:00")
+        merged = merge_ops([add, delete])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["kind"], "delete")
+
+    def test_add_wins_over_older_delete(self) -> None:
+        delete = _op(SRC_A, "delete", "", "2026-11-16T10:00:00+00:00")
+        add = _op(SRC_A, "write", "重建", "2026-11-16T11:00:00+00:00")
+        merged = merge_ops([delete, add])
+        self.assertEqual(merged[0]["kind"], "write")
+
+    # ---- 写入与幂等 ----
+
+    def test_write_then_skip_same_content(self) -> None:
+        ops = [_op(SRC_A, "write", "内容", "2026-11-16T10:00:00+00:00")]
+        first = self.service.apply_ops(TEAM, ops)
+        second = self.service.apply_ops(TEAM, ops)
+        self.assertEqual(first["copied"], 1)
+        self.assertEqual(second["copied"], 0)
+        self.assertEqual(second["skipped"], 1)
+
+    def test_older_source_ts_not_written(self) -> None:
+        """库里版本更新时，旧内容不能覆盖（跨轮竞态保护）。"""
+        newer = _op(SRC_A, "write", "新版", "2026-11-16T12:00:00+00:00")
+        self.service.apply_ops(TEAM, [newer])
+        before = dict(self.client.files)
+
+        older = _op(SRC_A, "write", "旧版", "2026-11-16T09:00:00+00:00")
+        result = self.service.apply_ops(TEAM, [older])
+        self.assertEqual(result["copied"], 0)
+        self.assertEqual(self.client.files, before)
+
+    # ---- 删除传播 ----
+
+    def test_delete_removes_copy_and_ledger(self) -> None:
+        ops = [_op(SRC_A, "write", "内容", "2026-11-16T10:00:00+00:00")]
+        self.service.apply_ops(TEAM, ops)
+        self.assertEqual(len(self.client.files), 1)
+
+        delete = [_op(SRC_A, "delete", "", "2026-11-16T11:00:00+00:00")]
+        result = self.service.apply_ops(TEAM, delete)
+        self.assertEqual(result["deleted"], 1)
+        self.assertEqual(self.client.files, {})
+        self.assertEqual(self.store.rows_of_member(TEAM.team_id, "alice"), [])
+
+    def test_delete_unknown_uri_is_noop(self) -> None:
+        delete = [_op(SRC_B, "delete", "", "2026-11-16T11:00:00+00:00")]
+        result = self.service.apply_ops(TEAM, delete)
+        self.assertEqual(result["deleted"], 0)
+        self.assertEqual(result["skipped"], 1)
+
+    # ---- 墓碑（防振荡）----
+
+    def test_pruned_tombstone_prevents_rewrite(self) -> None:
+        ops = [_op(SRC_A, "write", "内容", "2026-11-16T10:00:00+00:00")]
+        self.service.apply_ops(TEAM, ops)
+        dest = next(iter(self.client.files))
+        self.client.delete_path("key:alice", dest)          # 模拟被淘汰删掉
+        self.store.mark_pruned(TEAM.team_id, "alice", [SRC_A])
+
+        again = self.service.apply_ops(TEAM, ops)           # 同一版本再次到来
+        self.assertEqual(again["copied"], 0)
+        self.assertNotIn(dest, self.client.files)           # 不会重新写回来
+
+    def test_changed_content_reactivates_pruned(self) -> None:
+        ops = [_op(SRC_A, "write", "内容", "2026-11-16T10:00:00+00:00")]
+        self.service.apply_ops(TEAM, ops)
+        dest = next(iter(self.client.files))
+        self.client.delete_path("key:alice", dest)
+        self.store.mark_pruned(TEAM.team_id, "alice", [SRC_A])
+
+        changed = [_op(SRC_A, "write", "内容已更新", "2026-11-16T12:00:00+00:00")]
+        result = self.service.apply_ops(TEAM, changed)
+        self.assertEqual(result["copied"], 1)
+        self.assertIn(dest, self.client.files)
+
+    # ---- 上限淘汰 ----
+
+    def test_prune_keeps_limit(self) -> None:
+        service = MemoryCopyService(self.client, self.sync, self.store, parallel=1,
+                                    per_member_limit=2, prune_batch=10)
+        service.apply_ops(TEAM, [
+            _op(SRC_A, "write", "a", "2026-11-16T10:00:00+00:00"),
+            _op(SRC_B, "write", "b", "2026-11-16T10:00:01+00:00"),
+            _op(SRC_C, "write", "c", "2026-11-16T10:00:02+00:00"),
+        ])
+        self.assertEqual(service.store.count_active(TEAM.team_id, "alice"), 3)
+
+        result = service.prune(TEAM)
+        self.assertEqual(result["pruned"], 1)
+        self.assertEqual(service.store.count_active(TEAM.team_id, "alice"), 2)
+        self.assertEqual(len(self.client.files), 2)
+
+    def test_prune_exempts_cases(self) -> None:
+        service = MemoryCopyService(self.client, self.sync, self.store, parallel=1,
+                                    per_member_limit=1, prune_batch=10)
+        service.apply_ops(TEAM, [
+            _op(SRC_CASE, "write", "案例", "2026-11-16T10:00:00+00:00", memory_type="cases"),
+            _op(SRC_A, "write", "经验 a", "2026-11-16T10:00:01+00:00"),
+            _op(SRC_B, "write", "经验 b", "2026-11-16T10:00:02+00:00"),
+        ])
+        service.prune(TEAM)
+        rows = service.store.rows_of_member(TEAM.team_id, "alice")
+        self.assertIn(SRC_CASE, rows, "cases 应豁免淘汰")
+        # 上限只约束可淘汰条目：2 条 experiences 削到 1 条，cases 那条保留（台账留墓碑，故 rows 含 3 行）
+        self.assertEqual(service.store.count_active(TEAM.team_id, "alice", exempt=()), 2)
+        self.assertEqual(service.store.count_active(TEAM.team_id, "alice"), 1)
+        self.assertEqual(len(self.client.files), 2)
+
+    # ---- 成员生命周期 ----
+
+    def test_purge_member_clears_only_team_copies(self) -> None:
+        self.service.apply_ops(TEAM, [_op(SRC_A, "write", "内容", "2026-11-16T10:00:00+00:00")])
+        own = "viking://user/alice/memories/cases/我自己的.md"
+        self.client.write_text("key:alice", own, "个人记忆")
+
+        result = self.service.purge_member(TEAM, "alice")
+        self.assertEqual(result["removed_copies"], 1)
+        self.assertEqual(list(self.client.files), [own])     # 自己的记忆不动
+        self.assertEqual(self.store.rows_of_member(TEAM.team_id, "alice"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
