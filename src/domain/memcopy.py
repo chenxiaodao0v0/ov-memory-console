@@ -438,25 +438,28 @@ class MemoryCopyService:
             self.store.record_many(pending)
         return result
 
-    def reconcile(self, team: Any, *, dry_run: bool = False) -> dict[str, int]:
+    def alive_uris(self, team: Any) -> set[str] | None:
+        """团队空间 memories 下现存的文件集合；列不出来返回 None（调用方不做破坏性动作）。"""
+        try:
+            nodes = self.client.list_tree(self.client.user_key(team.memory_user),
+                                          f"viking://user/{team.memory_user}/memories")
+        except OVError:
+            return None
+        return {str(node.get("uri")) for node in nodes
+                if node.get("uri") and not node.get("isDir")}
+
+    def reconcile(self, team: Any, *, alive: set[str] | None = None,
+                  dry_run: bool = False) -> dict[str, int]:
         """以团队空间实际文件集为准对账：源文件没了，就删成员副本。
 
         覆盖三种情况：手工在团队空间删文件、删除发生在更早的归档（我们只读最新归档）、
         记忆被重命名/重组导致旧 uri 消失。
         """
         result = {"reconciled": 0, "reconcile_failed": 0}
-        alive: set[str] = set()
-        try:
-            nodes = self.client.list_tree(self.client.user_key(team.memory_user),
-                                          f"viking://user/{team.memory_user}/memories")
-        except OVError:
-            return result                      # 列不出来就不做破坏性动作
-        for node in nodes:
-            uri = str(node.get("uri") or "")
-            if uri and not node.get("isDir"):
-                alive.add(uri)
-        if not alive:
-            return result                      # 空目录多半是异常，宁可不动
+        alive_now = alive if alive is not None else self.alive_uris(team)
+        if not alive_now:
+            return result                      # 列不出来或空目录：宁可不动
+        alive = alive_now
 
         code = getattr(team, "memory_user", "") or getattr(team, "slug", "")
         members = set(self.sync.members_of(team))
@@ -562,7 +565,7 @@ class MemoryCopyService:
         started = time.time()
         report: dict[str, Any] = {"mode": "products", "teams": sorted(teams), "sessions": 0,
                                   "files": 0, "deduped": 0, "copied": 0, "skipped": 0,
-                                  "deleted": 0, "reconciled": 0, "pruned": 0, "failed": 0, "errors": [],
+                                  "deleted": 0, "reconciled": 0, "stale_ops": 0, "pruned": 0, "failed": 0, "errors": [],
                                   "dry_run": dry_run}
         session_total = 0
         for team in teams.values():
@@ -573,13 +576,20 @@ class MemoryCopyService:
             entries = self.collect_entries(team, [row["session_id"] for row in sessions])
             ops = merge_ops(entries)
             report["deduped"] += max(0, len(entries) - len(ops))
+            # 团队空间里已经不存在的源文件：不写，直接算作过期操作（否则写完又要被对账删掉）
+            alive = self.alive_uris(team)
+            if alive:
+                stale = [op for op in ops if op["kind"] == "write" and op["uri"] not in alive]
+                if stale:
+                    report["stale_ops"] += len(stale)
+                    ops = [op for op in ops if op not in stale]
             report["files"] += len(ops)
             one = self.apply_ops(team, ops, dry_run=dry_run)
             for field in ("copied", "skipped", "deleted", "failed"):
                 report[field] += one[field]
             report["errors"].extend(one["errors"])
             if not dry_run:
-                rec = self.reconcile(team)
+                rec = self.reconcile(team, alive=alive)
                 report["reconciled"] += rec["reconciled"]
                 if rec["reconcile_failed"]:
                     report["errors"].append(f"{team.team_id} 对账删除失败 {rec['reconcile_failed']} 条")
