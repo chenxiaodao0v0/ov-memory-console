@@ -213,3 +213,29 @@ git tag                    # 看发布点
 **密钥不进仓库**：`config*.json` 的 `root_key` 一律留空，真实密钥走环境变量
 （`OV_LOCAL_ROOT_KEY` / `OV_COMPANY_ROOT_KEY`）。`shares*.db`、`audit*.log`、`__pycache__/`
 已在 `.gitignore` 中排除。
+
+## 本机自启（可选）
+
+机器重启后，Docker、OpenViking 容器和两个控制台都需要重新拉起来。用计划任务 + 一个脚本可以自动化：
+
+- 脚本：`scripts/start.autostart.ps1`（幂等：已在运行就跳过；密钥运行时从本机配置读取，不落盘）
+- 计划任务：`OV-Memory-Console-Autostart`，登录后 1 分钟触发，用系统 PowerShell 5.1 执行
+- 日志：`data/autostart.log`（每步都有记录，排障先看它）
+
+实测冷启动（Docker 引擎关闭 + 两个控制台都停）：约 100 秒后 `8765` / `8766` 均健康。
+顺序是 Docker 引擎 → 等 `1933` 端口 → 等 OV 自己的 `/health` 就绪（冷启动时模型还在加载，
+提前起控制台会卡住）→ 再起两个控制台（失败自动重试一次）。
+
+运维命令：
+
+```powershell
+# 手动跑一次（等同登录触发）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\start.autostart.ps1
+
+# 看任务状态 / 立即触发
+Get-ScheduledTaskInfo -TaskName 'OV-Memory-Console-Autostart'
+Start-ScheduledTask -TaskName 'OV-Memory-Console-Autostart'
+
+# 不再需要自启
+Unregister-ScheduledTask -TaskName 'OV-Memory-Console-Autostart' -Confirm:$false
+```
