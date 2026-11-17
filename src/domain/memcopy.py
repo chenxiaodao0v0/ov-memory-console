@@ -438,6 +438,48 @@ class MemoryCopyService:
             self.store.record_many(pending)
         return result
 
+    def reconcile(self, team: Any, *, dry_run: bool = False) -> dict[str, int]:
+        """以团队空间实际文件集为准对账：源文件没了，就删成员副本。
+
+        覆盖三种情况：手工在团队空间删文件、删除发生在更早的归档（我们只读最新归档）、
+        记忆被重命名/重组导致旧 uri 消失。
+        """
+        result = {"reconciled": 0, "reconcile_failed": 0}
+        alive: set[str] = set()
+        try:
+            nodes = self.client.list_tree(self.client.user_key(team.memory_user),
+                                          f"viking://user/{team.memory_user}/memories")
+        except OVError:
+            return result                      # 列不出来就不做破坏性动作
+        for node in nodes:
+            uri = str(node.get("uri") or "")
+            if uri and not node.get("isDir"):
+                alive.add(uri)
+        if not alive:
+            return result                      # 空目录多半是异常，宁可不动
+
+        code = getattr(team, "memory_user", "") or getattr(team, "slug", "")
+        members = set(self.sync.members_of(team))
+        gone = [(member, uri) for member, uri in self.store.rows_of(team.team_id)
+                if member in members and uri not in alive]
+        for member, uri in gone:
+            relative = _relative(uri, code)
+            if not relative:
+                continue
+            dest = self._dest(member, code, relative.split("/")[0], relative)
+            try:
+                if not dry_run:
+                    try:
+                        self.client.delete_path(self.client.user_key(member), dest)
+                    except OVError as exc:
+                        if getattr(exc, "status", 0) != 404:
+                            raise
+                    self.store.forget_one(team.team_id, uri, member)
+                result["reconciled"] += 1
+            except OVError:
+                result["reconcile_failed"] += 1
+        return result
+
     def prune(self, team: Any, *, dry_run: bool = False) -> dict[str, int]:
         """超上限时淘汰最旧副本（留墓碑，避免下一轮重新写回）。"""
         result = {"pruned": 0, "failed": 0}
@@ -520,7 +562,7 @@ class MemoryCopyService:
         started = time.time()
         report: dict[str, Any] = {"mode": "products", "teams": sorted(teams), "sessions": 0,
                                   "files": 0, "deduped": 0, "copied": 0, "skipped": 0,
-                                  "deleted": 0, "pruned": 0, "failed": 0, "errors": [],
+                                  "deleted": 0, "reconciled": 0, "pruned": 0, "failed": 0, "errors": [],
                                   "dry_run": dry_run}
         session_total = 0
         for team in teams.values():
@@ -537,6 +579,10 @@ class MemoryCopyService:
                 report[field] += one[field]
             report["errors"].extend(one["errors"])
             if not dry_run:
+                rec = self.reconcile(team)
+                report["reconciled"] += rec["reconciled"]
+                if rec["reconcile_failed"]:
+                    report["errors"].append(f"{team.team_id} 对账删除失败 {rec['reconcile_failed']} 条")
                 pruned = self.prune(team)
                 report["pruned"] += pruned["pruned"]
                 if pruned["failed"]:

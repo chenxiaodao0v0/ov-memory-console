@@ -33,6 +33,10 @@ class FakeClient:
     def __init__(self) -> None:
         self.files: dict[str, str] = {}
         self.deleted: list[str] = []
+        self.team_files: set[str] = set()      # 团队空间里「还活着」的源文件
+
+    def list_tree(self, key: str, uri: str) -> list[dict]:
+        return [{"uri": path, "isDir": False} for path in sorted(self.team_files)]
 
     def user_key(self, member: str) -> str:
         return f"key:{member}"
@@ -203,6 +207,49 @@ class GovernanceTest(unittest.TestCase):
         self.assertEqual(len(self.client.files), 2)
 
     # ---- 成员生命周期 ----
+
+    # ---- 对账：源文件消失 ----
+
+    def test_reconcile_removes_copy_when_source_gone(self) -> None:
+        """删掉团队空间其中一条记忆：只有它的成员副本被清，别的照旧。"""
+        self.client.team_files = {SRC_A, SRC_B}
+        self.service.apply_ops(TEAM, [
+            _op(SRC_A, "write", "内容 A", "2026-11-16T10:00:00+00:00"),
+            _op(SRC_B, "write", "内容 B", "2026-11-16T10:01:00+00:00"),
+        ])
+        self.assertEqual(len(self.client.files), 2)
+
+        self.client.team_files.discard(SRC_A)   # 模拟在团队空间手工删掉 A
+        result = self.service.reconcile(TEAM)
+        self.assertEqual(result["reconciled"], 1)
+        self.assertEqual(len(self.client.files), 1)
+        self.assertEqual(self.store.rows_of_member(TEAM.team_id, "alice"), [SRC_B])
+
+    def test_reconcile_all_gone_is_skipped(self) -> None:
+        """整目录列不出文件时按安全阀跳过（避免一次误判清空所有人副本）。"""
+        self.client.team_files = {SRC_A}
+        self.service.apply_ops(TEAM, [_op(SRC_A, "write", "内容", "2026-11-16T10:00:00+00:00")])
+        self.client.team_files.clear()
+        result = self.service.reconcile(TEAM)
+        self.assertEqual(result["reconciled"], 0)
+        self.assertEqual(len(self.client.files), 1)
+
+    def test_reconcile_keeps_copy_when_source_alive(self) -> None:
+        self.client.team_files = {SRC_A}
+        self.service.apply_ops(TEAM, [_op(SRC_A, "write", "内容", "2026-11-16T10:00:00+00:00")])
+        result = self.service.reconcile(TEAM)
+        self.assertEqual(result["reconciled"], 0)
+        self.assertEqual(len(self.client.files), 1)
+
+    def test_reconcile_skips_when_listing_empty(self) -> None:
+        """团队空间列不出文件时不做破坏性动作。"""
+        self.client.team_files = {SRC_A}
+        self.service.apply_ops(TEAM, [_op(SRC_A, "write", "内容", "2026-11-16T10:00:00+00:00")])
+        self.client.team_files.clear()
+        self.service.client.list_tree = lambda key, uri: []
+        result = self.service.reconcile(TEAM)
+        self.assertEqual(result["reconciled"], 0)
+        self.assertEqual(len(self.client.files), 1)
 
     def test_purge_member_clears_only_team_copies(self) -> None:
         self.service.apply_ops(TEAM, [_op(SRC_A, "write", "内容", "2026-11-16T10:00:00+00:00")])
