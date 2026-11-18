@@ -263,6 +263,15 @@ def route_team_join(client: OVClient, query: dict[str, list[str]], body: dict[st
                                     "teams": [item["name"] for item in result["teams"]],
                                     "missing": result["missing"]})
     clear_boards_cache()   # 成员变了，板块快照作废
+    # 新成员不该等到下一个 30 分钟窗口才看到团队记忆：加入后立刻触发该团队一轮（含回填）
+    service = getattr(client, "team_sync_service", None)
+    triggered = []
+    if service is not None and getattr(service, "enabled", True):
+        for item in result["teams"]:
+            if service.run_async(item["team_id"]).get("started"):
+                triggered.append(item["team_id"])
+    if triggered:
+        result["sync_triggered"] = triggered
     return result
 
 
