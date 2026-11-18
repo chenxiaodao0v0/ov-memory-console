@@ -690,7 +690,11 @@ class MemoryCopyService:
         return {"removed_copies": removed, "failed_copies": failed}
 
     def purge_member(self, team: Any, member: str) -> dict[str, int]:
-        """成员离开团队时清掉他空间里的团队副本（只删台账登记过的）。"""
+        """成员离开团队时清掉他空间里的团队副本。
+
+        两条路都走：① 按台账删（知道源 URI 的）；② 按文件名前缀兜底扫三个类别目录，
+        清掉「台账早就没有、但文件还在」的历史残留——只认可信的团队前缀，不动成员自己的记忆。
+        """
         code = getattr(team, "memory_user", "") or getattr(team, "slug", "")
         removed = failed = 0
         for source_uri in self.store.rows_of_member(team.team_id, member):
@@ -705,6 +709,24 @@ class MemoryCopyService:
             except OVError as exc:
                 if getattr(exc, "status", 0) != 404:
                     failed += 1
+        # 前缀兜底：台账缺行的历史副本也要清干净
+        for category in set(CATEGORY_DIR.values()):
+            try:
+                nodes = self.client.list_tree(self.client.user_key(member),
+                                              f"viking://user/{member}/memories/{category}")
+            except OVError:
+                continue
+            for node in nodes:
+                name = str(node.get("uri") or "").rsplit("/", 1)[-1]
+                if node.get("isDir") or not name.startswith(f"{code}-"):
+                    continue
+                dest = f"viking://user/{member}/memories/{category}/{name}"
+                try:
+                    self.client.delete_path(self.client.user_key(member), dest)
+                    removed += 1
+                except OVError as exc:
+                    if getattr(exc, "status", 0) != 404:
+                        failed += 1
         self.store.forget_member(team.team_id, member)
         return {"removed_copies": removed, "failed_copies": failed}
 
