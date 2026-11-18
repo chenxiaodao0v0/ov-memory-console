@@ -8,6 +8,17 @@
 
 ---
 
+## 0.24.14 — 2026-11-18
+
+- **数据目录可用 `OV_DATA_DIR` 指定**：容器/平台的持久卷挂载点不一定叫 `/app/data`。
+  设置该环境变量后，SQLite、`sync.log`、`audit.log`、备份目录全部跟着走。
+- 启动时自动创建数据目录（`mkdir -p`），避免卷挂载到不存在的父目录时报错。
+- 权限失败时给出可读提示（容器以非 root 运行、卷属主是 root 时）：
+  `[启动失败] 数据目录不可写…容器内以 uid=10001 运行，请让挂载卷对该用户可写`，
+  而不是抛裸 Traceback。
+- 实测：用与平台一致的 Dockerfile（root 运行）构建，挂载卷到 `/data` 并设置
+  `OV_DATA_DIR=/data` → health ok、`account=default`、`shares.db` 与 `sync.log` 正常落在 `/data`。
+
 ## 0.24.13 — 2026-11-18
 
 - **拆分本地与容器的公司配置**：0.24.12 把 `config.company.json` 的端口改成 8765 是为了容器，

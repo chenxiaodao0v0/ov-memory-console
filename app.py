@@ -9,6 +9,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import os
 import signal
 import threading
 import time
@@ -180,21 +181,44 @@ def start_reconciler(client: OVClient) -> None:
     threading.Thread(target=loop, daemon=True).start()
 
 
+def _db_path(value: str) -> Path:
+    """把配置里的数据库路径解析成绝对路径。
+
+    约定：以 `data/` 开头的相对路径落到 DATA 目录（受 OV_DATA_DIR 影响），
+    其余相对路径仍相对项目根，绝对路径原样使用。
+    """
+    path = Path(value)
+    if path.is_absolute():
+        return path
+    if path.parts and path.parts[0] == "data":
+        return DATA.joinpath(*path.parts[1:])
+    return BASE_DIR / path
+
+
 def main() -> None:
     config = load_config()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s",
-                        handlers=[logging.FileHandler(DATA / "sync.log", encoding="utf-8")])
+    # 数据目录可能来自 OV_DATA_DIR（容器里挂载点不一定存在或父目录未建），先确保可写
+    DATA.mkdir(parents=True, exist_ok=True)
+    try:
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s",
+                            handlers=[logging.FileHandler(DATA / "sync.log", encoding="utf-8")])
+    except PermissionError:
+        # 最常见：容器以非 root 运行，但挂载卷属主是 root
+        print(f"[启动失败] 数据目录不可写：{DATA}\n"
+              f"  容器内以 uid={os.getuid()} 运行，请让挂载卷对该用户可写"
+              f"（例如 securityContext.fsGroup 或把目录 chown 给同一 uid）。", flush=True)
+        raise
     client = OVClient(config)
-    client.distill_store = DistillStore(BASE_DIR / config.share_db)
-    store = ShareStore(BASE_DIR / config.share_db)
-    team_store = TeamStore(BASE_DIR / config.share_db)
+    client.distill_store = DistillStore(_db_path(config.share_db))
+    store = ShareStore(_db_path(config.share_db))
+    team_store = TeamStore(_db_path(config.share_db))
     team_service = TeamService(client, team_store, store)
     client.team_service = team_service
     client.share_service = ShareService(client, store, team_service)
     account = client.resolve_account()
     _, admin_user = client.admin_key()
     team_sync = TeamSyncService(
-        client, team_store, TeamSyncStore(BASE_DIR / config.share_db),
+        client, team_store, TeamSyncStore(_db_path(config.share_db)),
         concurrency=config.team_sync_concurrency,
         member_concurrency=config.team_sync_member_concurrency,
         min_idle_seconds=config.team_sync_min_idle_seconds,
@@ -232,7 +256,7 @@ def main() -> None:
         server.server_close()
         # 退出前把 WAL 落盘，避免下次启动重放日志
         try:
-            with sqlite_connect(str(BASE_DIR / config.share_db)) as conn:
+            with sqlite_connect(str(_db_path(config.share_db))) as conn:
                 conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         except Exception:
             pass

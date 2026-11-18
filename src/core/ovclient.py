@@ -129,7 +129,13 @@ def load_config(path: Path | str | None = None) -> Config:
     raw = json.loads(resolved.read_text(encoding="utf-8"))
     audit_log = Path(raw.get("audit_log", "audit.log"))
     if not audit_log.is_absolute():
-        audit_log = _ROOT / audit_log
+        # 以 data/ 开头的相对路径跟随数据目录（容器里可用 OV_DATA_DIR 改挂载点），
+        # 其余相对路径仍相对项目根，行为与以前一致。
+        data_dir = Path(os.environ.get("OV_DATA_DIR") or (_ROOT / "data"))
+        if audit_log.parts and audit_log.parts[0] == "data":
+            audit_log = data_dir.joinpath(*audit_log.parts[1:])
+        else:
+            audit_log = _ROOT / audit_log
     root_key = os.environ.get(ROOT_KEY_ENV) or raw.get("root_key") or ""
     if not root_key:
         raise OVError(ANONYMOUS_STATUS, f"缺少 root key：请在 {resolved.name} 填 root_key 或设置环境变量 {ROOT_KEY_ENV}")
