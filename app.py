@@ -9,6 +9,7 @@ from __future__ import annotations
 import hmac
 import json
 import logging
+import signal
 import threading
 import time
 import urllib.parse
@@ -17,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from src.core.sqliteutil import connect as sqlite_connect
 from src.core.ovclient import OVClient, OVError, load_config
 from src.paths import DATA
 from src.views.api_routes import (BASE_DIR, HTTP_BAD_GATEWAY, HTTP_BAD_REQUEST, HTTP_NOT_FOUND,
@@ -214,12 +216,27 @@ def main() -> None:
     print(f"OpenViking 共享记忆控制台已启动: {url}")
     print(f"服务端={config.server_url} 账号={account} 写入身份={admin_user} 共享区={config.publish_root}")
     print("按 Ctrl+C 停止。")
+    # 容器里 python 是 PID 1，内核会忽略没有 handler 的 SIGTERM：
+    # 不装这个 handler，K8s 删 Pod 会等满 grace 再 SIGKILL（退出码 137），可能打断正在写库的一轮。
+    def _graceful(signum, _frame):
+        print(f"\n收到信号 {signum}，正在退出…", flush=True)
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _graceful)
+    signal.signal(signal.SIGINT, _graceful)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\n已停止。")
     finally:
         server.server_close()
+        # 退出前把 WAL 落盘，避免下次启动重放日志
+        try:
+            with sqlite_connect(str(BASE_DIR / config.share_db)) as conn:
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except Exception:
+            pass
+        print("已退出。", flush=True)
 
 
 if __name__ == "__main__":

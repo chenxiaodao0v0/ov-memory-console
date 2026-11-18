@@ -1,0 +1,19 @@
+# SQLite 数据盘：shares.db（团队/成员/台账）+ audit.log
+#
+# 必须 ReadWriteOnce 且只被一个 Pod 挂载：
+#   SQLite 是单写者模型，多副本同时写会互相 database is locked，
+#   而且本程序用「进程内 running 锁」保证同一时刻只有一轮回流在跑（见 teamsync.py）。
+#   所以 Deployment 的 replicas 必须是 1、更新策略必须是 Recreate。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ov-memory-console-data
+  namespace: memory-console
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  # storageClassName 按平台提供的存储类填；不填则用默认 StorageClass
+  # storageClassName: cbs

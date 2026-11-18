@@ -1,0 +1,17 @@
+# 构建上下文瘦身：这些都不需要进镜像
+.git
+.gitignore
+.idea
+.venv
+__pycache__
+**/__pycache__
+*.pyc
+data
+docs
+scripts
+test
+*.md
+*.bak*
+config.json
+Dockerfile
+k8s

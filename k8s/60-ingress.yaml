@@ -1,0 +1,33 @@
+# 对外入口。两种落法，按公司效能平台支持哪种选一种。
+#
+# A. 平台自带域名/网关（多数内部平台是这种）：不建 Ingress，
+#    在平台里把 Service ov-memory-console:80 挂到平台网关上，记下它分配的域名，
+#    再把这个域名写进插件默认的 syncBaseURL。
+#
+# B. 集群内有 ingress-nginx：用下面这份，域名与 TLS Secret 换成自己的。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ov-memory-console
+  namespace: memory-console
+  annotations:
+    # nginx 类入口的常用项；公司网关不同则删掉
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-body-size: "8m"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - memory-console.exexm.com
+      secretName: memory-console-tls
+  rules:
+    - host: memory-console.exexm.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: ov-memory-console
+                port:
+                  name: http

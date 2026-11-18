@@ -8,6 +8,16 @@
 
 ---
 
+## 0.24.9 — 2026-11-18
+
+- **容器化与 K8s 部署工件**：`Dockerfile`（基础镜像可换内网 registry、非 root uid 10001）、
+  `.dockerignore`、`k8s/`（namespace / secret / pvc / deployment / service / ingress），
+  以及 `docs/部署到K8s.md`。
+- **修复 PID 1 忽略 SIGTERM**：容器里 python 是 PID 1，没装 handler 时内核忽略 SIGTERM，
+  `kubectl delete pod` 会等满 grace 再 SIGKILL（退出码 137），可能打断正在写 SQLite 的一轮。
+  现在先 `server.shutdown()` 再 `wal_checkpoint(TRUNCATE)`，实测停止 0.9 秒、退出码 0。
+- 部署约束写进编排注释与文档：**replicas=1 + Recreate + RWO 数据盘**（SQLite 单写者 + 进程内调度锁）。
+
 ## 0.24.8 — 2026-11-18
 
 - **修复删团队 500**：`route_team_delete` 调了 `client.team_service.get(team_id)`，

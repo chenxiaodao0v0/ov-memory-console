@@ -1,0 +1,91 @@
+# 控制台 Deployment
+#
+# 关键约束（改动前务必读）：
+#   1. replicas 恒为 1。SQLite 单写者；多副本会锁冲突，回流的「同一时刻只跑一轮」是进程内锁。
+#   2. strategy 用 Recreate，不用 RollingUpdate。否则新旧 Pod 会在同一块 RWO 盘上并跑。
+#   3. 健康检查打 /api/health（免 token），它只回版本与账号信息，不触发 OV 写入。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ov-memory-console
+  namespace: memory-console
+  labels:
+    app: ov-memory-console
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: ov-memory-console
+  template:
+    metadata:
+      labels:
+        app: ov-memory-console
+    spec:
+      terminationGracePeriodSeconds: 45     # 给正在跑的一轮回流收尾（回流本身幂等，被中断也可下轮重来）
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001                      # 让 PVC 上的 SQLite 文件对容器用户可写
+      containers:
+        - name: console
+          image: REPLACE_ME/ov-memory-console:0.24.8
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8765
+          env:
+            - name: OV_CONSOLE_CONFIG
+              value: /app/config.json
+            - name: OV_ROOT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ov-memory-console
+                  key: root-key
+            - name: TZ
+              value: Asia/Shanghai
+          volumeMounts:
+            - name: config
+              mountPath: /app/config.json
+              subPath: config.json
+              readOnly: true
+            - name: data
+              mountPath: /app/data
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            # 实测：20 人规模一轮回流约 5 分钟，进程常驻内存 < 150 MiB；
+            # request 给足 200Mi 是为了避免节点内存紧张时被驱逐。
+            requests:
+              cpu: 100m
+              memory: 200Mi
+            limits:
+              cpu: "1"
+              memory: 600Mi
+      volumes:
+        - name: config
+          secret:
+            secretName: ov-memory-console
+            items:
+              - key: config.json
+                path: config.json
+        - name: data
+          persistentVolumeClaim:
+            claimName: ov-memory-console-data
