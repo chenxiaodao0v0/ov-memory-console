@@ -8,6 +8,19 @@
 
 ---
 
+## 0.24.12 — 2026-11-18
+
+- **修正镜像内公司配置**（`config.company.json` 会被 COPY 成 `/app/config.json`）：
+  - `http_port` 8766 → **8765**（容器里只跑一个实例，不需要给本地控制台让端口；
+    原来会导致平台按 8765 探活连不上）
+  - `share_db` / `audit_log` 统一为 `data/shares.db` / `data/audit.log`（原来带 `.company` 后缀，
+    两个环境文件名不一致，排障容易混淆）
+  - 补齐 `console_token`（留空，由 `OV_CONSOLE_TOKEN` 注入）与 `team_sync_*` / `team_key_*` /
+    `team_memcopy_*` 字段（原来缺失，靠代码默认值，行为正确但不可见）
+- **实测**：用该配置构建镜像、不挂任何外部 config、只用镜像内配置启动 →
+  监听 8765、`/api/health` 返回 `account=default`、`admin=Lisen_Zhang`、`acl=true`、
+  `server=https://intra-dev-openviking-memory.exexm.com`，即连接的是公司环境。
+
 ## 0.24.11 — 2026-11-18
 
 - **确认可运行在 Python 3.10**：用公司平台同款基础镜像
