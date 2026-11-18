@@ -88,7 +88,7 @@ POST /api/team/join  →  200
 | 项 | 值 |
 | --- | --- |
 | 控制台 | `http://192.168.10.4:8765`，监听 `0.0.0.0:8765`，版本 `0.20.0` |
-| 控制台 token | `ovs-5d948d80f0eeb6aa60251a117b2c9f57`（config.json `console_token`） |
+| 控制台 token | `<控制台 token，见本机 config.json>`（config.json `console_token`） |
 | 防火墙 | 规则 `ov-memory-console-8765` 入站允许，Domain/Private，已启用 |
 | 团队 | `rd-team`（研发团队），`memory_user=TeamRD`，`gateway_key_id=111fab70c33f55eb` |
 | 回流参数 | 间隔 1800s、首轮延迟 60s、最小空闲 1800s、总并发 12、单成员并发 2、最多 30 会话 |

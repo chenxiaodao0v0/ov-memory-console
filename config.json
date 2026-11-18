@@ -27,7 +27,7 @@
   "team_sync_max_sessions": 30,
   "team_sync_max_messages": 400,
   "team_sync_lease_seconds": 600,
-  "console_token": "ovs-5d948d80f0eeb6aa60251a117b2c9f57",
+  "console_token": "ovs-b36f30572f66e92fbfd289e66e423d8a",
   "share_db": "data/shares.db",
   "team_key_policy": "memory-on",
   "team_key_upstreams": [
