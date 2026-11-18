@@ -10,12 +10,25 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from contextlib import contextmanager
 from typing import Any, Iterator
 
 BUSY_TIMEOUT_MS = 30_000
 CONNECT_TIMEOUT_SECONDS = 30.0
+
+# 日志模式。默认 WAL（并发读不阻塞写）；但 WAL 依赖共享内存映射，
+# 在网络文件系统（NFS/CIFS）上不可靠、可能损坏数据库。
+# 若数据卷只能挂 NFS，设 OV_SQLITE_JOURNAL=delete 退回回滚日志模式。
+JOURNAL_ENV = "OV_SQLITE_JOURNAL"
+DEFAULT_JOURNAL = "WAL"
+ALLOWED_JOURNALS = ("WAL", "DELETE", "TRUNCATE", "PERSIST", "MEMORY")
+
+
+def journal_mode() -> str:
+    value = str(os.environ.get(JOURNAL_ENV) or DEFAULT_JOURNAL).strip().upper()
+    return value if value in ALLOWED_JOURNALS else DEFAULT_JOURNAL
 
 
 @contextmanager
@@ -26,7 +39,7 @@ def connect(path: str, *, row_factory: Any = None) -> Iterator[sqlite3.Connectio
         conn.row_factory = row_factory
     try:
         conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
-        conn.execute("PRAGMA journal_mode=WAL")   # 幂等；WAL 下读不阻塞写
+        conn.execute(f"PRAGMA journal_mode={journal_mode()}")   # 幂等；默认 WAL
         with conn:
             yield conn
     finally:
