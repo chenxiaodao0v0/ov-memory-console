@@ -8,6 +8,16 @@
 
 ---
 
+## 0.24.7 — 2026-11-18
+
+- **统一 SQLite 连接层**（`src/core/sqliteutil.py`）：五个 store（teams / share / teamsync /
+  memcopy / distill_store）此前各写各的——有的没设 `timeout`（默认 5 秒，机器一慢就
+  `database is locked`）、有的没开 WAL、有的 `with Connection` 只提交不关闭。
+  现在统一为「30 秒 timeout + busy_timeout + WAL + 用完即关」。
+- 台账补索引 `ix_copy_member(team_id, member, state)`：10 万行下按成员查询 605→319 ms。
+- 并发写实测（5 万行基数）：1 线程 74 条/秒、8 线程 234 条/秒、16 线程 300 条/秒，
+  没有出现 `database is locked`。
+
 ## 0.24.6 — 2026-11-18
 
 - **成员退出时清得更干净**：`purge_member` 除了按台账删，还会按 `<团队标识>-` 前缀兜底扫

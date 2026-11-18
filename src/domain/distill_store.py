@@ -19,6 +19,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from src.core.sqliteutil import connect as sqlite_connect
+
 TZ = timezone(timedelta(hours=8))
 
 STATUS_PENDING = "pending"
@@ -140,10 +142,9 @@ class DistillStore:
             if "divergence_uris" not in cols:
                 conn.execute("ALTER TABLE distill_runs ADD COLUMN divergence_uris TEXT")
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=10)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _connect(self):
+        """短连接：WAL + busy_timeout，用完自动关闭。"""
+        return sqlite_connect(self.path, row_factory=sqlite3.Row)
 
     def create(self, *, user_id: str, category: str, since: str | None,
                until: str | None, file_count: int, task_id: str | None,

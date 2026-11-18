@@ -28,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from src.core.sqliteutil import connect as sqlite_connect
 from src.core.ovclient import OVClient, OVError, utc_now
 from src.domain.memcopy import DEFAULT_COPY_TYPES, MemoryCopyService, MemoryCopyStore
 from src.domain.transfer import BATCH_LIMIT, MAX_MESSAGES, specs_from_messages, wait_task
@@ -167,12 +168,9 @@ class TeamSyncStore:
                     conn.execute(f"ALTER TABLE team_sync ADD COLUMN {name} {ddl}")
             conn.execute(INDEX)
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=30)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=30000")
-        return conn
+    def _connect(self):
+        """短连接：WAL + busy_timeout，用完自动关闭。"""
+        return sqlite_connect(self.db_path, row_factory=sqlite3.Row)
 
     # ---------- 队列 ----------
 

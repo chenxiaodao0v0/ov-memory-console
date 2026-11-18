@@ -21,6 +21,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Sequence
 
+from src.core.sqliteutil import connect as sqlite_connect
 from src.core.ovclient import ANONYMOUS_STATUS, OVClient, OVError, utc_now
 
 GROUP_PREFIX = "tm-"
@@ -106,10 +107,9 @@ class TeamStore:
                 if column not in columns:
                     conn.execute(f"ALTER TABLE teams ADD COLUMN {column} TEXT")
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _connect(self):
+        """短连接：WAL + busy_timeout，用完自动关闭（见 src/core/sqliteutil.py）。"""
+        return sqlite_connect(self.path, row_factory=sqlite3.Row)
 
     def insert(self, team: Team) -> Team:
         with self._connect() as conn:

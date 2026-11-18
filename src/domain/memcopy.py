@@ -36,6 +36,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable
 
+from src.core.sqliteutil import connect as sqlite_connect
 from src.core.ovclient import OVClient, OVError, utc_now
 
 # 默认只复制「结论型」记忆，过程类（trajectories / events）噪音大，默认不搬
@@ -70,6 +71,11 @@ CREATE TABLE IF NOT EXISTS memory_copy (
     PRIMARY KEY (team_id, source_uri, member)
 );
 """
+
+# 高频查询走 (team_id, member)：主键前缀是 team_id，member 在后面用不上，补一个覆盖索引
+INDEXES = (
+    "CREATE INDEX IF NOT EXISTS ix_copy_member ON memory_copy(team_id, member, state)",
+)
 
 # 老库补列（可重复执行）
 MIGRATIONS = (
@@ -141,18 +147,14 @@ class MemoryCopyStore:
             for column, statement in MIGRATIONS:
                 if column not in columns:
                     conn.execute(statement)
+            for statement in INDEXES:
+                conn.execute(statement)
 
     @contextmanager
     def _connect(self):
-        """连接用完即关：with sqlite3.Connection 只提交不关闭，Windows 下会锁住库文件。"""
-        conn = sqlite3.connect(self.path, timeout=30)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout=30000")
-        try:
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+        """短连接：WAL + busy_timeout，用完自动关闭。"""
+        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+            yield conn
 
     def hash_of(self, team_id: str, source_uri: str, member: str) -> str:
         with self._connect() as conn:
