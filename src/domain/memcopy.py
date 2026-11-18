@@ -52,9 +52,10 @@ ARCHIVE_DIR = "viking://user/{user}/sessions/{sid}/history"
 PRIVACY_TOKEN = re.compile(r"\{\{ov_privacy:[^}]*\}\}")
 PROVENANCE = "> 来源：团队「{team}」· {source_uri}\n> 由控制台复制于 {at}\n\n"
 
-# 淘汰时豁免的类别：cases 是按需检索的高价值内容，量小，不参与上限淘汰
+# 副本上限默认不设（0 = 不限制）：存储按无界设计，团队记忆只增不删，除非源文件消失（reconcile）。
+# 保留可选上限，供磁盘或检索质量出现问题时临时收紧；cases 按需检索、量小，永不参与淘汰。
 PRUNE_EXEMPT_TYPES = ("cases",)
-DEFAULT_PER_MEMBER_LIMIT = 300
+DEFAULT_PER_MEMBER_LIMIT = 0
 DEFAULT_PRUNE_BATCH = 50
 
 SCHEMA = """

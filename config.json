@@ -40,7 +40,7 @@
     "entities"
   ],
   "team_memcopy_parallel": 4,
-  "team_memcopy_per_member_limit": 300,
+  "team_memcopy_per_member_limit": 0,
   "team_memcopy_prune_batch": 50,
   "team_memcopy_retention_days": 0
 }

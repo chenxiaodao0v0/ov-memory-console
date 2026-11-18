@@ -108,8 +108,8 @@ class Config:
     team_backflow_mode: str = "products"
     team_memcopy_types: tuple[str, ...] = ("cases", "experiences", "entities")
     team_memcopy_parallel: int = 4
-    # 副本生命周期：每成员每团队保留条数上限（0=不限）、单轮淘汰批量、按天数淘汰（0=关闭）
-    team_memcopy_per_member_limit: int = 300
+    # 副本生命周期：默认不限（0）；团队记忆按无界设计，仅在需要临时收紧时设上限
+    team_memcopy_per_member_limit: int = 0
     team_memcopy_prune_batch: int = 50
     team_memcopy_retention_days: int = 0
     team_key_policy: str = "memory-on"
@@ -154,8 +154,7 @@ def load_config(path: Path | str | None = None) -> Config:
         team_backflow_mode=str(raw.get("team_backflow_mode") or "products").strip(),
         team_memcopy_types=tuple(raw.get("team_memcopy_types") or ("cases", "experiences", "entities")),
         team_memcopy_parallel=max(1, int(raw.get("team_memcopy_parallel") or 4)),
-        team_memcopy_per_member_limit=int(raw.get("team_memcopy_per_member_limit")
-                                          if raw.get("team_memcopy_per_member_limit") is not None else 300),
+        team_memcopy_per_member_limit=int(raw.get("team_memcopy_per_member_limit") or 0),
         team_memcopy_prune_batch=max(1, int(raw.get("team_memcopy_prune_batch") or 50)),
         team_memcopy_retention_days=int(raw.get("team_memcopy_retention_days") or 0),
         team_key_policy=str(raw.get("team_key_policy") or "memory-on"),
