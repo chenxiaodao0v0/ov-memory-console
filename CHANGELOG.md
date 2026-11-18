@@ -8,6 +8,14 @@
 
 ---
 
+## 0.24.8 — 2026-11-18
+
+- **修复删团队 500**：`route_team_delete` 调了 `client.team_service.get(team_id)`，
+  而 `get()` 在 `TeamStore` 上、`TeamService` 没有 → 删团队直接 500。
+  这是 0.24.1 加「删团队时清成员副本」时引入的回归。改为 `team_service.store.get()`。
+- 公司环境实测：建团队（自动开通 TeamCO 用户 + 签公司 key）→ Jingyu_Luo 用公司 key 加入
+  → 触发回流 → 删团队清理，全链路通过。
+
 ## 0.24.7 — 2026-11-18
 
 - **统一 SQLite 连接层**（`src/core/sqliteutil.py`）：五个 store（teams / share / teamsync /
