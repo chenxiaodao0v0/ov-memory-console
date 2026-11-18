@@ -48,6 +48,6 @@ function Start-Env([string]$Name, [string]$KeyVar, [string]$Config, [int]$Port) 
 
 Write-Host "启动记忆共享控制台..." -ForegroundColor Cyan
 Start-Env '本地' 'OV_LOCAL_ROOT_KEY' 'config.json' 8765
-Start-Env '公司' 'OV_COMPANY_ROOT_KEY' 'config.company.json' 8766
+Start-Env '公司' 'OV_COMPANY_ROOT_KEY' 'config.company.local.json' 8766
 Write-Host ""
 Write-Host "提示：停止某个环境用 .\stop.ps1 8765 或 .\stop.ps1 8766"

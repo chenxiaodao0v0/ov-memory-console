@@ -1,7 +1,7 @@
 # 公司环境启动脚本（company profile）
 #
 # 与本地版的区别：
-#   - 配置文件      config.company.json（server_url 指向公司实例、account=default）
+#   - 配置文件      config.company.local.json（本地实例专用：端口 8766、独立的库与日志）
 #   - 端口          8766（避开本地 8765，可同时运行）
 #   - 登记库        shares.company.db（与本地数据完全隔离）
 #   - 审计日志      audit.company.log
@@ -25,10 +25,10 @@ if (-not $env:OV_COMPANY_ROOT_KEY) {
 
 # ovclient 只认 OV_ROOT_KEY，这里把公司密钥映射过去
 $env:OV_ROOT_KEY = $env:OV_COMPANY_ROOT_KEY
-$env:OV_CONSOLE_CONFIG = 'config.company.json'
+$env:OV_CONSOLE_CONFIG = 'config.company.local.json'
 
 Write-Host "启动公司环境控制台..." -ForegroundColor Cyan
-Write-Host "  配置: config.company.json"
+Write-Host "  配置: config.company.local.json"
 Write-Host "  目标: https://intra-dev-openviking-memory.exexm.com (account=default)"
 Write-Host "  端口: http://127.0.0.1:8766/"
 Write-Host ""

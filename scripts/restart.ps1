@@ -46,7 +46,7 @@ $profiles = @{
 
     local   = @{ Port = 8765; Config = 'config.json';         KeyEnv = 'OV_LOCAL_ROOT_KEY';   Label = '本地' }
 
-    company = @{ Port = 8766; Config = 'config.company.json'; KeyEnv = 'OV_COMPANY_ROOT_KEY'; Label = '公司' }
+    company = @{ Port = 8766; Config = 'config.company.local.json'; KeyEnv = 'OV_COMPANY_ROOT_KEY'; Label = '公司' }
 
 }
 

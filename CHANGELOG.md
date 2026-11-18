@@ -8,6 +8,18 @@
 
 ---
 
+## 0.24.13 — 2026-11-18
+
+- **拆分本地与容器的公司配置**：0.24.12 把 `config.company.json` 的端口改成 8765 是为了容器，
+  但这份文件同时被本机 8766 的公司实例引用——下次重启会撞端口（8765 已被本地控制台占用）
+  并读到本地库 `data/shares.db`，属于数据串库风险。
+  - `config.company.json` → 只给**容器镜像**用（端口 8765、`data/shares.db`）
+  - 新增 `config.company.local.json` → 给**本机实例**用（端口 8766、`data/shares.company.db`、
+    `data/audit.company.log`）
+  - `restart.ps1` / `start.all.ps1` / `start.company.ps1` / `start.autostart.ps1` 全部改指向本地那份
+- 实测：用本地配置另起一个实例（临时端口）→ `account=default`、`admin=Lisen_Zhang` 正常；
+  现有 8765（demo/alice）与 8766（default/Lisen_Zhang）均未受影响。
+
 ## 0.24.12 — 2026-11-18
 
 - **修正镜像内公司配置**（`config.company.json` 会被 COPY 成 `/app/config.json`）：

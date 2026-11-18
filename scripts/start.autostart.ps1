@@ -124,6 +124,6 @@ function Start-Console([string]$name, [int]$port, [string]$configName, [string]$
 }
 
 Start-Console '本地控制台' 8765 'config.json' $localKey
-Start-Console '公司控制台' 8766 'config.company.json' $companyKey
+Start-Console '公司控制台' 8766 'config.company.local.json' $companyKey   # 本地实例用这份（容器镜像用 config.company.json）
 
 Say '=== 自启结束 ==='
