@@ -3,8 +3,8 @@
 # 只用 Python 标准库（见 pyproject.toml：dependencies = []），所以不需要装依赖。
 # 数据落在 /app/data（SQLite + 审计日志），K8s 里挂 PVC；配置从 /app/config.json 读。
 # 基础镜像可覆盖：公司内网通常是镜像代理或私有 registry
-#   docker build --build-arg PYTHON_IMAGE=<registry>/library/python:3.13-slim -t ...
-ARG PYTHON_IMAGE=python:3.13-slim
+#   docker build --build-arg PYTHON_IMAGE=<registry>/library/python:3.10-slim -t ...
+ARG PYTHON_IMAGE=registry.cn-beijing.aliyuncs.com/exe/python:3.10.13-slim-bullseye
 FROM ${PYTHON_IMAGE}
 
 ENV PYTHONUNBUFFERED=1 \

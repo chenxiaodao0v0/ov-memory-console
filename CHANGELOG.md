@@ -8,6 +8,16 @@
 
 ---
 
+## 0.24.11 — 2026-11-18
+
+- **确认可运行在 Python 3.10**：用公司平台同款基础镜像
+  `registry.cn-beijing.aliyuncs.com/exe/python:3.10.13-slim-bullseye` 实测——导入、
+  22 项单测、真实启动、`/api/health`、带 token 的业务接口、数据盘写入、SIGTERM 优雅退出
+  全部通过。因此不必另找 3.12/3.13 基础镜像。
+- `Dockerfile` 默认基础镜像对齐平台提供的那个，避免"仓库一套、平台一套"漂移。
+- 新增 `docs/平台构建配置.md`：效能平台「Docker 镜像制作」要填的执行命令、部署参数、
+  验收步骤、失败排查对照表。
+
 ## 0.24.10 — 2026-11-18
 
 - **关键配置支持环境变量注入**：`OV_CONSOLE_TOKEN` / `OV_SERVER_URL` / `OV_ACCOUNT_ID`
