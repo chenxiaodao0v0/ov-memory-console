@@ -29,6 +29,11 @@ from typing import Any, Sequence
 DEFAULT_CONFIG_PATH = "config.json"
 ROOT_KEY_ENV = "OV_ROOT_KEY"
 CONFIG_PATH_ENV = "OV_CONSOLE_CONFIG"
+# 容器/平台部署时最常覆盖的三项：口令、上游地址、账号。
+# 口令尤其不能进仓库，否则镜像一构建就带着明文凭据。
+TOKEN_ENV = "OV_CONSOLE_TOKEN"
+SERVER_URL_ENV = "OV_SERVER_URL"
+ACCOUNT_ENV = "OV_ACCOUNT_ID"
 
 # 服务端 pathlock 超时约 17ms，并发写同一路径会返回 409 ResourceBusyError，需重试。
 RETRY_STATUSES = frozenset({409})
@@ -129,9 +134,9 @@ def load_config(path: Path | str | None = None) -> Config:
     if not root_key:
         raise OVError(ANONYMOUS_STATUS, f"缺少 root key：请在 {resolved.name} 填 root_key 或设置环境变量 {ROOT_KEY_ENV}")
     return Config(
-        server_url=str(raw["server_url"]).rstrip("/"),
+        server_url=str(os.environ.get(SERVER_URL_ENV) or raw["server_url"]).rstrip("/"),
         root_key=root_key,
-        account_id=str(raw.get("account_id") or ""),
+        account_id=str(os.environ.get(ACCOUNT_ENV) or raw.get("account_id") or ""),
         admin_user=str(raw.get("admin_user") or ""),
         publish_root=str(raw.get("publish_root") or "viking://resources/team-memory").rstrip("/"),
         share_root=str(raw.get("share_root") or "viking://resources/share").rstrip("/"),
@@ -159,7 +164,8 @@ def load_config(path: Path | str | None = None) -> Config:
         team_memcopy_retention_days=int(raw.get("team_memcopy_retention_days") or 0),
         team_key_policy=str(raw.get("team_key_policy") or "memory-on"),
         team_key_upstreams=tuple(raw.get("team_key_upstreams") or ("company-gateway",)),
-        console_token=str(raw.get("console_token") or os.environ.get("CONSOLE_TOKEN") or ""),
+        console_token=str(os.environ.get(TOKEN_ENV) or raw.get("console_token")
+                          or os.environ.get("CONSOLE_TOKEN") or ""),
         audit_log=audit_log,
     )
 

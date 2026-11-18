@@ -11,6 +11,14 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     TZ=Asia/Shanghai \
     OV_CONSOLE_CONFIG=/app/config.json
+#
+# 部署时注入（环境变量优先于配置文件，见 src/core/ovclient.py）：
+#   OV_ROOT_KEY        公司 OpenViking 的 root key          —— 必需
+#   OV_CONSOLE_TOKEN   控制台管理接口口令（不写进仓库）      —— 必需
+#   OV_SERVER_URL      覆盖 config.json 的 server_url       —— 可选
+#   OV_ACCOUNT_ID      覆盖 config.json 的 account_id       —— 可选
+#
+# 有状态：SQLite 落在 /app/data，平台必须给它挂持久卷，且副本数固定 1。
 
 WORKDIR /app
 

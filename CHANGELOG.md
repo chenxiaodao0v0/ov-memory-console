@@ -8,6 +8,15 @@
 
 ---
 
+## 0.24.10 — 2026-11-18
+
+- **关键配置支持环境变量注入**：`OV_CONSOLE_TOKEN` / `OV_SERVER_URL` / `OV_ACCOUNT_ID`
+  优先于配置文件（`OV_ROOT_KEY` 原本就支持）。这样从仓库分支构建的镜像里不用带任何凭据，
+  平台侧注入即可——`config.company.json` 里的 `console_token` 保持空值。
+- 部署文档改为「平台从仓库分支构建」为主路径：端口 8765、副本 1、Recreate、
+  数据卷挂 `/app/data`、注入两个环境变量，并给出手工 `kubectl` 路径作备选。
+- `k8s/10-secret.yaml` 的 token 改为空 + 环境变量说明。
+
 ## 0.24.9 — 2026-11-18
 
 - **容器化与 K8s 部署工件**：`Dockerfile`（基础镜像可换内网 registry、非 root uid 10001）、

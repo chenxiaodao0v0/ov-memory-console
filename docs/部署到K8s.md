@@ -8,70 +8,94 @@
 ## 0. 一句话结论
 
 控制台是**单副本有状态服务**（SQLite + 进程内调度锁），不是一个可以随便扩副本的无状态 Web 应用。
-编排上只有一条铁律：**replicas=1 + Recreate + ReadWriteOnce 数据盘**。其余都是常规配置。
+平台上的关键只有两条：**副本数固定 1、数据目录挂持久卷**。其余都是常规配置。
 
 ---
 
-## 1. 交付物
+## 1. 平台上的操作路径（从仓库分支构建）
 
-| 文件 | 作用 |
-| --- | --- |
-| `Dockerfile` | 镜像定义；基础镜像可用 `--build-arg PYTHON_IMAGE=` 换成内网 registry |
-| `.dockerignore` | 构建上下文瘦身（保留 `config.company.json` 作为镜像内默认配置） |
-| `k8s/00-namespace.yaml` | 命名空间 `memory-console` |
-| `k8s/10-secret.yaml` | 公司配置 + OV root key（**别把 config.json 放 ConfigMap，它有 console_token**） |
-| `k8s/20-pvc.yaml` | 数据盘 5Gi（SQLite + 审计日志） |
-| `k8s/40-deployment.yaml` | 单副本 + Recreate + 健康检查 + 资源配额 |
-| `k8s/50-service.yaml` | ClusterIP 80 → 8765 |
-| `k8s/60-ingress.yaml` | 可选：集群内有 ingress-nginx 时用；平台自带网关则不用 |
+平台如果是「选仓库 + 选分支 → 自动构建 → 部署」，按下面的值填即可，不需要手工推镜像。
+
+| 平台上的项 | 填什么 | 说明 |
+| --- | --- | --- |
+| 代码仓库 | `git.exexm.com/jiashuai.chen/ov-memory-console` | 已推送，`main` 分支 |
+| 分支 | `main` | 构建时会自动识别根目录的 `Dockerfile` |
+| 端口 | `8765` | 容器内监听端口（`http_host=0.0.0.0`） |
+| 副本数 | **1** | 必须 1，见 §3.1；不要开自动扩缩容 |
+| 更新策略 | **Recreate（先停后起）** | 不要滚动更新，见 §3.1 |
+| 数据卷挂载路径 | **`/app/data`** | SQLite 与审计日志；不挂会丢数据，见 §3.2 |
+| 环境变量（密钥） | `OV_ROOT_KEY`、`OV_CONSOLE_TOKEN` | 两个都必须注入，见 §1.1 |
+| 启动命令 | 镜像自带 `python app.py` | 不用改 |
+| 健康检查路径 | `/api/health` | 免 token，只读 |
+
+### 1.1 两个必须注入的环境变量
+
+```text
+OV_ROOT_KEY        公司 OpenViking 的 root key（提供方：OV 部署方）
+OV_CONSOLE_TOKEN   控制台自己的口令，随便生成一串 32 位随机字符即可
+```
+
+为什么要用环境变量而不是写进仓库：`OV_CONSOLE_TOKEN` 是控制台所有管理接口的口令，
+写进仓库等于公开；`OV_ROOT_KEY` 更是直接能操作 OV 的凭据。代码里这两项**环境变量优先于配置文件**：
+
+```text
+OV_ROOT_KEY        > config.json 的 root_key
+OV_CONSOLE_TOKEN   > config.json 的 console_token
+OV_SERVER_URL      > config.json 的 server_url
+OV_ACCOUNT_ID      > config.json 的 account_id
+```
+
+镜像里自带的 `config.company.json` 已经把 `server_url`、`account_id=default`、各项回流参数配好，
+所以平台侧**只需要注入上面两个变量**。
+
+### 1.2 如果平台只能给一个数据盘
+
+把盘挂到 **`/app/data`** 就行，里面会自动生成：
+
+```text
+shares.db          团队 / 成员 / 回流台账（核心数据）
+shares.db-wal      正常现象，SQLite 的预写日志
+audit.log          审计日志
+sync.log           回流日志
+```
+
+### 1.3 如果平台不给持久卷（务必先确认）
+
+那就**不要上线**。没有持久卷时：Pod 一重建，团队、成员、台账全部归零，成员会突然发现
+"团队记忆不再更新"，而且无法恢复（除非有备份）。
+
+平台上一般叫「持久化存储 / 存储卷 / PVC / 数据盘」，找不到就要找平台负责人确认。
 
 ---
 
-## 2. 部署步骤
+## 2. 手工部署（平台不支持从仓库构建时才有用）
 
 ### 2.1 构建并推送镜像
 
 ```bash
-# 用公司镜像仓库；基础镜像也走内网代理（本机验证时用的是 docker.1ms.run 代理）
 docker build \
   --build-arg PYTHON_IMAGE=<内网registry>/library/python:3.13-slim \
-  -t <内网registry>/memory-console/ov-memory-console:0.24.8 .
+  -t <内网registry>/memory-console/ov-memory-console:0.24.10 .
 
-docker push <内网registry>/memory-console/ov-memory-console:0.24.8
+docker push <内网registry>/memory-console/ov-memory-console:0.24.10
 ```
 
-镜像里已经包含：`app.py`、`src/`、`web/`、`VERSION`、`config.company.json`（落成 `/app/config.json`）。
-运行时不需要额外依赖包——本项目**零第三方依赖**（只用 Python 标准库）。
+`Dockerfile` 里基础镜像已参数化（默认 `python:3.13-slim`，拉不到 Docker Hub 时用
+`--build-arg PYTHON_IMAGE=` 换成内网地址）。镜像里已包含 `app.py`、`src/`、`web/`、`VERSION`、
+`config.company.json`（落成 `/app/config.json`），**零第三方依赖**，不需要装包。
 
-### 2.2 准备 Secret
-
-```bash
-kubectl create namespace memory-console
-
-# console_token 用强随机值；root key 从公司 OV 的 ov.conf 里取
-kubectl -n memory-console create secret generic ov-memory-console \
-  --from-file=config.json=./config.company.json \
-  --from-literal=root-key='<公司 OV root key>'
-```
-
-`config.company.json` 提交前**必须确认 `console_token` 已填**（仓库里的模板是空值，等于接口裸奔）：
-
-```json
-{ "console_token": "<32 位以上随机串>", "server_url": "https://intra-dev-openviking-memory.exexm.com", "account_id": "default" }
-```
-
-### 2.3 应用编排
+### 2.2 用 k8s/ 目录下的清单
 
 ```bash
 kubectl apply -f k8s/00-namespace.yaml
-kubectl apply -f k8s/10-secret.yaml     # 或用上面的 create secret 命令
+kubectl apply -f k8s/10-secret.yaml     # 改成 create secret 命令，别提交真实值
 kubectl apply -f k8s/20-pvc.yaml
 kubectl apply -f k8s/40-deployment.yaml
 kubectl apply -f k8s/50-service.yaml
 kubectl apply -f k8s/60-ingress.yaml    # 平台自带网关则跳过
 ```
 
-### 2.4 验收
+### 2.3 验收
 
 ```bash
 kubectl -n memory-console get pods -w          # 等到 1/1 Running
@@ -79,10 +103,10 @@ kubectl -n memory-console port-forward svc/ov-memory-console 8765:80 &
 curl -s localhost:8765/api/health | jq .
 ```
 
-`/api/health` 的期望输出（关键字段）：
+期望输出（关键字段）：
 
 ```json
-{"ok": true, "version": "0.24.8", "account": "default", "admin_user": "Lisen_Zhang",
+{"ok": true, "version": "0.24.10", "account": "default", "admin_user": "Lisen_Zhang",
  "acl_enabled": true, "publish_root": "viking://resources/team-memory"}
 ```
 
