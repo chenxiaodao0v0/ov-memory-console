@@ -78,6 +78,15 @@ MIGRATIONS = (
 )
 
 
+def _norm_ts(value: Any) -> str:
+    """把 2026-11-17T10:11:59.000Z / +00:00 之类统一成可比较的 YYYY-MM-DDTHH:MM:SS。"""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    text = text.replace("Z", "").replace("+00:00", "")
+    return text[:19]
+
+
 def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
 
@@ -94,7 +103,14 @@ def _clean(text: str) -> str:
 
 
 def _clean_name(name: str) -> str:
-    return PRIVACY_TOKEN.sub("_", name)
+    """落盘文件名规范化。
+
+    OV 在写文件时会把空格转成下划线（实测：源 `broken pipe排查.md` 落盘为
+    `broken_pipe排查.md`）。这里先做同样的转换，否则「按 URI 推算的目标名」和
+    「目录里真实的名字」对不上，会引发「回填 → 当孤儿删掉 → 再回填」的振荡。
+    """
+    name = PRIVACY_TOKEN.sub("_", name)
+    return re.sub(r"\s+", "_", name.strip())
 
 
 def merge_ops(entries: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -361,8 +377,13 @@ class MemoryCopyService:
     # ---------- 落盘 ----------
 
     def _dest(self, member: str, code: str, memory_type: str, relative: str) -> str:
-        """标准类别目录 + 团队前缀文件名。"""
-        category = CATEGORY_DIR.get(memory_type, "experiences")
+        """标准类别目录 + 团队前缀文件名。
+
+        类别以「源文件实际所在目录」为准：diff 里的 memory_type 偶尔和真实路径不一致，
+        按 memory_type 落盘会让同一份记忆出现在两个类别里。
+        """
+        by_path = relative.split("/")[0]
+        category = CATEGORY_DIR.get(by_path) or CATEGORY_DIR.get(memory_type, "experiences")
         name = _clean_name(relative.rsplit("/", 1)[-1])
         return f"{DEST_ROOT.format(member=member, category=category)}/{code}-{name}"
 
@@ -439,15 +460,15 @@ class MemoryCopyService:
             self.store.record_many(pending)
         return result
 
-    def alive_uris(self, team: Any) -> set[str] | None:
-        """团队空间 memories 下现存的文件集合；列不出来返回 None（调用方不做破坏性动作）。"""
+    def alive_uris(self, team: Any) -> dict[str, str] | None:
+        """团队空间 memories 下现存的文件：uri → modTime；列不出来返回 None。"""
         try:
             nodes = self.client.list_tree(self.client.user_key(team.memory_user),
                                           f"viking://user/{team.memory_user}/memories")
         except OVError:
             return None
-        return {str(node.get("uri")) for node in nodes
-                if node.get("uri") and not node.get("isDir")}
+        return {str(node.get("uri")): _norm_ts(node.get("modTime"))
+                for node in nodes if node.get("uri") and not node.get("isDir")}
 
     def reconcile(self, team: Any, *, alive: set[str] | None = None,
                   dry_run: bool = False) -> dict[str, int]:
@@ -460,7 +481,7 @@ class MemoryCopyService:
         alive_now = alive if alive is not None else self.alive_uris(team)
         if not alive_now:
             return result                      # 列不出来或空目录：宁可不动
-        alive = alive_now
+        alive = alive_now.keys()
 
         code = getattr(team, "memory_user", "") or getattr(team, "slug", "")
         members = set(self.sync.members_of(team))
@@ -482,6 +503,135 @@ class MemoryCopyService:
                 result["reconciled"] += 1
             except OVError:
                 result["reconcile_failed"] += 1
+        return result
+
+    def member_files(self, member: str, code: str) -> set[str]:
+        """成员三个类别目录下、带团队前缀的文件：`类别/文件名` 集合。"""
+        names: set[str] = set()
+        for category in set(CATEGORY_DIR.values()):
+            try:
+                nodes = self.client.list_tree(self.client.user_key(member),
+                                              f"viking://user/{member}/memories/{category}")
+            except OVError:
+                continue
+            for node in nodes:
+                name = str(node.get("uri") or "").rsplit("/", 1)[-1]
+                if not node.get("isDir") and name.startswith(f"{code}-"):
+                    names.add(f"{category}/{name}")
+        return names
+
+    def backfill(self, team: Any, *, alive: dict[str, str] | None = None,
+                 dry_run: bool = False) -> dict[str, int]:
+        """给「台账里还没有这份文件」的成员补历史副本。
+
+        解决两个场景：① 晚加入的成员拿不到「最新归档里已不再提及」的历史产物；
+        ② 加入后中间漏掉的个别文件。判据是「团队空间现存 − 该成员台账」，
+        不必回扫全部归档（团队记忆本身都来自 commit）。
+        """
+        result = {"backfilled": 0, "backfill_failed": 0}
+        members = self.sync.members_of(team)
+        if not members:
+            return result
+        alive_now = alive if alive is not None else self.alive_uris(team)
+        if not alive_now:
+            return result
+        code = getattr(team, "memory_user", "") or getattr(team, "slug", "")
+        candidates: dict[str, tuple[str, str, str]] = {}
+        for uri, mod in alive_now.items():
+            relative = _relative(uri, team.memory_user)
+            if not relative.endswith(".md"):
+                continue
+            kind = relative.split("/")[0]
+            if kind not in CATEGORY_DIR:       # 只补我们确实会复制的三类
+                continue
+            if relative.startswith("profile"):
+                continue
+            candidates[uri] = (relative, kind, mod)
+        if not candidates:
+            return result
+
+        for member in members:
+            known = self.store.states(team.team_id, member)
+            present = self.member_files(member, code)
+            missing = []
+            for uri, (rel, kind, mod) in candidates.items():
+                name = f"{code}-{_clean_name(rel.rsplit('/', 1)[-1])}"
+                slot = f"{CATEGORY_DIR[kind]}/{name}"
+                if uri in known and slot in present:
+                    continue                  # 台账有、文件在正确类别 → 正常
+                missing.append((uri, rel, kind, mod))   # 缺台账、缺文件或类别错位都要补
+            if not missing:
+                continue
+            records: list[tuple[str, str, str, str, str, str]] = []
+            for uri, relative, kind, mod in missing:
+                try:
+                    raw = self.client.read_content(team.memory_user, uri)
+                except OVError:
+                    result["backfill_failed"] += 1
+                    continue
+                content = _clean(raw if isinstance(raw, str) else str(raw))
+                digest = _digest(f"{team.name}\n{uri}\n{content}")
+                dest = self._dest(member, code, kind, relative)
+                if not dry_run:
+                    body = PROVENANCE.format(team=team.name, source_uri=uri, at=utc_now()) + content
+                    try:
+                        self.client.write_text(self.client.user_key(member), dest, body)
+                    except OVError:
+                        result["backfill_failed"] += 1
+                        continue
+                    records.append((team.team_id, uri, member, digest, mod, "active"))
+                result["backfilled"] += 1
+            if records:
+                self.store.record_many(records)
+        return result
+
+    def clean_orphans(self, team: Any, *, alive: dict[str, str] | None = None,
+                      dry_run: bool = False) -> dict[str, int]:
+        """清掉成员侧「团队前缀但团队空间已没有对应源」的副本（含类别错位的残留）。
+
+        只处理带 `<团队标识>-` 前缀的文件，且团队记忆目录必须可读，避免误删。
+        """
+        result = {"orphans_removed": 0, "orphan_failed": 0}
+        alive_now = alive if alive is not None else self.alive_uris(team)
+        if not alive_now:
+            return result
+        code = getattr(team, "memory_user", "") or getattr(team, "slug", "")
+        expect: set[str] = set()
+        for uri in alive_now:
+            relative = _relative(uri, team.memory_user)
+            category = relative.split("/")[0]
+            if category not in CATEGORY_DIR or not relative.endswith(".md"):
+                continue
+            name = f"{code}-{_clean_name(relative.rsplit('/', 1)[-1])}"
+            expect.add(f"{CATEGORY_DIR[category]}/{name}")
+
+        for member in self.sync.members_of(team):
+            rows = self.store.rows_of_member(team.team_id, member)
+            for category in set(CATEGORY_DIR.values()):
+                try:
+                    nodes = self.client.list_tree(self.client.user_key(member),
+                                                  f"viking://user/{member}/memories/{category}")
+                except OVError:
+                    continue
+                for node in nodes:
+                    name = str(node.get("uri") or "").rsplit("/", 1)[-1]
+                    if node.get("isDir") or not name.startswith(f"{code}-"):
+                        continue
+                    if f"{category}/{name}" in expect:
+                        continue
+                    dest = f"viking://user/{member}/memories/{category}/{name}"
+                    if not dry_run:
+                        try:
+                            self.client.delete_path(self.client.user_key(member), dest)
+                        except OVError as exc:
+                            if getattr(exc, "status", 0) != 404:
+                                result["orphan_failed"] += 1
+                                continue
+                        for uri in rows:                      # 清掉对应的台账行
+                            rel = _relative(uri, team.memory_user)
+                            if f"{code}-{_clean_name(rel.rsplit('/', 1)[-1])}" == name:
+                                self.store.forget_one(team.team_id, uri, member)
+                    result["orphans_removed"] += 1
         return result
 
     def prune(self, team: Any, *, dry_run: bool = False) -> dict[str, int]:
@@ -566,7 +716,7 @@ class MemoryCopyService:
         started = time.time()
         report: dict[str, Any] = {"mode": "products", "teams": sorted(teams), "sessions": 0,
                                   "files": 0, "deduped": 0, "copied": 0, "skipped": 0,
-                                  "deleted": 0, "reconciled": 0, "stale_ops": 0, "pruned": 0, "failed": 0, "errors": [],
+                                  "deleted": 0, "reconciled": 0, "stale_ops": 0, "backfilled": 0, "orphans_removed": 0, "pruned": 0, "failed": 0, "errors": [],
                                   "dry_run": dry_run}
         session_total = 0
         for team in teams.values():
@@ -590,6 +740,14 @@ class MemoryCopyService:
                 report[field] += one[field]
             report["errors"].extend(one["errors"])
             if not dry_run:
+                orphans = self.clean_orphans(team, alive=alive)
+                report["orphans_removed"] += orphans["orphans_removed"]
+                if orphans["orphan_failed"]:
+                    report["errors"].append(f"{team.team_id} 孤儿清理失败 {orphans['orphan_failed']} 条")
+                back = self.backfill(team, alive=alive)
+                report["backfilled"] += back["backfilled"]
+                if back["backfill_failed"]:
+                    report["errors"].append(f"{team.team_id} 回填失败 {back['backfill_failed']} 条")
                 rec = self.reconcile(team, alive=alive)
                 report["reconciled"] += rec["reconciled"]
                 if rec["reconcile_failed"]:

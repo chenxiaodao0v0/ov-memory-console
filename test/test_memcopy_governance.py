@@ -34,9 +34,23 @@ class FakeClient:
         self.files: dict[str, str] = {}
         self.deleted: list[str] = []
         self.team_files: set[str] = set()      # 团队空间里「还活着」的源文件
+        self.team_content: dict[str, str] = {}  # 团队空间文件内容
 
     def list_tree(self, key: str, uri: str) -> list[dict]:
-        return [{"uri": path, "isDir": False} for path in sorted(self.team_files)]
+        prefix = uri.rstrip("/") + "/"
+        entries = []
+        for path in sorted(self.team_files | set(self.files)):
+            if path.startswith(prefix):
+                entries.append({"uri": path, "isDir": False,
+                                "modTime": "2026-11-17T00:00:00.000Z"})
+        return entries
+
+    def read_content(self, user_id: str, uri: str) -> str:
+        if uri in self.team_content:
+            return self.team_content[uri]
+        if uri in self.files:
+            return self.files[uri]
+        raise OVError(404, f"File not found: {uri}")
 
     def user_key(self, member: str) -> str:
         return f"key:{member}"
@@ -250,6 +264,59 @@ class GovernanceTest(unittest.TestCase):
         result = self.service.reconcile(TEAM)
         self.assertEqual(result["reconciled"], 0)
         self.assertEqual(len(self.client.files), 1)
+
+    # ---- 新成员回填 ----
+
+    def test_clean_orphans_removes_only_stale_prefix_files(self) -> None:
+        self.client.team_files = {SRC_A}
+        self.client.team_content = {SRC_A: "内容 A"}
+        self.service.backfill(TEAM)
+        good = [u for u in self.client.files if u.endswith("-a.md")]
+        self.assertEqual(len(good), 1)
+
+        stale = good[0].replace("experiences/", "cases/")      # 类别错位的残留
+        self.client.write_text("key:alice", stale, "旧内容")
+        own = "viking://user/alice/memories/experiences/我自己的.md"
+        self.client.write_text("key:alice", own, "个人记忆")
+
+        result = self.service.clean_orphans(TEAM)
+        self.assertEqual(result["orphans_removed"], 1)
+        self.assertNotIn(stale, self.client.files)
+        self.assertIn(good[0], self.client.files)             # 正常副本保留
+        self.assertIn(own, self.client.files)                 # 自己的记忆保留
+
+    def test_backfill_copies_missing_files(self) -> None:
+        self.client.team_files = {SRC_A, SRC_B}
+        self.client.team_content = {SRC_A: "内容 A", SRC_B: "内容 B"}
+        result = self.service.backfill(TEAM)
+        self.assertEqual(result["backfilled"], 2)
+        self.assertEqual(len(self.client.files), 2)
+        self.assertEqual(sorted(self.store.rows_of_member(TEAM.team_id, "alice")),
+                         sorted([SRC_A, SRC_B]))
+
+    def test_backfill_is_idempotent(self) -> None:
+        self.client.team_files = {SRC_A}
+        self.client.team_content = {SRC_A: "内容 A"}
+        self.service.backfill(TEAM)
+        again = self.service.backfill(TEAM)
+        self.assertEqual(again["backfilled"], 0)
+
+    def test_backfill_only_copies_whitelisted_types(self) -> None:
+        traj = "viking://user/TeamRD/memories/trajectories/x.md"
+        event = "viking://user/TeamRD/memories/events/2026/11/17/y.md"
+        profile = "viking://user/TeamRD/memories/profile.md"
+        self.client.team_files = {SRC_A, traj, event, profile}
+        self.client.team_content = {SRC_A: "A", traj: "t", event: "e", profile: "p"}
+        result = self.service.backfill(TEAM)
+        self.assertEqual(result["backfilled"], 1)
+        self.assertEqual(self.store.rows_of_member(TEAM.team_id, "alice"), [SRC_A])
+
+    def test_backfill_survives_read_failure(self) -> None:
+        self.client.team_files = {SRC_A, SRC_B}
+        self.client.team_content = {SRC_A: "内容 A"}      # SRC_B 读不到
+        result = self.service.backfill(TEAM)
+        self.assertEqual(result["backfilled"], 1)
+        self.assertEqual(result["backfill_failed"], 1)
 
     def test_purge_member_clears_only_team_copies(self) -> None:
         self.service.apply_ops(TEAM, [_op(SRC_A, "write", "内容", "2026-11-16T10:00:00+00:00")])
