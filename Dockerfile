@@ -28,10 +28,14 @@ COPY src ./src
 COPY web ./web
 COPY config.company.json ./config.json
 
+# 数据目录权限：平台常强制非 root 运行（实测效能平台用 uid=1000），
+# 若 /app/data 属主是 root，写 sync.log 会 PermissionError 直接退出。
+# 这里同时做两件事：属主给应用用户，并放宽到 0777 以兼容任意外部 uid。
 RUN mkdir -p /app/data \
     && groupadd -g 10001 app \
     && useradd -u 10001 -g app -s /bin/bash -M app \
-    && chown -R app:app /app
+    && chown -R app:app /app \
+    && chmod 0777 /app/data
 
 USER 10001:10001
 

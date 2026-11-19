@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;">
+    <title>记忆代理</title>
+    <link rel="stylesheet" href="shell.css">
+</head>
+<body>
+    <header class="bar">
+        <div class="bar-left">
+            <span class="dot" id="dot"></span>
+            <span class="conn" id="connText">未配置</span>
+        </div>
+        <div class="bar-right">
+            <span class="ver" id="appVersion"></span>
+        </div>
+    </header>
+
+    <main>
+        <!-- ① 连接控制台 -->
+        <section class="card">
+            <div class="card-head">
+                <span class="card-title">① 连接控制台</span>
+                <button class="btn btn-sm" id="toggleSettings">修改</button>
+            </div>
+            <div class="card-body" id="settingsBody" hidden>
+                <label class="field">
+                    <span>控制台地址</span>
+                    <input id="consoleUrl" type="text" placeholder="http://127.0.0.1:8765" spellcheck="false">
+                </label>
+                <label class="field">
+                    <span>下发令牌</span>
+                    <input id="applyToken" type="password" placeholder="ovag_..." spellcheck="false">
+                </label>
+                <p class="note">令牌在控制台「记忆代理」页点「生成命令」拿到。它只代表你自己，别发给别人。</p>
+                <div class="row">
+                    <button class="btn btn-primary" id="saveBtn">保存并检查</button>
+                    <span class="hint" id="saveHint"></span>
+                </div>
+            </div>
+            <div class="card-body" id="summaryBody">
+                <p class="note" id="summaryText">还没有配置。点右上角「修改」填入控制台地址和令牌。</p>
+            </div>
+        </section>
+
+        <!-- ② 控制台下发的配置 -->
+        <section class="card">
+            <div class="card-head">
+                <span class="card-title">② 控制台下发的配置</span>
+                <button class="btn btn-sm" id="refreshBtn">重新检查</button>
+            </div>
+            <div class="card-body" id="bundleBody">
+                <p class="note">连上控制台后这里会显示：网关地址、记忆归属、可用模型。</p>
+            </div>
+        </section>
+
+        <!-- ③ 本机钥匙：只存本机，不上传 -->
+        <section class="card">
+            <div class="card-head">
+                <span class="card-title">③ 本机钥匙</span>
+                <span class="badge-ok">只存这台电脑</span>
+            </div>
+            <div class="card-body">
+                <label class="field">
+                    <span>个人身份钥匙 <code>ovgw_</code><i id="pkState" class="field-state"></i></span>
+                    <input id="personalKey" type="password" placeholder="留空表示不修改" spellcheck="false">
+                </label>
+                <label class="field">
+                    <span>厂商钥匙 <code>sk-</code><i id="vkState" class="field-state"></i></span>
+                    <input id="vendorKey" type="password" placeholder="留空表示不修改" spellcheck="false">
+                </label>
+                <p class="note">这两把钥匙只写在本机（权限 0600），不会上传控制台。换电脑时重新粘一次。</p>
+                <div class="row">
+                    <button class="btn btn-primary" id="saveCredBtn">保存钥匙</button>
+                    <span class="hint" id="credHint"></span>
+                </div>
+            </div>
+        </section>
+
+        <!-- ④ 本机客户端 -->
+        <section class="card">
+            <div class="card-head">
+                <span class="card-title">④ 本机客户端</span>
+                <span class="hint">一个客户端一个来</span>
+            </div>
+            <div class="card-body" id="clientsBody">
+                <p class="note">连上控制台后这里会显示每个客户端的状态。</p>
+            </div>
+        </section>
+    </main>
+
+    <footer class="foot">
+        <span id="footInfo"></span>
+    </footer>
+
+    <script src="shell.js"></script>
+</body>
+</html>

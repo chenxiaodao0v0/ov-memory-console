@@ -21,7 +21,7 @@ from src.paths import ROOT as _ROOT
 from src.core.aclops import AclOpsMixin
 from src.core import aclops as _aclops
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
@@ -119,6 +119,9 @@ class Config:
     team_memcopy_retention_days: int = 0
     team_key_policy: str = "memory-on"
     team_key_upstreams: tuple[str, ...] = ("company-gateway",)
+    # 记忆代理：各客户端该用哪些模型（团队策略）。空 = 用 domain/agentcfg 里的默认值。
+    # 例：{"claude-code": {"default": "...", "sonnet": "...", "opus": "...", "haiku": "..."}}
+    agent_models: dict[str, dict[str, str]] = field(default_factory=dict)
     console_token: str = ""
 
 def load_config(path: Path | str | None = None) -> Config:
@@ -170,6 +173,12 @@ def load_config(path: Path | str | None = None) -> Config:
         team_memcopy_retention_days=int(raw.get("team_memcopy_retention_days") or 0),
         team_key_policy=str(raw.get("team_key_policy") or "memory-on"),
         team_key_upstreams=tuple(raw.get("team_key_upstreams") or ("company-gateway",)),
+        agent_models={
+            str(client_id): {str(slot): str(model) for slot, model in (mapping or {}).items()
+                             if str(model).strip()}
+            for client_id, mapping in (raw.get("agent_models") or {}).items()
+            if isinstance(mapping, dict)
+        },
         console_token=str(os.environ.get(TOKEN_ENV) or raw.get("console_token")
                           or os.environ.get("CONSOLE_TOKEN") or ""),
         audit_log=audit_log,
@@ -362,6 +371,25 @@ class OVClient(AclOpsMixin):
             "GET", "/gateway/admin/keys", key, params={"account_id": self.resolve_account()}
         )
         return result if isinstance(result, list) else []
+
+    def gateway_models(self, key: str) -> list[str]:
+        """列网关对外提供的模型名。
+
+        与 `_request` 不同，这条路由只认网关钥匙（`ovgw_`），头是
+        `Authorization: Bearer`；拿 OV 的 root key 或用户 key 都会 401（实测）。
+        因此单独发一次请求，不套 `_request`。
+        """
+        url = self.config.server_url.rstrip("/") + "/gateway/v1/models"
+        request = urllib.request.Request(
+            url, headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+        with urllib.request.urlopen(request, timeout=self.config.request_timeout_seconds) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, list):
+            return []
+        names = {str(item.get("id")) for item in data
+                 if isinstance(item, dict) and item.get("id")}
+        return sorted(names)
 
     # ---- 数据面（按用户身份）----
 

@@ -19,6 +19,10 @@ from typing import Any, Callable
 
 from src.core.ovclient import OVClient, OVError, audit, load_config, tail_audit
 from src.core.linkfix import scan as scan_links
+from src.views.agentviews import (route_agent_bundle, route_agent_events,
+                                  route_agent_identity, route_agent_members,
+                                  route_agent_profile, route_agent_report,
+                                  route_agent_token)
 from src.views.memviews import (route_link_repair, route_link_scan,
                       route_memories)
 from src.views.aclviews import clear_boards_cache, route_acl_boards
@@ -610,6 +614,15 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("POST", "/api/resync"): route_resync,
     ("POST", "/api/share/acl"): route_share_acl,
     ("GET", "/api/audit"): route_audit,
+    # 记忆代理：控制台只下发「期望态」，客户端的文件由成员机器上的小工具去写。
+    # 控制台不接触厂商钥匙（sk-…），只存身份钥匙的指纹与配置版本。
+    ("GET", "/api/agent/profile"): route_agent_profile,
+    ("POST", "/api/agent/identity"): route_agent_identity,
+    ("POST", "/api/agent/token"): route_agent_token,
+    ("GET", "/api/agent/bundle"): route_agent_bundle,
+    ("POST", "/api/agent/report"): route_agent_report,
+    ("GET", "/api/agent/members"): route_agent_members,
+    ("GET", "/api/agent/events"): route_agent_events,
 }
 
 

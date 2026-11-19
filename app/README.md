@@ -1,0 +1,78 @@
+# 记忆代理桌面端（骨架）
+
+> 状态：**P1 骨架**，只读不写。尚未接管任何 AI 客户端的配置文件。
+> 上层说明见 [`../docs/DESIGN-memory-agent.md`](../docs/DESIGN-memory-agent.md)
+
+## 它是什么
+
+一个装在同事电脑上的托盘小应用。它做两件事：
+
+1. 向控制台问「我该配成什么样」（网关地址、记忆归属、可用模型、要配哪些客户端）；
+2. （下一步）照着这个结果去改本机 AI 客户端的配置文件。
+
+## 它不是什么
+
+- **不是请求中转站**。AI 请求直连 OpenViking 网关，不经过它。所以它崩了、没开、被退出，AI 照常能用，只是配置不会自动更新。
+- **不开本地端口**。只用进程内 IPC，局域网里别的程序访问不到它。
+- **不存厂商钥匙**（下一步也只在**本机**存，绝不上传控制台）。
+
+## 三层结构
+
+```
+src/main.js            主进程：托盘、窗口、配置持久化、代界面访问控制台
+src/preload.js         安全桥：只暴露 6 个方法，界面拿不到 Node
+src/renderer/          界面：index.html + shell.js + shell.css
+assets/                托盘图标（已连接=品牌蓝，未连接=灰）
+```
+
+## 怎么跑
+
+```powershell
+cd app
+npm install            # 首次；国内网络若下载失败，见下方
+npm start
+```
+
+国内网络装 Electron 二进制失败时：
+
+```powershell
+$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
+npm install
+```
+
+### 一个必踩的坑：`ELECTRON_RUN_AS_NODE`
+
+如果这个进程的父环境设了 `ELECTRON_RUN_AS_NODE=1`（DSH 这类 Electron 应用会给子进程设），
+Electron 会被当成普通 Node 跑，于是 `require("electron").app` 是 `undefined`，启动即崩：
+
+```
+TypeError: Cannot read properties of undefined (reading 'requestSingleInstanceLock')
+```
+
+启动前清掉它：
+
+```powershell
+Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+npm start
+```
+
+## 当前实现范围（P1）
+
+| 能力 | 状态 |
+| --- | --- |
+| 托盘图标常驻、点开面板 | ✅ |
+| 关窗口不退出（收进托盘） | ✅ |
+| 填控制台地址 + 下发令牌，保存到本机（0600） | ✅ |
+| 每 30 秒问一次控制台，显示连接状态 | ✅ |
+| 展示控制台下发的：网关地址、记忆归属、配置版本、可用模型 | ✅ |
+| 展示待接管的客户端清单（只读） | ✅ |
+| 读本机客户端配置、判断当前状态 | ⬜ P2 |
+| 写客户端配置（备份 / 只改关键字段 / 回滚） | ⬜ P3 |
+| 切记忆归属、漂移提示、开机自启 | ⬜ P4 |
+| 打包成 Windows 安装包 | ⬜ P5 |
+
+## 安全约定
+
+- 渲染进程：`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`，并带 CSP（只允许本地脚本与样式）。
+- 配置文件写到 Electron 的 `userData` 目录，权限 0600。
+- 界面无法发起任意网络请求，只能通过主进程那几个固定方法。

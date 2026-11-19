@@ -28,6 +28,7 @@ from src.views.api_routes import (BASE_DIR, HTTP_BAD_GATEWAY, HTTP_BAD_REQUEST, 
                         STATIC_TYPES, WEB_DIR, read_version)
 from src.domain.distill import reconcile_pending
 from src.domain.distill_store import DistillStore
+from src.domain.agentcfg import AgentService, AgentStore
 from src.domain.share import ShareService, ShareStore
 from src.domain.teams import TeamService, TeamStore
 from src.domain.teamsync import TeamSyncService, TeamSyncStore, start_scheduler
@@ -37,7 +38,11 @@ from src.domain.teamsync import TeamSyncService, TeamSyncStore, start_scheduler
 # 不再另发控制台 token（控制台界面同事本来也用不到）。/api/identity/resolve 同理：
 # 只回 key 的名字与 user_id、不回 key 本身，用来给同事机器上的掩码标签补名字。其余 /api/* 仍要 token。
 TOKEN_FREE_PATHS = frozenset({"/api/health", "/api/team/join", "/api/team/leave",
-                              "/api/identity/resolve"})
+                              "/api/identity/resolve",
+                              # 记忆代理：小工具在成员机器上跑，手里只有「下发令牌」，
+                              # 拿不到也不该拿到控制台 token。这两条用 apply_token 自行鉴权，
+                              # 且只回/只写令牌对应那一个人的数据。
+                              "/api/agent/bundle", "/api/agent/report"})
 
 class ConsoleServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -253,6 +258,9 @@ def main() -> None:
     team_service = TeamService(client, team_store, store)
     client.team_service = team_service
     client.share_service = ShareService(client, store, team_service)
+    # 记忆代理：只存「期望态」（归属 / 版本 / 下发令牌 / 客户端状态），
+    # 不存任何客户端密钥，见 src/domain/agentcfg.py 顶部说明
+    client.agent_service = AgentService(client, AgentStore(_db_path(config.share_db)))
     account = admin_user = "?"
     if not unreachable:
         _log("解析账号与管理员身份…")

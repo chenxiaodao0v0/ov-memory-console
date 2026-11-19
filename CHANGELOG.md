@@ -8,6 +8,14 @@
 
 ---
 
+## 0.24.17 — 2026-11-19
+
+- **修容器以非 root 运行时的启动崩溃**：效能平台实测强制 `uid=1000` 运行，而镜像里的
+  `/app/data` 属主是 root，写 `sync.log` 抛 `PermissionError` → 容器退出 → CrashLoopBackOff。
+  `Dockerfile` 里对 `/app/data` 补 `chmod 0777`（并保留属主设置），兼容任意外部 uid。
+- 平台侧内联 Dockerfile 需同步加这一行（见下）；挂 PVC 时还需平台给 `fsGroup` 或 initContainer
+  chown，因为卷的属主来自存储而不是镜像。
+
 ## 0.24.16 — 2026-11-19
 
 - **启动期不再静默卡死**（修平台「部署状态检查超时 STATUS_CHECK_TIMEOUT」）：

@@ -1,0 +1,255 @@
+/* 记忆代理页样式
+ * 只放这一页独有的东西；通用面板/按钮/徽标沿用 pages-common.css 与 app.css 的令牌。
+ */
+
+.ma-hero {
+    display: flex;
+    gap: 20px;
+    align-items: flex-start;
+    justify-content: space-between;
+}
+
+.ma-hero-text {
+    min-width: 0;
+}
+
+.ma-hero-title {
+    font-size: var(--fs-lg);
+    line-height: var(--lh-lg);
+    font-weight: 600;
+    color: var(--text-1);
+}
+
+.ma-hero-sub {
+    margin-top: 6px;
+    font-size: var(--fs-md);
+    line-height: var(--lh-md);
+    color: var(--text-2);
+}
+
+.ma-hero-sub code {
+    padding: 1px 5px;
+    border-radius: var(--r-sm);
+    background: var(--fill-2, #f1f3f5);
+    font-size: var(--fs-sm);
+}
+
+.ma-hero-side {
+    display: flex;
+    gap: 18px;
+    flex: none;
+}
+
+.ma-kv {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+}
+
+.ma-kv b {
+    font-size: var(--fs-base);
+    color: var(--text-1);
+    font-weight: 600;
+}
+
+.ma-block {
+    margin-top: 12px;
+}
+
+.ma-choices {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.ma-choice {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-1, #e5e7eb);
+    border-radius: var(--r-md);
+    cursor: pointer;
+    transition: border-color 0.15s var(--ease), background 0.15s var(--ease);
+}
+
+.ma-choice:hover {
+    border-color: var(--brand);
+}
+
+.ma-choice.is-active {
+    border-color: var(--brand);
+    background: var(--brand-light);
+}
+
+.ma-choice input[type="radio"] {
+    flex: none;
+    accent-color: var(--brand);
+}
+
+.ma-choice-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1;
+}
+
+.ma-choice-label {
+    font-size: var(--fs-md);
+    color: var(--text-1);
+    font-weight: 500;
+}
+
+.ma-choice-detail {
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+}
+
+.ma-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.ma-keys {
+    display: flex;
+    flex-direction: column;
+    margin-top: 8px;
+}
+
+.ma-key-row {
+    display: grid;
+    grid-template-columns: 168px 1fr auto;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-1, #eee);
+}
+
+.ma-key-row:last-child {
+    border-bottom: none;
+}
+
+.ma-key-name {
+    font-size: var(--fs-md);
+    color: var(--text-1);
+    font-weight: 500;
+}
+
+.ma-key-name code {
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+}
+
+.ma-key-desc {
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+    color: var(--text-2);
+}
+
+.ma-key-state {
+    flex: none;
+}
+
+.ma-cmd-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-top: 10px;
+}
+
+.ma-cmd {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 10px;
+    font-family: var(--font-mono, ui-monospace, Consolas, monospace);
+    font-size: var(--fs-sm);
+    color: var(--text-1);
+    background: var(--fill-2, #f8f9fa);
+    border: 1px solid var(--border-1, #e5e7eb);
+    border-radius: var(--r-md);
+}
+
+.ma-clients {
+    display: flex;
+    flex-direction: column;
+    margin-top: 8px;
+}
+
+.ma-client-row {
+    display: grid;
+    grid-template-columns: 120px 96px 150px 1fr auto;
+    gap: 12px;
+    align-items: center;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-1, #eee);
+}
+
+.ma-client-row:last-child {
+    border-bottom: none;
+}
+
+.ma-client-name {
+    font-size: var(--fs-md);
+    font-weight: 500;
+    color: var(--text-1);
+}
+
+.ma-client-when,
+.ma-client-hint,
+.ma-client-restart {
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+}
+
+.ma-client-restart {
+    color: var(--text-3);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.ma-table {
+    width: 100%;
+    margin-top: 8px;
+    border-collapse: collapse;
+    font-size: var(--fs-sm);
+}
+
+.ma-table th {
+    text-align: left;
+    font-weight: 500;
+    color: var(--text-3);
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border-1, #eee);
+}
+
+.ma-table td {
+    padding: 8px;
+    color: var(--text-1);
+    border-bottom: 1px solid var(--border-1, #f3f4f6);
+}
+
+.ma-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+@media (max-width: 900px) {
+    .ma-hero {
+        flex-direction: column;
+    }
+
+    .ma-key-row,
+    .ma-client-row {
+        grid-template-columns: 1fr;
+        gap: 4px;
+    }
+
+    .ma-client-restart {
+        text-align: left;
+    }
+}
