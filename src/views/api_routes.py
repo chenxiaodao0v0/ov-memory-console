@@ -75,6 +75,7 @@ HTTP_UNAUTHORIZED = 401
 HTTP_BAD_REQUEST = 400
 HTTP_NOT_FOUND = 404
 HTTP_SERVER_ERROR = 500
+HTTP_SERVICE_UNAVAILABLE = 503
 HTTP_BAD_GATEWAY = 502
 # 默认只列 case：case 是父，experience 通过 links 挂在它下面
 DEFAULT_LIST_CATEGORY = "cases"
@@ -97,6 +98,11 @@ def _require(value: str, name: str) -> str:
 
 
 def route_health(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
+    # 降级模式：启动时连不上 OV。这里返回 503 并带上原因，
+    # 让「就绪探针失败」变成一条可读的诊断结论，而不是平台上的「部署超时」。
+    startup_error = getattr(client, "startup_error", "")
+    if startup_error:
+        raise OVError(HTTP_SERVICE_UNAVAILABLE, f"控制台以降级模式运行：{startup_error}")
     _, admin_user = client.admin_key()
     version_info = read_version()
     return {

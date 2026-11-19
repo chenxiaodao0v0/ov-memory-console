@@ -10,6 +10,7 @@ import hmac
 import json
 import logging
 import os
+import socket
 import signal
 import threading
 import time
@@ -195,6 +196,35 @@ def _db_path(value: str) -> Path:
     return BASE_DIR / path
 
 
+def _log(message: str) -> None:
+    """启动期日志同时写 stdout 与文件：容器里排障只能看到 stdout。"""
+    line = f"[startup] {message}"
+    print(line, flush=True)
+    try:
+        logging.getLogger("startup").info(message)
+    except Exception:
+        pass
+
+
+def _tcp_probe(server_url: str, timeout: float = 8.0) -> str:
+    """在发起真正请求前先探 OV 的 TCP 可达性。
+
+    为什么要它：公司 OV 走内网域名，集群网络策略/DNS 一旦不通，
+    httpx/urllib 的 90 秒超时 × 6 次重试会让启动静默卡住近 9 分钟，
+    平台侧只会报「部署状态检查超时」。这里 8 秒内给出明确结论。
+    """
+    parsed = urllib.parse.urlsplit(server_url)
+    host = parsed.hostname or ""
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    if not host:
+        return f"server_url 无法解析出主机名：{server_url!r}"
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return ""
+    except OSError as exc:
+        return f"连不上 {host}:{port}（{exc.__class__.__name__}: {exc}）"
+
+
 def main() -> None:
     config = load_config()
     # 数据目录可能来自 OV_DATA_DIR（容器里挂载点不一定存在或父目录未建），先确保可写
@@ -208,15 +238,32 @@ def main() -> None:
               f"  容器内以 uid={os.getuid()} 运行，请让挂载卷对该用户可写"
               f"（例如 securityContext.fsGroup 或把目录 chown 给同一 uid）。", flush=True)
         raise
+    _log(f"服务端={config.server_url} 账号={config.account_id or '(自动)'} 数据目录={DATA}")
+
+    # 先探 TCP：不通就降级启动（继续监听，health 返回明确原因），而不是静默卡 9 分钟
+    unreachable = _tcp_probe(config.server_url)
     client = OVClient(config)
+    client.startup_error = unreachable
+    if unreachable:
+        _log(f"警告：{unreachable}")
+        _log("将以降级模式启动：HTTP 服务会监听，/api/health 返回 503 与上述原因")
     client.distill_store = DistillStore(_db_path(config.share_db))
     store = ShareStore(_db_path(config.share_db))
     team_store = TeamStore(_db_path(config.share_db))
     team_service = TeamService(client, team_store, store)
     client.team_service = team_service
     client.share_service = ShareService(client, store, team_service)
-    account = client.resolve_account()
-    _, admin_user = client.admin_key()
+    account = admin_user = "?"
+    if not unreachable:
+        _log("解析账号与管理员身份…")
+        try:
+            account = client.resolve_account()
+            _, admin_user = client.admin_key()
+            _log(f"就绪：账号={account} 写入身份={admin_user}")
+        except Exception as exc:
+            client.startup_error = f"初始化 OV 身份失败：{exc}"
+            _log(f"错误：{client.startup_error}")
+            _log("将以降级模式启动：/api/health 返回 503 与上述原因")
     team_sync = TeamSyncService(
         client, team_store, TeamSyncStore(_db_path(config.share_db)),
         concurrency=config.team_sync_concurrency,
