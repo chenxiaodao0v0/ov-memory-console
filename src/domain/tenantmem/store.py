@@ -13,65 +13,29 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from types import TracebackType
-from pathlib import Path
 from typing import Any
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS collect_batch (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    mode        TEXT NOT NULL,             -- apply | dryrun
-    status      TEXT NOT NULL,             -- running | done | failed | rolled_back
-    user_id     TEXT NOT NULL,
-    started_at  TEXT NOT NULL,
-    finished_at TEXT DEFAULT '',
-    stats       TEXT DEFAULT ''            -- JSON
-);
-
-CREATE TABLE IF NOT EXISTS collect_row (
-    batch_id      INTEGER NOT NULL,
-    user_id       TEXT NOT NULL,
-    uri           TEXT NOT NULL,           -- 源记忆 URI
-    tenant        TEXT DEFAULT '',
-    action        TEXT NOT NULL,           -- copied | indexed | skipped | unmasked | suspect
-    target        TEXT DEFAULT '',         -- 副本 URI（撤销时删这个）
-    content_hash  TEXT DEFAULT '',
-    matched_alias TEXT DEFAULT '',
-    title         TEXT DEFAULT '',
-    recorded_at   TEXT DEFAULT '',
-    PRIMARY KEY (batch_id, uri)
-);
-
-CREATE INDEX IF NOT EXISTS idx_collect_row_target ON collect_row(target);
-CREATE INDEX IF NOT EXISTS idx_collect_batch_time ON collect_batch(started_at);
-"""
+from src.core import db
 
 
 class TenantMemoryStore:
     """归集批次与逐条结果的账本。"""
 
-    def __init__(self, db_path: Path) -> None:
-        self.path = Path(db_path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
-            conn.executescript(SCHEMA)
-
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=10)
-        conn.row_factory = sqlite3.Row
-        return conn
+    def _connect(self):
+        """一个 with 块 = 一个事务，连接由池子管理。"""
+        return db.connect()
 
     # ---- 批次 ----
 
     def start_batch(self, *, mode: str, user_id: str, started_at: str) -> int:
         with self._connect() as conn:
-            cursor = conn.execute(
+            # SQLite 用 cursor.lastrowid；PG 用 RETURNING
+            return conn.execute_returning_id(
                 "INSERT INTO collect_batch (mode, status, user_id, started_at) "
-                "VALUES (?, 'running', ?, ?)",
+                "VALUES (?, 'running', ?, ?) RETURNING id",
                 (mode, user_id, started_at),
             )
-            return int(cursor.lastrowid)
 
     def finish_batch(self, batch_id: int, *, status: str, stats: dict[str, Any],
                      finished_at: str) -> None:
@@ -94,7 +58,7 @@ class TenantMemoryStore:
         return [self._batch_dict(row) for row in rows]
 
     @staticmethod
-    def _batch_dict(row: sqlite3.Row) -> dict[str, Any]:
+    def _batch_dict(row: dict[str, Any]) -> dict[str, Any]:
         item = {key: row[key] for key in row.keys()}
         raw = item.pop("stats", "") or ""
         try:
@@ -113,10 +77,16 @@ class TenantMemoryStore:
         """
         with self._connect() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO collect_row "
+                "INSERT INTO collect_row "
                 "(batch_id, user_id, uri, tenant, action, target, content_hash, "
                 " matched_alias, title, recorded_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " ON CONFLICT (batch_id, uri) DO UPDATE SET"
+                " user_id = excluded.user_id, tenant = excluded.tenant,"
+                " action = excluded.action, target = excluded.target,"
+                " content_hash = excluded.content_hash,"
+                " matched_alias = excluded.matched_alias,"
+                " title = excluded.title, recorded_at = excluded.recorded_at",
                 (batch_id, result.user_id, result.uri, result.tenant, result.action,
                  result.target, result.content_hash, result.matched_alias,
                  result.title, recorded_at),

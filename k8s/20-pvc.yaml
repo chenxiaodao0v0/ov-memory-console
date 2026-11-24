@@ -1,9 +1,7 @@
-# SQLite 数据盘：shares.db（团队/成员/台账）+ audit.log
+# 日志盘：audit.log、提炼快照（data/backups）与冲突记录
 #
-# 必须 ReadWriteOnce 且只被一个 Pod 挂载：
-#   SQLite 是单写者模型，多副本同时写会互相 database is locked，
-#   而且本程序用「进程内 running 锁」保证同一时刻只有一轮回流在跑（见 teamsync.py）。
-#   所以 Deployment 的 replicas 必须是 1、更新策略必须是 Recreate。
+# 账本已在 PostgreSQL，这块盘**不再是状态盘**：丢了不影响业务，只是丢审计与快照。
+# 仍然挂 RWO 卷，是因为审计日志要跨 Pod 重建保留；容量按日志轮转前的量给 1Gi 足够。
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -14,6 +12,6 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
-      storage: 5Gi
+      storage: 1Gi
   # storageClassName 按平台提供的存储类填；不填则用默认 StorageClass
   # storageClassName: cbs

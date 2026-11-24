@@ -18,10 +18,9 @@ from __future__ import annotations
 
 import json
 import secrets
-import sqlite3
 from typing import Any
 
-from src.core.sqliteutil import connect as sqlite_connect
+from src.core import db
 from src.core.ovclient import OVClient, OVError, utc_now
 
 # 一期支持的客户端。OpenCode 等真机实测过再加（见 docs/CLIENT-RECIPES.md）。
@@ -72,63 +71,17 @@ STATE_STALE = "stale"
 STATE_DRIFT = "drift"
 STATE_ERROR = "error"
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS agent_members (
-    user_id         TEXT PRIMARY KEY,
-    active_identity TEXT NOT NULL DEFAULT 'personal',
-    config_version  INTEGER NOT NULL DEFAULT 1,
-    apply_token     TEXT NOT NULL DEFAULT '',
-    -- 这个人给各客户端挑的模型（JSON）。空串=用默认值。
-    -- 例：{"claude-code": {"default": "x", "sonnet": "y"}, "dsh": {"models": ["a","b"]}}
-    client_models   TEXT NOT NULL DEFAULT '',
-    updated_at      TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS agent_clients (
-    user_id        TEXT NOT NULL,
-    client_id      TEXT NOT NULL,
-    -- 接管开关：1=正在代理（配置已写入），0=未接管
-    enabled        INTEGER NOT NULL DEFAULT 0,
-    state          TEXT NOT NULL DEFAULT 'unconfigured',
-    client_version TEXT NOT NULL DEFAULT '',
-    platform       TEXT NOT NULL DEFAULT '',
-    detail         TEXT NOT NULL DEFAULT '',
-    reported_at    TEXT NOT NULL,
-    PRIMARY KEY (user_id, client_id)
-);
-CREATE TABLE IF NOT EXISTS agent_events (
-    id      INTEGER PRIMARY KEY AUTOINCREMENT,
-    at      TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    action  TEXT NOT NULL,
-    target  TEXT NOT NULL DEFAULT '',
-    result  TEXT NOT NULL DEFAULT '',
-    detail  TEXT NOT NULL DEFAULT ''
-);
-"""
-
-
 class AgentStore:
     """三张表的读写，短事务模式（与其它 store 一致）。"""
 
-    def __init__(self, path: str) -> None:
-        self.path = str(path)
-        self._ensure()
-
-    def _ensure(self) -> None:
-        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
-            conn.executescript(SCHEMA)
-            # 老库升级：CREATE TABLE IF NOT EXISTS 不会给已有表加列，这里补
-            columns = {row[1] for row in conn.execute("PRAGMA table_info(agent_members)")}
-            if "client_models" not in columns:
-                conn.execute("ALTER TABLE agent_members ADD COLUMN client_models TEXT NOT NULL DEFAULT ''")
-            client_columns = {row[1] for row in conn.execute("PRAGMA table_info(agent_clients)")}
-            if "enabled" not in client_columns:
-                conn.execute("ALTER TABLE agent_clients ADD COLUMN enabled INTEGER NOT NULL DEFAULT 0")
+    def _connect(self):
+        """一个 with 块 = 一个事务，连接由池子管理。"""
+        return db.connect()
 
     # ---- agent_members ----
 
     def member(self, user_id: str) -> dict[str, Any] | None:
-        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+        with self._connect() as conn:
             row = conn.execute("SELECT * FROM agent_members WHERE user_id = ?",
                                (user_id,)).fetchone()
         return dict(row) if row else None
@@ -140,11 +93,12 @@ class AgentStore:
             return existing
         row = {"user_id": user_id, "active_identity": IDENTITY_PERSONAL,
                "config_version": 1, "apply_token": "", "updated_at": utc_now()}
-        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+        with self._connect() as conn:
             conn.execute(
-                "INSERT OR IGNORE INTO agent_members "
+                "INSERT INTO agent_members "
                 "(user_id, active_identity, config_version, apply_token, updated_at) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT (user_id) DO NOTHING",
                 (row["user_id"], row["active_identity"],
                  row["config_version"], row["apply_token"], row["updated_at"]))
         return self.member(user_id) or row
@@ -154,7 +108,7 @@ class AgentStore:
             return self.ensure_member(user_id)
         fields["updated_at"] = utc_now()
         columns = ", ".join(f"{name} = ?" for name in fields)
-        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+        with self._connect() as conn:
             conn.execute(f"UPDATE agent_members SET {columns} WHERE user_id = ?",
                          (*fields.values(), user_id))
         return self.member(user_id) or {}
@@ -184,33 +138,33 @@ class AgentStore:
     def member_by_token(self, token: str) -> dict[str, Any] | None:
         if not token:
             return None
-        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+        with self._connect() as conn:
             row = conn.execute("SELECT * FROM agent_members WHERE apply_token = ?",
                                (token,)).fetchone()
         return dict(row) if row else None
 
     def all_members(self) -> list[dict[str, Any]]:
-        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+        with self._connect() as conn:
             rows = conn.execute("SELECT * FROM agent_members ORDER BY updated_at DESC").fetchall()
         return [dict(row) for row in rows]
 
     # ---- agent_clients ----
 
     def clients(self, user_id: str) -> list[dict[str, Any]]:
-        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+        with self._connect() as conn:
             rows = conn.execute("SELECT * FROM agent_clients WHERE user_id = ?",
                                 (user_id,)).fetchall()
         return [dict(row) for row in rows]
 
     def all_clients(self) -> list[dict[str, Any]]:
-        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+        with self._connect() as conn:
             rows = conn.execute("SELECT * FROM agent_clients").fetchall()
         return [dict(row) for row in rows]
 
     def upsert_client(self, user_id: str, client_id: str, **fields: Any) -> None:
         fields.setdefault("state", STATE_UNCONFIGURED)
         fields["reported_at"] = utc_now()
-        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+        with self._connect() as conn:
             conn.execute(
                 "INSERT INTO agent_clients "
                 "(user_id, client_id, state, client_version, platform, detail, reported_at) "
@@ -226,7 +180,7 @@ class AgentStore:
     def set_client_enabled(self, user_id: str, client_id: str, enabled: bool) -> None:
         """记下某个客户端是否正在被接管（开关状态）。"""
         self.ensure_member(user_id)
-        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+        with self._connect() as conn:
             conn.execute(
                 "INSERT INTO agent_clients (user_id, client_id, enabled, state, reported_at) "
                 "VALUES (?, ?, ?, 'unconfigured', ?) "
@@ -241,14 +195,14 @@ class AgentStore:
 
     def event(self, user_id: str, action: str, target: str = "",
               result: str = "", detail: str = "") -> None:
-        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+        with self._connect() as conn:
             conn.execute(
                 "INSERT INTO agent_events (at, user_id, action, target, result, detail) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
                 (utc_now(), user_id, action, target, result, detail[:500]))
 
     def events(self, limit: int = 50) -> list[dict[str, Any]]:
-        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+        with self._connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM agent_events ORDER BY id DESC LIMIT ?",
                 (max(1, min(int(limit), 200)),)).fetchall()

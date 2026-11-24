@@ -34,6 +34,7 @@ CONFIG_PATH_ENV = "OV_CONSOLE_CONFIG"
 TOKEN_ENV = "OV_CONSOLE_TOKEN"
 SERVER_URL_ENV = "OV_SERVER_URL"
 ACCOUNT_ENV = "OV_ACCOUNT_ID"
+DB_URL_ENV = "OV_DB_URL"
 
 # 服务端 pathlock 超时约 17ms，并发写同一路径会返回 409 ResourceBusyError，需重试。
 RETRY_STATUSES = frozenset({409})
@@ -100,7 +101,7 @@ class Config:
     retry_delay_seconds: float
     tls_verify: bool
     share_readonly: bool
-    share_db: str
+    db_url: str
     audit_log: Path
     team_sync_interval_seconds: int = 1800
     team_sync_concurrency: int = 12
@@ -163,7 +164,7 @@ def load_config(path: Path | str | None = None) -> Config:
         retry_delay_seconds=float(raw.get("retry_delay_seconds") or 0),
         tls_verify=bool(raw.get("tls_verify", True)),
         share_readonly=bool(raw.get("share_readonly", False)),
-        share_db=str(raw.get("share_db") or "shares.db"),
+        db_url=str(os.environ.get(DB_URL_ENV) or raw.get("db_url") or ""),
         team_sync_interval_seconds=int(raw.get("team_sync_interval_seconds") or 1800),
         team_sync_concurrency=int(raw.get("team_sync_concurrency") or 12),
         team_sync_member_concurrency=int(raw.get("team_sync_member_concurrency") or 2),

@@ -19,7 +19,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import sqlite3
 import threading
 import time
 import uuid
@@ -28,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from src.core.sqliteutil import connect as sqlite_connect
+from src.core import db
 from src.core.ovclient import OVClient, OVError, utc_now
 from src.domain.memcopy import DEFAULT_COPY_TYPES, MemoryCopyService, MemoryCopyStore
 from src.domain.transfer import BATCH_LIMIT, MAX_MESSAGES, specs_from_messages, wait_task
@@ -48,32 +47,6 @@ DEFAULT_LEASE_SECONDS = 600
 MAX_ATTEMPTS = 5
 # 重试退避上限（秒）
 MAX_RETRY_BACKOFF = 300
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS team_sync (
-  team_id TEXT NOT NULL,
-  session_id TEXT NOT NULL,
-  personal_user TEXT NOT NULL,
-  watermark TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'pending',
-  attempts INTEGER NOT NULL DEFAULT 0,
-  messages INTEGER NOT NULL DEFAULT 0,
-  task_id TEXT NOT NULL DEFAULT '',
-  error TEXT NOT NULL DEFAULT '',
-  worker TEXT NOT NULL DEFAULT '',
-  lease_until INTEGER NOT NULL DEFAULT 0,
-  next_retry_at INTEGER NOT NULL DEFAULT 0,
-  updated_at TEXT NOT NULL,
-  PRIMARY KEY (team_id, session_id, personal_user)
-)
-"""
-INDEX = "CREATE INDEX IF NOT EXISTS idx_sync_queue ON team_sync(status, next_retry_at)"
-# 老库补列（幂等）
-COLUMNS = {
-    "worker": "TEXT NOT NULL DEFAULT ''",
-    "lease_until": "INTEGER NOT NULL DEFAULT 0",
-    "next_retry_at": "INTEGER NOT NULL DEFAULT 0",
-}
 
 ORIGIN_NOTE = "[回流] 团队「{name}」的会话 {session}，{at} 同步到你的空间。"
 
@@ -158,19 +131,9 @@ def read_session_messages(client: OVClient, key: str, team_user: str,
 class TeamSyncStore:
     """`team_sync` 台账：既是水位账本，也是并发任务队列。"""
 
-    def __init__(self, db_path: Path) -> None:
-        self.db_path = db_path
-        with self._connect() as conn:
-            conn.execute(SCHEMA)
-            existing = {row["name"] for row in conn.execute("PRAGMA table_info(team_sync)")}
-            for name, ddl in COLUMNS.items():
-                if name not in existing:
-                    conn.execute(f"ALTER TABLE team_sync ADD COLUMN {name} {ddl}")
-            conn.execute(INDEX)
-
     def _connect(self):
-        """短连接：WAL + busy_timeout，用完自动关闭。"""
-        return sqlite_connect(self.db_path, row_factory=sqlite3.Row)
+        """一个 with 块 = 一个事务，连接由池子管理。"""
+        return db.connect()
 
     # ---------- 队列 ----------
 
@@ -179,8 +142,10 @@ class TeamSyncStore:
         now = _now()
         with self._connect() as conn:
             conn.execute(
-                "INSERT OR IGNORE INTO team_sync (team_id, session_id, personal_user, updated_at)"
-                " VALUES (?,?,?,?)", (team_id, session_id, personal_user, now))
+                "INSERT INTO team_sync (team_id, session_id, personal_user, updated_at)"
+                " VALUES (?,?,?,?)"
+                " ON CONFLICT (team_id, session_id, personal_user) DO NOTHING",
+                (team_id, session_id, personal_user, now))
             conn.execute(
                 "UPDATE team_sync SET status='pending', updated_at=?"
                 " WHERE team_id=? AND session_id=? AND personal_user=?"
@@ -188,20 +153,35 @@ class TeamSyncStore:
 
     def claim(self, worker: str, limit: int, lease_seconds: int,
               team_ids: tuple[str, ...]) -> list[dict[str, Any]]:
-        """原子领取。每次领取用独立 token，避免把上一批仍在跑的任务重复领出来。"""
+        """原子领取一批任务。
+
+        SQLite 版靠 `rowid IN (SELECT rowid ... LIMIT n)` 一步完成「选中+标记」；
+        PG 没有 rowid，改成按主键元组 + CTE，并用 `FOR UPDATE SKIP LOCKED`
+        保证两个执行者不会领到同一行（现在只有单副本，但写法和多副本一致）。
+        `RETURNING` 直接拿到本次领到的行，省掉原来「改完再按 worker 回读」那一步。
+        """
+        if not team_ids:
+            return []
         token = f"{worker}:{uuid.uuid4().hex[:8]}"
         now, lease = _epoch(), _epoch() + lease_seconds
-        marks = ",".join("?" for _ in team_ids)
         with self._connect() as conn:
-            conn.execute(
-                f"UPDATE team_sync SET status='running', worker=?, lease_until=?, updated_at=?"
-                f" WHERE rowid IN (SELECT rowid FROM team_sync"
-                f"   WHERE status='pending' AND next_retry_at<=? AND attempts<?"
-                f"   AND team_id IN ({marks}) ORDER BY updated_at LIMIT ?)",
-                (token, lease, _now(), now, MAX_ATTEMPTS, *team_ids, limit))
-            rows = [dict(row) for row in conn.execute(
-                "SELECT * FROM team_sync WHERE worker=? AND status='running'", (token,))]
-        return rows
+            rows = conn.execute(
+                "WITH picked AS ("
+                "  SELECT team_id, session_id, personal_user FROM team_sync"
+                "  WHERE status='pending' AND next_retry_at<=? AND attempts<?"
+                "    AND team_id = ANY(?)"
+                "  ORDER BY updated_at LIMIT ?"
+                "  FOR UPDATE SKIP LOCKED"
+                ")"
+                " UPDATE team_sync t"
+                " SET status='running', worker=?, lease_until=?, updated_at=?"
+                " FROM picked p"
+                " WHERE t.team_id=p.team_id AND t.session_id=p.session_id"
+                "   AND t.personal_user=p.personal_user"
+                " RETURNING t.*",
+                (now, MAX_ATTEMPTS, list(team_ids), limit, token, lease, _now()),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def release_stale(self) -> int:
         """租约过期的任务（进程被 kill）回到 pending 重试。"""
@@ -302,7 +282,7 @@ class TeamSyncService:
         self.memcopy: MemoryCopyService | None = None
         if self.mode == "products":
             self.memcopy = MemoryCopyService(
-                client, self, MemoryCopyStore(sync_store.db_path),
+                client, self, MemoryCopyStore(),
                 copy_types=copy_types, parallel=copy_parallel,
                 per_member_limit=copy_limit, prune_batch=copy_prune_batch,
                 retention_days=copy_retention_days)

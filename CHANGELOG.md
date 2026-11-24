@@ -8,6 +8,23 @@
 
 ---
 
+## 0.25.0 — 2026-11-24
+
+- **破坏性变更：账本层从 SQLite 换到 PostgreSQL**（单一后端，不再保留 SQLite 分支）。
+  3 个库、13 张表（团队/成员/共享登记/回流队列/副本台账/提炼记录/归集批次/搬运台账/代理期望态）
+  全部搬进 PG；记忆正文仍在 OpenViking，不迁移。设计见 `docs/DESIGN-pg-storage.md`，
+  实施与踩坑见 `docs/IMPL-pg-storage.md`。
+- 新增 `src/core/db.py`（连接池 + 事务 + `?`→`%s` 转换）、`scripts/schema.pg.sql`、
+  `scripts/init_db.py`、`scripts/migrate_sqlite_to_pg.py`；删除 `src/core/sqliteutil.py`
+  与 6 个 store 里的 `_migrate`/`PRAGMA`/`ALTER TABLE` 补丁代码。
+- `claim` 从 `rowid IN (SELECT rowid ...)` 改写为 CTE + `FOR UPDATE SKIP LOCKED` + `RETURNING`，
+  两次领取不再重叠；`INSERT OR IGNORE/REPLACE` 全部改为 `ON CONFLICT`。
+- **配置破坏性变更**：`share_db` 改名为 `db_url`，优先读环境变量 `OV_DB_URL`；留空不再回落到本地文件，
+  而是降级启动并在 `/api/health` 返回 503 与原因。`/api/health` 新增 `db_backend` / `db_schema_version`。
+- 部署：`Dockerfile` 装 `psycopg[binary]` + `psycopg_pool`；K8s 加 `OV_DB_URL` Secret 项，
+  PVC 从 5Gi 降到 1Gi（只剩审计日志与快照），`replicas: 1` 的注释改为「内存态限制」而非 SQLite 单写者。
+- 迁移实测：13 张表 2021 行，逐表「行数 + 整行摘要」全等；单测 60 条全绿（新增 10 条方言专项）；
+  建/删团队、共享/撤销、归集批次、提炼历史、搬运台账、代理归属切换全部真机验证通过。
 ## 0.24.18 — 2026-11-24
 
 - **导航菜单「租户记忆」改名为「记忆规则设置」**：该页实际承载租户白名单规则、预览归集与项目记忆卡，

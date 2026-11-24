@@ -28,7 +28,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -36,7 +35,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable
 
-from src.core.sqliteutil import connect as sqlite_connect
+from src.core import db
 from src.core.ovclient import OVClient, OVError, utc_now
 
 # 默认只复制「结论型」记忆，过程类（trajectories / events）噪音大，默认不搬
@@ -58,30 +57,6 @@ PROVENANCE = "> 来源：团队「{team}」· {source_uri}\n> 由控制台复制
 PRUNE_EXEMPT_TYPES = ("cases",)
 DEFAULT_PER_MEMBER_LIMIT = 0
 DEFAULT_PRUNE_BATCH = 50
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS memory_copy (
-    team_id   TEXT NOT NULL,
-    source_uri TEXT NOT NULL,
-    member    TEXT NOT NULL,
-    content_hash TEXT NOT NULL,
-    copied_at TEXT NOT NULL,
-    source_ts TEXT NOT NULL DEFAULT '',
-    state     TEXT NOT NULL DEFAULT 'active',
-    PRIMARY KEY (team_id, source_uri, member)
-);
-"""
-
-# 高频查询走 (team_id, member)：主键前缀是 team_id，member 在后面用不上，补一个覆盖索引
-INDEXES = (
-    "CREATE INDEX IF NOT EXISTS ix_copy_member ON memory_copy(team_id, member, state)",
-)
-
-# 老库补列（可重复执行）
-MIGRATIONS = (
-    ("source_ts", "ALTER TABLE memory_copy ADD COLUMN source_ts TEXT NOT NULL DEFAULT ''"),
-    ("state", "ALTER TABLE memory_copy ADD COLUMN state TEXT NOT NULL DEFAULT 'active'"),
-)
 
 
 def _norm_ts(value: Any) -> str:
@@ -139,21 +114,10 @@ def merge_ops(entries: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
 class MemoryCopyStore:
     """成品复制台账：记录每个 (团队, 源记忆, 成员) 的版本、状态与源时间戳。"""
 
-    def __init__(self, db_path: str | Path) -> None:
-        self.path = str(db_path)
-        with self._connect() as conn:
-            conn.execute(SCHEMA)
-            columns = {row["name"] for row in conn.execute("PRAGMA table_info(memory_copy)")}
-            for column, statement in MIGRATIONS:
-                if column not in columns:
-                    conn.execute(statement)
-            for statement in INDEXES:
-                conn.execute(statement)
-
     @contextmanager
     def _connect(self):
-        """短连接：WAL + busy_timeout，用完自动关闭。"""
-        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+        """一个 with 块 = 一个事务，连接由池子管理。"""
+        with db.connect() as conn:
             yield conn
 
     def hash_of(self, team_id: str, source_uri: str, member: str) -> str:
@@ -183,9 +147,12 @@ class MemoryCopyStore:
         now = utc_now()
         with self._connect() as conn:
             conn.executemany(
-                "INSERT OR REPLACE INTO memory_copy"
+                "INSERT INTO memory_copy"
                 " (team_id, source_uri, member, content_hash, copied_at, source_ts, state)"
-                " VALUES (?,?,?,?,?,?,?)",
+                " VALUES (?,?,?,?,?,?,?)"
+                " ON CONFLICT (team_id, source_uri, member) DO UPDATE SET"
+                " content_hash = excluded.content_hash, copied_at = excluded.copied_at,"
+                " source_ts = excluded.source_ts, state = excluded.state",
                 [(t, u, m, h, now, ts, st) for t, u, m, h, ts, st in entries])
 
     def record(self, team_id: str, source_uri: str, member: str, digest: str,

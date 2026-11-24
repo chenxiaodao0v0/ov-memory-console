@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from src.core.sqliteutil import connect as sqlite_connect
+from src.core import db
 from src.core.ovclient import OVClient, OVError, load_config
 from src.paths import DATA
 from src.views.tenantviews import init_tenant_scheduler
@@ -190,20 +190,6 @@ def start_reconciler(client: OVClient) -> None:
     threading.Thread(target=loop, daemon=True).start()
 
 
-def _db_path(value: str) -> Path:
-    """把配置里的数据库路径解析成绝对路径。
-
-    约定：以 `data/` 开头的相对路径落到 DATA 目录（受 OV_DATA_DIR 影响），
-    其余相对路径仍相对项目根，绝对路径原样使用。
-    """
-    path = Path(value)
-    if path.is_absolute():
-        return path
-    if path.parts and path.parts[0] == "data":
-        return DATA.joinpath(*path.parts[1:])
-    return BASE_DIR / path
-
-
 def _log(message: str) -> None:
     """启动期日志同时写 stdout 与文件：容器里排障只能看到 stdout。"""
     line = f"[startup] {message}"
@@ -233,6 +219,26 @@ def _tcp_probe(server_url: str, timeout: float = 8.0) -> str:
         return f"连不上 {host}:{port}（{exc.__class__.__name__}: {exc}）"
 
 
+def _init_db(config: Any) -> str:
+    """初始化连接池并校验 schema。返回空串表示就绪，否则返回可读原因。
+
+    降级而不是退出：容器里退出会触发无限重启，而「页面能打开、health 说明原因」
+    比 CrashLoopBackOff 好排查得多。
+    """
+    if not config.db_url:
+        return "缺少数据库连接：请设置环境变量 OV_DB_URL，或在 config.json 里填 db_url"
+    try:
+        db.configure(config.db_url)
+        db.ping()
+        version = db.schema_version()
+    except Exception as exc:  # noqa: BLE001 - 统一转成启动期可展示的原因
+        return f"数据库不可用：{exc}"
+    if version is None:
+        return "数据库未初始化：请先执行 python scripts/init_db.py"
+    _log(f"数据库就绪：schema 版本 {version}")
+    return ""
+
+
 def main() -> None:
     config = load_config()
     # 数据目录可能来自 OV_DATA_DIR（容器里挂载点不一定存在或父目录未建），先确保可写
@@ -255,15 +261,22 @@ def main() -> None:
     if unreachable:
         _log(f"警告：{unreachable}")
         _log("将以降级模式启动：HTTP 服务会监听，/api/health 返回 503 与上述原因")
-    client.distill_store = DistillStore(_db_path(config.share_db))
-    store = ShareStore(_db_path(config.share_db))
-    team_store = TeamStore(_db_path(config.share_db))
+
+    # 数据库：连不上 / 没建表也降级启动，让 health 把原因说清楚（容器里退出会变成 CrashLoop）
+    db_error = _init_db(config)
+    if db_error:
+        _log(f"错误：{db_error}")
+        client.startup_error = f"{client.startup_error}；{db_error}" if client.startup_error else db_error
+
+    client.distill_store = DistillStore()
+    store = ShareStore()
+    team_store = TeamStore()
     team_service = TeamService(client, team_store, store)
     client.team_service = team_service
     client.share_service = ShareService(client, store, team_service)
     # 记忆代理：只存「期望态」（归属 / 版本 / 下发令牌 / 客户端状态），
     # 不存任何客户端密钥，见 src/domain/agentcfg.py 顶部说明
-    client.agent_service = AgentService(client, AgentStore(_db_path(config.share_db)))
+    client.agent_service = AgentService(client, AgentStore())
     account = admin_user = "?"
     if not unreachable:
         _log("解析账号与管理员身份…")
@@ -276,7 +289,7 @@ def main() -> None:
             _log(f"错误：{client.startup_error}")
             _log("将以降级模式启动：/api/health 返回 503 与上述原因")
     team_sync = TeamSyncService(
-        client, team_store, TeamSyncStore(_db_path(config.share_db)),
+        client, team_store, TeamSyncStore(),
         concurrency=config.team_sync_concurrency,
         member_concurrency=config.team_sync_member_concurrency,
         min_idle_seconds=config.team_sync_min_idle_seconds,
@@ -290,9 +303,13 @@ def main() -> None:
         copy_prune_batch=config.team_memcopy_prune_batch,
         copy_retention_days=config.team_memcopy_retention_days)
     client.team_sync_service = team_sync
-    start_reconciler(client)
-    start_scheduler(team_sync, config.team_sync_interval_seconds)
-    init_tenant_scheduler(client)  # 租户记忆定时归集（默认关闭）
+    # 库不可用时不要起后台线程：它们会反复打库，日志被刷满且没有任何收益
+    if not db_error:
+        start_reconciler(client)
+        start_scheduler(team_sync, config.team_sync_interval_seconds)
+        init_tenant_scheduler(client)  # 租户记忆定时归集（默认关闭）
+    else:
+        _log("数据库不可用，跳过回流调度与租户定时归集")
 
     server = ConsoleServer((config.http_host, config.http_port), client)
     url = f"http://{config.http_host}:{config.http_port}/"
@@ -313,12 +330,8 @@ def main() -> None:
         print("\n已停止。")
     finally:
         server.server_close()
-        # 退出前把 WAL 落盘，避免下次启动重放日志
-        try:
-            with sqlite_connect(str(_db_path(config.share_db))) as conn:
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        except Exception:
-            pass
+        # 释放连接池；正在跑的事务由 psycopg 回滚
+        db.close()
         print("已退出。", flush=True)
 
 

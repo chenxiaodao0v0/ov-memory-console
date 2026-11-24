@@ -28,7 +28,7 @@
   "team_sync_max_messages": 400,
   "team_sync_lease_seconds": 600,
   "console_token": "",
-  "share_db": "data/shares.db",
+  "db_url": "",
   "team_key_policy": "memory-on",
   "team_key_upstreams": [
     "company-gateway"

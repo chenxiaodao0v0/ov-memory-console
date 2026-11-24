@@ -79,10 +79,10 @@ _SCHEDULER: TenantScheduler | None = None
 
 
 def _store() -> TenantMemoryStore:
-    """批次账本（SQLite）。懒加载单例，跟控制台同生命周期。"""
+    """批次账本（PostgreSQL）。懒加载单例，跟控制台同生命周期。"""
     global _STORE
     if _STORE is None:
-        _STORE = TenantMemoryStore(DATA / "tenant_memory.sqlite3")
+        _STORE = TenantMemoryStore()
     return _STORE
 
 

@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import sqlite3
 import sys
 import time
 import urllib.request
@@ -28,6 +27,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR))
 
+from src.core import db  # noqa: E402
 from src.core.ovclient import OVClient, load_config  # noqa: E402
 
 CONSOLE = "http://127.0.0.1:8765"
@@ -67,14 +67,14 @@ def main() -> None:
     team_id = f"loadtest-{int(time.time())}"
     memory_user = "TeamRD"
 
-    con = sqlite3.connect(BASE_DIR / cfg.share_db)
-    con.execute("INSERT INTO teams (team_id,name,slug,owner_user_id,group_id,created_at,memory_user,gateway_key_id)"
-                " VALUES (?,?,?,?,?,?,?,?)",
-                (team_id, "并发压测", "loadtest", "alice", f"tm-{team_id}", cfg.server_url, memory_user, ""))
-    for user in members:
-        con.execute("INSERT INTO team_members (team_id,user_id,role,added_at) VALUES (?,?,?,?)",
-                    (team_id, user, "member", time.strftime("%Y-%m-%dT%H:%M:%S+00:00")))
-    con.commit()
+    db.configure(cfg.db_url)
+    with db.connect() as con:
+        con.execute("INSERT INTO teams (team_id,name,slug,owner_user_id,group_id,created_at,memory_user,gateway_key_id)"
+                    " VALUES (?,?,?,?,?,?,?,?)",
+                    (team_id, "并发压测", "loadtest", "alice", f"tm-{team_id}", cfg.server_url, memory_user, ""))
+        for user in members:
+            con.execute("INSERT INTO team_members (team_id,user_id,role,added_at) VALUES (?,?,?,?)",
+                        (team_id, user, "member", time.strftime("%Y-%m-%dT%H:%M:%S+00:00")))
     print(f"临时团队 {team_id}，成员 {members}，并发 {cfg.team_sync_concurrency}")
 
     try:
@@ -100,8 +100,9 @@ def main() -> None:
             print(f"  {user:15} 回流会话 {len(sids)} 个")
     finally:
         if not args.keep:
-            rows = sqlite3.connect(BASE_DIR / cfg.share_db).execute(
-                "SELECT personal_user, session_id FROM team_sync WHERE team_id=?", (team_id,)).fetchall()
+            with db.connect() as read_conn:
+                rows = read_conn.execute(
+                    "SELECT personal_user, session_id FROM team_sync WHERE team_id=?", (team_id,)).fetchall()
             for user, sid in rows:
                 target = f"team-sync-loadtest-{sid[-10:]}-{user.lower().replace('_', '-')}"
                 try:
@@ -109,10 +110,10 @@ def main() -> None:
                                        f"viking://user/{user}/sessions/{target}")
                 except Exception:
                     pass
-            con.execute("DELETE FROM team_sync WHERE team_id=?", (team_id,))
-            con.execute("DELETE FROM team_members WHERE team_id=?", (team_id,))
-            con.execute("DELETE FROM teams WHERE team_id=?", (team_id,))
-            con.commit()
+            with db.connect() as con:
+                con.execute("DELETE FROM team_sync WHERE team_id=?", (team_id,))
+                con.execute("DELETE FROM team_members WHERE team_id=?", (team_id,))
+                con.execute("DELETE FROM teams WHERE team_id=?", (team_id,))
             print("已清理临时团队与目标会话（派生产物保留）")
 
 

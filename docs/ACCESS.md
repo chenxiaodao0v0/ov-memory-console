@@ -18,10 +18,11 @@
 | 端口 | 8765 | 8766 |
 | 数据源 | 本机 OpenViking（容器 `openviking`）| `intra-dev-openviking-memory.exexm.com` |
 | 账号 | `demo` | `default` |
-| 账本 | `shares.db` | `shares.company.db` |
+| 账本 | 本地 PostgreSQL `ov_console` | 公司 PostgreSQL（实例待定） |
 | 数据 | 演示/测试数据 | 公司真实数据 |
 
-**两边数据完全隔离**，互不影响。
+**两边数据完全隔离**，互不影响。账本各自在自己的 PostgreSQL 里，靠 `OV_DB_URL` 区分；
+本地开发用 docker 起 PG（见 README「运行」）。
 
 ## 网络前提
 

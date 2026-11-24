@@ -7,44 +7,22 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import time
 import uuid
-from pathlib import Path
 from typing import Any
 
+from src.core import db
 from src.domain import jobs
 from src.domain import transfer as tr
-from src.paths import DATA
 from src.core.ovclient import OVClient, OVError, audit
 
 HTTP_BAD_REQUEST = 400
 HTTP_FORBIDDEN = 403
-# 台账：记录每次搬运，防止同一会话被反复灌进同一个人
-_LEDGER_DDL = """
-CREATE TABLE IF NOT EXISTS session_transfers (
-    id            TEXT PRIMARY KEY,
-    from_user     TEXT NOT NULL,
-    to_user       TEXT NOT NULL,
-    session_id    TEXT NOT NULL,
-    target_session TEXT,
-    task_id       TEXT,
-    status        TEXT NOT NULL,
-    messages      INTEGER DEFAULT 0,
-    memory_write  INTEGER DEFAULT 0,
-    memory_edit   INTEGER DEFAULT 0,
-    error         TEXT,
-    actor         TEXT,
-    created_at    TEXT NOT NULL
-)
-"""
 
 
-def _ledger() -> sqlite3.Connection:
-    path = DATA / "transfers.db"
-    conn = sqlite3.connect(path)
-    conn.execute(_LEDGER_DDL)
-    return conn
+def _ledger():
+    """搬运台账：一个 with 块 = 一个事务，连接由池子管理。"""
+    return db.connect()
 
 
 def _need(value: str, name: str) -> str:
@@ -102,7 +80,7 @@ def route_transfer_start(client: OVClient,
             " ORDER BY created_at DESC LIMIT 1",
             (from_user, to_user, session_id)).fetchone()
     if row:
-        raise OVError(409, f"这条会话在 {row[0][:16]} 已搬给 {to_user}，请确认是否要重复搬运")
+        raise OVError(409, f"这条会话在 {row['created_at'][:16]} 已搬给 {to_user}，请确认是否要重复搬运")
 
     transfer_id = uuid.uuid4().hex
     job_id = uuid.uuid4().hex
@@ -150,9 +128,9 @@ def route_transfer_history(client: OVClient,
             "SELECT id, from_user, to_user, session_id, target_session, status,"
             " messages, memory_write, memory_edit, error, actor, created_at"
             " FROM session_transfers ORDER BY created_at DESC LIMIT 50").fetchall()
-    keys = ("id", "from_user", "to_user", "session_id", "target_session", "status",
-            "messages", "memory_write", "memory_edit", "error", "actor", "created_at")
-    return {"total": len(rows), "transfers": [dict(zip(keys, r)) for r in rows]}
+    # 行是 dict（PG 的 dict_row）：直接 dict(r)，不要再 zip(keys, r) ——
+    # 迭代 dict 得到的是键名，zip 会把字段名当成值写回去。
+    return {"total": len(rows), "transfers": [dict(r) for r in rows]}
 
 
 def utc_now() -> str:

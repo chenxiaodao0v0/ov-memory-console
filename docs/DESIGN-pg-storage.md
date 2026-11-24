@@ -1,10 +1,11 @@
 # 存储改造 · SQLite → PostgreSQL 设计
 
-> 状态：**设计待评审**（未动工）
+> 状态：**已实施，本地验收通过**（2026-11-24）
 > 日期：2026-11-24
-> 适用版本：0.24.x
-> 范围：控制台**账本层**（3 个库 / 13 张表）从 SQLite 换到公司 PostgreSQL。
+> 适用版本：0.25.x
+> 范围：控制台**账本层**（3 个库 / 13 张表）从 SQLite 换到 PostgreSQL，**单一后端**。
 > 不做：多副本 / 高可用（已明确暂不做）、记忆正文迁移、审计日志入库（一期不做，见 §12.2）。
+> 实施记录：[IMPL-pg-storage.md](./IMPL-pg-storage.md)（踩坑、验证证据、迁移结果）
 
 ---
 
@@ -112,7 +113,7 @@
 | # | 目标 | 衡量 |
 |---|---|---|
 | 1 | 公司环境下跑在 PG 上 | 13 张表就位，`/api/health` 返回 `db_backend=postgres` |
-| 2 | **本地开发不受影响** | 不配 DSN 时行为与现在完全一致，零外部依赖 |
+| 2 | **本地开发也能一键起库** | `docker run` 一条命令起 PG；测试库由 `test/pgfixture.py` 自动建 |
 | 3 | 现有功能零回归 | `test/` 50 个用例全绿，且在两种后端下各跑一遍 |
 | 4 | 数据无丢失 | 逐表行数 + 内容校验和一致 |
 | 5 | 可回滚 | 改一行配置切回 SQLite，旧库文件保持可用 |
@@ -140,152 +141,140 @@
 
 ---
 
-## 四、总体方案
+## 四、总体方案（已按 PG-only 实施）
 
-### 4.1 双后端，一个开关
+### 4.1 单一后端
 
 ```text
-                       ┌───────────────────────────────┐
-  app.py 装配 ────────▶│  src/core/db.py  connect()    │
-  （8 个 store）        │                               │
-                       │  OV_DB_URL 为空？             │
-                       └───────┬───────────────┬───────┘
-                               │ 是            │ 否
-                               ▼               ▼
-                    sqliteutil.connect()   pg pool
-                    （现行为不变）          （psycopg + ?→%s 适配）
-                               │               │
-                               ▼               ▼
-                          data/*.db      公司 PostgreSQL
+                     ┌──────────────────────────────┐
+  app.py 装配 ──────▶│  src/core/db.py  connect()   │
+  （8 个 store）      │  池 + 事务 + ?→%s 转换       │
+                     └──────────────┬───────────────┘
+                                    ▼
+                            公司 PostgreSQL
 ```
 
-8 个 store 的代码**只改方言点**，调用方式（`with self._connect() as conn:`）一行不动。
+8 个 store 都改成 `with self._connect() as conn:`（`_connect` 返回 `db.connect()`），
+调用方式一行没动，只改方言点。**SQLite 代码路径已整体删除**（`src/core/sqliteutil.py` 已移除）。
 
-### 4.2 为什么保留 SQLite 分支
+### 4.2 为什么最终不做双后端
 
-不是为了「兼容老用户」，是为了三件具体的事：
+原设计是「SQLite 默认 + PG 可选」，实施前改为 **PG-only**（2026-11-24，用户决策）。理由：
 
-1. **本地调试**：现在这台 Windows 上跑 `python app.py` 就能起，改完不用先装 PG；
-2. **CI 与单测**：50 个用例里大部分用临时 SQLite 文件，不需要外部服务；
-3. **降级回滚**：公司 PG 出问题时，切回本地文件能立刻恢复服务。
+1. 公司环境本来就有 PG，部署一个库比维护两套方言便宜；
+2. 双后端意味着**所有 SQL 都要在两种方言下各验一遍**，长期成本落在每次改动上；
+3. 保留 SQLite 分支会让「这笔数据到底在哪个库」变成一个新问题，而账本本来就要集中。
 
-代价很小——多一个 `if`，而两边共用同一套 SQL。
+代价是本地开发需要一个 PG。用一条 `docker run` 解决（见 §9.5），比给每次改动加双倍测试便宜。
 
-### 4.3 为什么不做 PG-only
+### 4.3 断代与回滚
 
-也能做，代码更短。但本地开发就得先起一个 PG（或连公司库），而控制台是个**人人都要本地跑一下**的工具。省下的那点代码不值得给每个人加一道环境门槛。
+没有「两个库同时存在」的中间态：切换是一次性的，靠分支与数据快照兜底（§8.5）。
+回滚不是改配置，而是 `git checkout` 回备份分支 + 恢复 `.db` 文件。
 
 ---
 
-## 五、连接层设计（`src/core/db.py`）
+## 五、连接层实现（`src/core/db.py`）
 
 ### 5.1 接口
 
 ```python
-"""数据库连接统一入口（双后端）。
-
-OV_DB_URL 为空  → SQLite：本地开发、单机部署，零外部依赖
-OV_DB_URL 有值  → PostgreSQL：公司部署
-
-契约与 sqliteutil 保持一致：进入时开事务，正常退出提交，异常退出回滚，
-退出时释放连接。调用方写法不变。
-"""
-from __future__ import annotations
-
-import os
-from contextlib import contextmanager
-
 DSN_ENV = "OV_DB_URL"
+POOL_MIN, POOL_MAX = 1, 8
+ACQUIRE_TIMEOUT_SECONDS = 10.0
+CONNECT_TIMEOUT_SECONDS = 5.0
+STATEMENT_TIMEOUT_MS = 30_000
 
 
-def dsn() -> str:
-    return str(os.environ.get(DSN_ENV) or "").strip()
-
-
-def backend() -> str:
-    return "postgres" if dsn() else "sqlite"
+def configure(dsn: str) -> None:
+    """初始化连接池。进程内只生效一次；换 DSN 需要重启（故意不提供热切）。"""
 
 
 @contextmanager
-def connect(path: str | None = None, *, row_factory=None):
-    if not dsn():
-        from src.core.sqliteutil import connect as sqlite_connect
-        with sqlite_connect(path, row_factory=row_factory) as conn:
-            yield conn
-        return
+def connect() -> Iterator[Conn]:
+    """开一个事务：正常退出提交，异常回滚，连接归还池子。"""
 
-    from src.core.pg import connection      # 延迟导入：SQLite 模式不加载驱动
-    with connection() as conn:
-        yield conn
+
+def ping() -> None: ...
+def schema_version() -> int | None: ...
+def close() -> None: ...
 ```
+
+`Conn` 只暴露 store 层真正用到的三个方法：`execute` / `executemany` / `cursor`，
+外加一个 `execute_returning_id`（替代 SQLite 的 `lastrowid`）。
 
 ### 5.2 占位符转换（这里有个必炸的坑）
 
 ```python
 def to_pyformat(sql: str) -> str:
-    """SQLite 的 ? → psycopg 的 %s。
+    """`?` → `%s`，并把字面量 `%` 转义成 `%%`。
 
-    顺序不能反。`memcopy.py:231/244` 里有字面量百分号：
-        source_uri NOT LIKE '%/memories/cases/%'
-    psycopg 的 pyformat 会把裸 % 当占位符，不先转义成 %% 就报
-    `not enough parameters for the query`。这个错误只在跑 prune 时出现，
-    启动和大部分接口都测不到。
+    **顺序不能反。** 先 `?` 后 `%` 会把刚生成的 `%s` 也转义成 `%%s`，参数全部错位。
     """
     return sql.replace("%", "%%").replace("?", "%s")
 ```
 
-> **为什么可以放心用字符串替换**：全部 249 个 `?` 都是占位符，SQL 字面量里没有 `?`。这一点用单测锁死（§10.2 用例 5）——将来谁写了 `LIKE '%?%'`，测试立刻红。
+反过来的坑：`memcopy.py:198/211` 里有字面量百分号
+
+    source_uri NOT LIKE '%/memories/cases/%'
+
+psycopg 的 pyformat 把裸 `%` 当占位符，不转义就报 `not enough parameters`——
+而且**只在跑淘汰（prune）时发作**，启动和大部分接口都测不到。`test/test_pg_storage.py`
+里有一条用例专门跑这条真实 SQL。
 
 ### 5.3 行对象
 
-现在代码依赖 `sqlite3.Row` 的三件事：按列名取、`row.keys()`、`dict(row)`。PG 侧用 `dict_row` 行工厂，三者行为一致。
+代码依赖 `sqlite3.Row` 的三件事：按列名取、`row.keys()`、`dict(row)`。PG 侧用 `dict_row`，
+三者一致。**唯一不兼容的是按下标取（`row[0]`）**，全代码两处，已改成列名：
 
-已核对全部用法：
+| 位置 | 改成 |
+|---|---|
+| `distill_store.py` 取历史产物 | `row["output_uris"]` |
+| `transferviews.py` 防重复提示 | `row["created_at"]` |
 
-| 用法 | 出现处 | `dict_row` 下 |
-|---|---|---|
-| `row["col"]` | 全量 | ✅ |
-| `dict(row)` | 10 处 | ✅ |
-| `row.keys()` | 5 处 | ✅（`"snapshot_dir" in row.keys()` 的兼容写法继续有效） |
-| `row[0]` 下标 | 2 处 | ❌ 已列入 §2.4 的改法 |
+还有一个隐蔽的：`dict(zip(keys, row))` 在 dict 行下会把**字段名当值**写回去（迭代 dict 得到的是键）。
+`route_transfer_history` 原来就是这种写法，实测时发现返回的每个字段都等于字段名，已改成 `dict(row)`。
 
 ### 5.4 事务语义
 
-| | SQLite（现状） | PostgreSQL |
+| | SQLite（改造前） | PostgreSQL（现在） |
 |---|---|---|
-| `with conn:` | 提交 / 回滚，**不关闭**（所以 `sqliteutil` 额外 `finally: close()`） | 提交 / 回滚，连接回到池 |
-| 嵌套事务 | 不支持 | `conn.transaction()` 支持 savepoint |
-| 隔离级别 | 单写者 + WAL | 默认 READ COMMITTED，够用 |
+| `with conn:` | 提交 / 回滚，**不关闭**（`sqliteutil` 额外 `finally: close()`） | `conn.transaction()`：提交 / 回滚，连接还池 |
+| 嵌套 | 不支持 | 支持 savepoint |
+| 隔离级别 | 单写者 + WAL | 默认 READ COMMITTED |
 
-`db.connect()` 的 PG 分支用 `with pool.connection() as conn: with conn.transaction(): yield conn`，对调用方语义与现在完全一致：**一个 `with` 块内全部成功才提交**。
+`db.connect()` 内部是 `with pool.connection() as conn: with conn.transaction(): yield Conn(conn)`，
+对调用方语义与原来一致：**一个 `with` 块内全部成功才提交**。
 
-有一条要特别注意：`TenantMemoryStore` 现在用裸 `sqlite3.connect` + `with self._connect() as conn:`，而 `with sqlite3.Connection` **只提交不关闭**——这是它绕开 `sqliteutil` 时留下的连接泄漏。收口到 `db.connect()` 时顺手修掉，不用单独记一笔。
+顺手修掉一个旧问题：`TenantMemoryStore` 原来用裸 `sqlite3.connect` + `with conn:`，
+只提交不关闭，是连接泄漏；收口到 `db.connect()` 后自然消失。
 
-### 5.5 连接池
+### 5.5 连接池参数
 
 | 项 | 取值 | 理由 |
 |---|---|---|
-| 池大小 | 8 | 20 人规模实测并发写峰值 4（`team_memcopy_parallel`），留一倍余量 |
-| `max_wait` | 10 s | 拿不到连接要快速失败，不要像 OV 那样卡 90 秒 |
-| `statement_timeout` | 30 s | 对齐现在 SQLite 的 `busy_timeout=30s` |
-| `application_name` | `ov-memory-console` | DBA 侧 `pg_stat_activity` 一眼能认出是谁 |
-| `connect_timeout` | 5 s | 启动期快速判定可达性（§9.4） |
+| 池大小 | 1–8 | 20 人规模实测并发写峰值 4（`team_memcopy_parallel`），留一倍余量 |
+| 拿连接超时 | 10 s | 拿不到要快速失败，不学 OV 卡 90 秒 |
+| 建连超时 | 5 s | 启动期快速判定可达性 |
+| `statement_timeout` | 30 s | 对齐原 SQLite 的 `busy_timeout=30s` |
+| `application_name` | `ov-memory-console` | DBA 侧 `pg_stat_activity` 一眼认出 |
+
+**踩坑**：`statement_timeout` 不能放在 psycopg_pool 的 `configure` 回调里执行 `SET`——
+回调结束时连接处于 `INTRANS`，池子会判定连接不可用并反复丢弃重连
+（`connection left in status INTRANS by configure function`），表现为启动卡满 5 秒后超时。
+正确做法是走 libpq 的 `options`：
+
+```python
+kwargs={"row_factory": dict_row, "options": "-c statement_timeout=30000"}
+```
 
 ### 5.6 降级
 
-`app.py` 现在先 `_tcp_probe(config.server_url)` 探 OV 的 TCP，不通就降级启动。PG 复用同一套模式：
+`app.py` 的 `_init_db(config)` 依次做：配池 → `ping()` → 读 `schema_version`。
+任一步失败都**不退出进程**，而是写进 `client.startup_error`，让 `/api/health` 返回 503 并说明原因，
+同时跳过回流调度与租户定时归集（它们只会反复打库刷日志）。
 
-```python
-def _probe_pg() -> str:
-    try:
-        with db.connect() as conn:
-            conn.execute("SELECT 1")
-        return ""
-    except Exception as exc:
-        return f"连不上 PostgreSQL（{type(exc).__name__}: {exc}）"
-```
-
-探不通 → `client.startup_error = ...` → `/api/health` 返回 503 和原因。**不退出进程**，因为 K8s 里退出会触发无限重启，而「能打开页面看到原因」比 CrashLoopBackOff 有用得多。
+K8s 里退出会触发无限重启，而「页面能打开、健康检查告诉你为什么」比 CrashLoopBackOff 好排查得多。
 
 ---
 
@@ -775,7 +764,8 @@ RUN pip install --no-cache-dir -i ${PIP_INDEX_URL} \
 | `psycopg[binary]` 3.x | 官方维护、`dict_row` 内置、`executemany` 走 pipeline | 需要 manylinux wheel | **默认**（公司镜像有 aliyun PyPI 代理） |
 | `pg8000` | 纯 Python，无 libpq、无编译 | 无官方池，要自己写 40 行；性能略低 | 内网拉不到 wheel 时的退路 |
 
-两者都是 DB-API、都用 `%s`，适配层不用改。**池的实现差异封装在 `src/core/pg.py`，store 层不感知。**
+两者都是 DB-API、都用 `%s`，`db.py` 的转换层不用改。当前用的是 **psycopg 3.3 + psycopg_pool**（本机实测 3.3.6 / 3.3.9 都能跑）。
+若换 pg8000，需要自己写约 40 行的池（`queue.Queue`），并注意它没有 `dict_row`，行工厂要换成 `RealDictCursor` 等价物。
 
 ### 9.3 K8s 变更
 

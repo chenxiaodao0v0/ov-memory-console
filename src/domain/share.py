@@ -12,13 +12,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import sqlite3
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
 
-from src.core.sqliteutil import connect as sqlite_connect
+from src.core import db
 from src.core.ovclient import (
     OVClient,    OVError,
     category_of,
@@ -54,38 +53,6 @@ def _front_field(raw: str, name: str) -> str | None:
             return value.strip() or None
     return None
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS shared_assets (
-  share_id       TEXT PRIMARY KEY,
-  owner_user_id  TEXT NOT NULL,
-  category       TEXT NOT NULL,
-  src_uri        TEXT NOT NULL,
-  src_hash       TEXT NOT NULL,
-  src_version    INTEGER NOT NULL DEFAULT 1,
-  share_uri      TEXT NOT NULL,
-  sync_policy    TEXT NOT NULL DEFAULT 'follow',
-  status         TEXT NOT NULL DEFAULT 'active',
-  shared_at      TEXT NOT NULL,
-  synced_at      TEXT NOT NULL,
-  revoked_at     TEXT,
-  last_checked_at TEXT,
-  team_id        TEXT
-);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_share_active
-  ON shared_assets(owner_user_id, src_uri, team_id) WHERE status <> 'revoked';
-CREATE INDEX IF NOT EXISTS ix_share_status ON shared_assets(status);
-
-CREATE TABLE IF NOT EXISTS share_audit (
-  id      INTEGER PRIMARY KEY AUTOINCREMENT,
-  ts      TEXT NOT NULL,
-  actor   TEXT NOT NULL,
-  action  TEXT NOT NULL,
-  share_id TEXT,
-  ok      INTEGER NOT NULL,
-  detail  TEXT NOT NULL
-);
-"""
-
 
 @dataclass(frozen=True)
 class ShareRecord:
@@ -105,7 +72,7 @@ class ShareRecord:
     team_id: str | None = None
 
     @classmethod
-    def from_row(cls, row: sqlite3.Row) -> "ShareRecord":
+    def from_row(cls, row: dict[str, Any]) -> "ShareRecord":
         return cls(**{key: row[key] for key in row.keys()})
 
     def to_dict(self) -> dict[str, Any]:
@@ -128,37 +95,15 @@ class ShareRecord:
 
 
 class ShareStore:
-    """共享登记表（SQLite）。只存句柄，不存正文。"""
+    """共享登记表（PostgreSQL）。只存句柄，不存正文。
 
-    def __init__(self, db_path: Path) -> None:
-        self.path = db_path
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
-            conn.executescript(_SCHEMA)
-            self._migrate(conn)
-
-    @staticmethod
-    def _migrate(conn: sqlite3.Connection) -> None:
-        """旧库补列与索引修正。"""
-        columns = {row[1] for row in conn.execute("PRAGMA table_info(shared_assets)").fetchall()}
-        if "team_id" not in columns:
-            conn.execute("ALTER TABLE shared_assets ADD COLUMN team_id TEXT")
-
-        # 唯一约束必须带上 team_id：同一条记忆应能分别共享到全员区与团队。
-        # 旧索引是 (owner_user_id, src_uri)，会把「已在全员区共享」的记忆挡在团队之外。
-        row = conn.execute(
-            "SELECT sql FROM sqlite_master WHERE type='index' AND name='ux_share_active'"
-        ).fetchone()
-        if row and row[0] and "team_id" not in row[0]:
-            conn.execute("DROP INDEX IF EXISTS ux_share_active")
-            conn.execute(
-                "CREATE UNIQUE INDEX ux_share_active ON shared_assets(owner_user_id, src_uri, team_id) "
-                "WHERE status <> 'revoked'"
-            )
+    建表与索引由 scripts/init_db.py 负责（见 scripts/schema.pg.sql），
+    这里不再做「启动时补列」——那套 PRAGMA/ALTER 是 SQLite 时代的补丁。
+    """
 
     def _connect(self):
-        """短连接：WAL + busy_timeout，用完自动关闭。"""
-        return sqlite_connect(self.path, row_factory=sqlite3.Row)
+        """一个 with 块 = 一个事务，连接由池子管理。"""
+        return db.connect()
 
     def upsert(self, record: ShareRecord) -> ShareRecord:
         with self._connect() as conn:
@@ -199,10 +144,12 @@ class ShareStore:
         待在一个空间，多选共享时前一个空间被悄悄移走。
         """
         with self._connect() as conn:
+            # `?::text IS NULL` 必须带类型转换：PG 无法推断裸参数在 IS NULL 里的类型，
+            # 会报 IndeterminateDatatype: could not determine data type of parameter $3。
             row = conn.execute(
                 "SELECT * FROM shared_assets WHERE owner_user_id = ? AND src_uri = ?"
                 " AND status <> 'revoked'"
-                " AND ((team_id IS NULL AND ? IS NULL) OR team_id = ?)",
+                " AND ((team_id IS NULL AND ?::text IS NULL) OR team_id = ?)",
                 (owner_user_id, raw_uri(src_uri), team_id, team_id),
             ).fetchone()
         return ShareRecord.from_row(row) if row else None

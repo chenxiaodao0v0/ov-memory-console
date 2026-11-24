@@ -1,6 +1,6 @@
-"""提炼任务台账（SQLite）。
+"""提炼任务台账（PostgreSQL）。
 
-存在本地库里而不是浏览器 localStorage，解决三件事：
+存在库里而不是浏览器 localStorage，解决三件事：
 - 换浏览器/换机器还能看到历史
 - 失败可精确追溯（参数、错误、任务 ID）
 - 能查重：同一用户同一类型短时间内不重复跑
@@ -12,14 +12,12 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from typing import Any
 
-from src.core.sqliteutil import connect as sqlite_connect
+from src.core import db
 
 TZ = timezone(timedelta(hours=8))
 
@@ -27,36 +25,6 @@ STATUS_PENDING = "pending"
 STATUS_RUNNING = "running"
 STATUS_COMPLETED = "completed"
 STATUS_FAILED = "failed"
-
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS distill_runs (
-  run_id       TEXT PRIMARY KEY,
-  user_id      TEXT NOT NULL,
-  category     TEXT NOT NULL,
-  since        TEXT,
-  until        TEXT,
-  file_count   INTEGER NOT NULL DEFAULT 0,
-  task_id      TEXT,
-  status       TEXT NOT NULL,
-  adds         INTEGER NOT NULL DEFAULT 0,
-  updates      INTEGER NOT NULL DEFAULT 0,
-  deletes      INTEGER NOT NULL DEFAULT 0,
-  error        TEXT,
-  instruction  TEXT,
-  output_uris  TEXT,
-  added_uris   TEXT,
-  updated_uris TEXT,
-  published_team TEXT,
-  published_uris TEXT,
-  deleted_uris TEXT,
-  scope_uris   TEXT,
-  snapshot_dir TEXT,
-  divergence_uris TEXT,
-  created_at   TEXT NOT NULL,
-  finished_at  TEXT
-);
-CREATE INDEX IF NOT EXISTS ix_distill_user ON distill_runs(user_id, created_at DESC);
-"""
 
 
 def _split_uris(raw: str | None) -> list[str]:
@@ -117,34 +85,9 @@ class DistillRun:
 
 
 class DistillStore:
-    def __init__(self, path: Path) -> None:
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
-            conn.executescript(SCHEMA)
-            cols = {r[1] for r in conn.execute("PRAGMA table_info(distill_runs)").fetchall()}
-            if "output_uris" not in cols:
-                conn.execute("ALTER TABLE distill_runs ADD COLUMN output_uris TEXT")
-            if "added_uris" not in cols:
-                conn.execute("ALTER TABLE distill_runs ADD COLUMN added_uris TEXT")
-            if "updated_uris" not in cols:
-                conn.execute("ALTER TABLE distill_runs ADD COLUMN updated_uris TEXT")
-            if "published_team" not in cols:
-                conn.execute("ALTER TABLE distill_runs ADD COLUMN published_team TEXT")
-            if "published_uris" not in cols:
-                conn.execute("ALTER TABLE distill_runs ADD COLUMN published_uris TEXT")
-            if "deleted_uris" not in cols:
-                conn.execute("ALTER TABLE distill_runs ADD COLUMN deleted_uris TEXT")
-            if "scope_uris" not in cols:
-                conn.execute("ALTER TABLE distill_runs ADD COLUMN scope_uris TEXT")
-            if "snapshot_dir" not in cols:
-                conn.execute("ALTER TABLE distill_runs ADD COLUMN snapshot_dir TEXT")
-            if "divergence_uris" not in cols:
-                conn.execute("ALTER TABLE distill_runs ADD COLUMN divergence_uris TEXT")
-
     def _connect(self):
-        """短连接：WAL + busy_timeout，用完自动关闭。"""
-        return sqlite_connect(self.path, row_factory=sqlite3.Row)
+        """一个 with 块 = 一个事务，连接由池子管理。"""
+        return db.connect()
 
     def create(self, *, user_id: str, category: str, since: str | None,
                until: str | None, file_count: int, task_id: str | None,
@@ -342,11 +285,11 @@ class DistillStore:
             ).fetchall()
         out: set[str] = set()
         for row in rows:
-            out.update(_split_uris(row[0]))
+            out.update(_split_uris(row["output_uris"]))
         return out
 
     @staticmethod
-    def _row_to_run(row: sqlite3.Row) -> DistillRun:
+    def _row_to_run(row: dict[str, Any]) -> DistillRun:
         return DistillRun(
             run_id=row["run_id"], user_id=row["user_id"], category=row["category"],
             since=row["since"], until=row["until"], file_count=row["file_count"],

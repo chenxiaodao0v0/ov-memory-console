@@ -28,14 +28,35 @@ root key 与各用户 key 只在服务端进程内使用，浏览器拿不到任
 
 ## 运行
 
+**前置：一个 PostgreSQL**（账本层，13 张表）。本地起库一条命令：
+
+```bash
+docker run -d --name ovpg-local -e POSTGRES_USER=ovconsole -e POSTGRES_PASSWORD=ovconsole \
+  -e POSTGRES_DB=ov_console -p 55432:5432 -v ovpg-local-data:/var/lib/postgresql/data \
+  postgres:16-alpine
+python scripts/init_db.py --dsn postgresql://ovconsole:ovconsole@127.0.0.1:55432/ov_console
+python scripts/migrate_sqlite_to_pg.py --dsn postgresql://ovconsole:ovconsole@127.0.0.1:55432/ov_console  # 从旧 SQLite 搬数据，首次才需要
+```
+
 ```powershell
 cd ov-memory-console
 $env:OV_ROOT_KEY = "<root key>"          # 或写进 config.json 的 root_key
+$env:OV_DB_URL   = "postgresql://ovconsole:ovconsole@127.0.0.1:55432/ov_console"
 python app.py
 # 打开 http://127.0.0.1:8765/
 ```
 
 配置文件：`config.json`，当前指向本地实例（`http://localhost:1933`，账号 `demo`）。换成别的部署时改 `server_url` / `account_id` 即可，模板见 `config.example.json`；`OV_CONSOLE_CONFIG` 可指定其他配置文件。
+
+**存储**：账本（团队 / 成员 / 共享登记 / 回流队列 / 副本台账 / 提炼记录 / 归集批次 / 搬运台账 / 代理期望态）全在 PostgreSQL；记忆正文仍在 OpenViking。`db_url` 留空不会偷偷回落到文件，而是降级启动、`/api/health` 返回 503 并说明原因。详见 [DESIGN-pg-storage.md](./docs/DESIGN-pg-storage.md)。
+
+单测也需要一个 PG（自动派生 `ov_console_test` 库）：
+
+```powershell
+$env:OV_DB_URL = "postgresql://ovconsole:ovconsole@127.0.0.1:55432/ov_console"
+python -m unittest discover -s test -v
+```
+
 
 ## 使用流程
 
@@ -150,15 +171,16 @@ node scripts/install.mjs --profile "<profile 目录>" `
 ## 代码结构
 
 ```
-app.py                入口：装配 + HTTP 服务 + token 校验（185 行）
+app.py                入口：装配 + HTTP 服务 + token 校验
 src/paths.py          运行时路径唯一来源（ROOT/DATA/WEB/BACKUPS）
+src/core/db.py        数据库连接层：连接池 + 事务 + 占位符转换（唯一入口）
 src/core/             平台访问层：ovclient、aclops、linkfix、snapshot、replacement
 src/domain/           业务层：share、teams、teamsync、distill、compose、transfer…
 src/views/            路由层：route_*(client, query, body) → dict
 src/tools/            版本索引校验
 web/                  前端（无构建，纯 HTML+JS）
-scripts/              启动/停止/重启/发布脚本 + 并发压测
-data/                 运行期数据：shares*.db、transfers.db、*.log、backups/、conflicts/
+scripts/              建表/迁移、启动/停止/重启/发布、并发压测
+data/                 运行期文件：audit.log、backups/、conflicts/（账本在 PostgreSQL）
 docs/                 方案、部署、代码地图、时序图
 ```
 

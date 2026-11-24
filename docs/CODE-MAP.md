@@ -40,7 +40,7 @@ ov-memory-console/
 │  │  ├─ teams.py          # 团队：建团队、成员、团队记忆空间、join、身份解析
 │  │  ├─ teamsync.py       # 团队 → 个人回流：任务队列 + 线程池 + 租约 + 水位
 │  │  ├─ distill.py        # 记忆提炼：预检、提交、轮询、产物、发布
-│  │  ├─ distill_store.py  # 提炼账本（SQLite）
+│  │  ├─ distill_store.py  # 提炼账本（PostgreSQL）
 │  │  ├─ conflicts.py      # 查重与冲突标注记录
 │  │  ├─ compose.py        # 案例组装：挑素材 → 生成案例 → 发布
 │  │  ├─ arbitration.py    # 冲突裁决

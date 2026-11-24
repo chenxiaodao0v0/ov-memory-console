@@ -20,7 +20,7 @@
   "tls_verify": true,
   "share_readonly": false,
   "audit_log": "data/audit.company.log",
-  "share_db": "data/shares.company.db",
+  "db_url": "",
   "console_token": "",
   "team_sync_interval_seconds": 1800,
   "team_sync_concurrency": 12,

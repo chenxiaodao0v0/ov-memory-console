@@ -1,20 +1,24 @@
 """团队记忆治理：合并、删除传播、水位、墓碑、上限淘汰的单元测试。
 
-全部用假 client，不碰真实 OpenViking，可离线跑：
+全部用假 client，不碰真实 OpenViking；但需要一个可连的 PostgreSQL：
 
+    set OV_DB_URL=postgresql://...
     python -m unittest discover -s test -v
+
+测试库由 test/pgfixture.py 自动建（`ov_console_test`），不会碰业务库。
 """
 
 from __future__ import annotations
 
 import os
 import sys
-import tempfile
 import unittest
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import pgfixture                                            # noqa: E402
 from src.core.ovclient import OVError                      # noqa: E402
 from src.domain.memcopy import (                          # noqa: E402
     MemoryCopyService, MemoryCopyStore, merge_ops,
@@ -84,16 +88,15 @@ def _op(uri: str, kind: str, text: str, ts: str, memory_type: str = "experiences
 
 class GovernanceTest(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self.tmp.close()
-        self.store = MemoryCopyStore(self.tmp.name)
+        pgfixture.reset()
+        self.store = MemoryCopyStore()
         self.client = FakeClient()
         self.sync = FakeSync(["alice"])
         self.service = MemoryCopyService(self.client, self.sync, self.store, parallel=1,
                                          per_member_limit=0)
 
     def tearDown(self) -> None:
-        os.unlink(self.tmp.name)
+        pass
 
     # ---- 合并 ----
 

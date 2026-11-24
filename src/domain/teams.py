@@ -14,43 +14,19 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Sequence
 
-from src.core.sqliteutil import connect as sqlite_connect
+from src.core import db
 from src.core.ovclient import ANONYMOUS_STATUS, OVClient, OVError, utc_now
 
 GROUP_PREFIX = "tm-"
 # 团队标识 = OpenViking 用户 id，实测只接受 ASCII（中文返回 400），长度控制在 40 内
 TEAM_CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,39}$")
 _SAFE = re.compile(r"[^\w\u4e00-\u9fff.\-]+")
-
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS teams (
-  team_id       TEXT PRIMARY KEY,
-  name          TEXT NOT NULL UNIQUE,
-  slug          TEXT NOT NULL UNIQUE,
-  owner_user_id TEXT NOT NULL,
-  group_id      TEXT NOT NULL,
-  created_at    TEXT NOT NULL,
-  memory_user   TEXT,
-  gateway_key_id TEXT,
-  gateway_key   TEXT,
-  provisioned   INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS team_members (
-  team_id  TEXT NOT NULL,
-  user_id  TEXT NOT NULL,
-  role     TEXT NOT NULL DEFAULT 'member',
-  added_at TEXT NOT NULL,
-  PRIMARY KEY (team_id, user_id)
-);
-"""
-
 
 def slugify(name: str) -> str:
     """把团队名转成路径安全的名字。
@@ -92,24 +68,14 @@ class Team:
     provisioned: int = 0
 
     @classmethod
-    def from_row(cls, row: sqlite3.Row) -> "Team":
+    def from_row(cls, row: dict[str, Any]) -> "Team":
         return cls(**{key: row[key] for key in row.keys()})
 
 
 class TeamStore:
-    def __init__(self, db_path: Path) -> None:
-        self.path = db_path
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect() as conn:
-            conn.executescript(_SCHEMA)
-            columns = {row["name"] for row in conn.execute("PRAGMA table_info(teams)")}
-            for column in ("memory_user", "gateway_key_id", "gateway_key", "provisioned"):
-                if column not in columns:
-                    conn.execute(f"ALTER TABLE teams ADD COLUMN {column} TEXT")
-
     def _connect(self):
-        """短连接：WAL + busy_timeout，用完自动关闭（见 src/core/sqliteutil.py）。"""
-        return sqlite_connect(self.path, row_factory=sqlite3.Row)
+        """一个 with 块 = 一个事务，连接由池子管理。"""
+        return db.connect()
 
     def insert(self, team: Team) -> Team:
         with self._connect() as conn:
@@ -145,7 +111,9 @@ class TeamStore:
     def add_member(self, team_id: str, user_id: str, role: str = "member") -> None:
         with self._connect() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO team_members (team_id, user_id, role, added_at) VALUES (?,?,?,?)",
+                "INSERT INTO team_members (team_id, user_id, role, added_at) VALUES (?,?,?,?)"
+                " ON CONFLICT (team_id, user_id) DO UPDATE SET"
+                " role = excluded.role, added_at = excluded.added_at",
                 (team_id, user_id, role, utc_now()),
             )
 

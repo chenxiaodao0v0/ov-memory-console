@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from src.core import db
 from src.core.ovclient import OVClient, OVError, audit, load_config, tail_audit
 from src.core.linkfix import scan as scan_links
 from src.views.agentviews import (route_agent_bind, route_agent_bundle, route_agent_enabled,
@@ -123,6 +124,8 @@ def route_health(client: OVClient, query: dict[str, list[str]], body: dict[str, 
         "ok": True,
         "version": version_info["version"],
         "commit": version_info["commit"],
+        "db_backend": "postgres",
+        "db_schema_version": db.schema_version(),
         "server": client.config.server_url,
         "account": client.resolve_account(),
         "admin_user": admin_user,
