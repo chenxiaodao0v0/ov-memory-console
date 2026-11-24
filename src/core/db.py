@@ -23,6 +23,7 @@ from typing import Any, Iterable, Iterator
 
 import psycopg
 from psycopg import Connection
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
@@ -112,12 +113,28 @@ def configure(dsn: str) -> None:
 def _target_hint(dsn: str) -> str:
     """摘出 host:port/库（用户），**密码永不进日志**。
 
-    DSN 解析不出来本身就是线索：端口写成非数字、IPv6 缺方括号，
-    或密码里的特殊字符没做 URL 编码（libpq 按最后一个 `@` 切主机）。
+    直接用 libpq 自己的解析（`conninfo_to_dict`），不自己拆字符串：
+    URI 形式里 libpq 按**第一个** `@` 切 userinfo，而 `urlsplit` 按最后一个切，
+    两者对「密码里带 @」的字符串结论相反 —— 自己解析出来的 host 是对的，
+    libpq 实际去连的却是另一台，提示反而把人带偏。
 
     也支持 libpq 的 keyword/value 形式（`host=... password=...`）——
     密码里有 `@ # % : /` 时用它最省事，完全不用编码。
     """
+    try:
+        info = conninfo_to_dict(dsn)
+    except Exception:  # noqa: BLE001 - 解析不了就退化成下面两种可读提示
+        info = None
+    if info:
+        host = str(info.get("host", "?"))
+        port = str(info.get("port", "5432"))
+        if "@" in host or "@" in port:
+            # 密码里的 @ 没编码时，libpq 会把「密码@主机:端口」整段塞进主机位，
+            # 于是 host/port 里都可能夹着密码。这种情况一律不打原文，只给结论。
+            return "（连接串解析异常：@ 未做 URL 编码，libpq 把密码当成了主机名）"
+        if not port.isdigit():
+            return "（DSN 无法解析：端口不是数字，或密码里的特殊字符需要 URL 编码）"
+        return (f"{host}:{port}/{info.get('dbname', '?')}（用户 {info.get('user', '?')}）")
     if "://" not in dsn:
         return _conninfo_hint(dsn)
     try:

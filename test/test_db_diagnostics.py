@@ -38,6 +38,13 @@ class TargetHintTests(unittest.TestCase):
         self.assertIn("ovc", hint)
         self.assertNotIn("p@ss", hint)
 
+    def test_unencoded_at_neither_misleads_nor_leaks(self) -> None:
+        # libpq 按第一个 @ 切 userinfo：密码里的 @ 会把「密码@主机」整段当成主机名。
+        # 这时既不能报出看似正确的主机（会把人带偏），也不能把密码打进日志。
+        hint = db._target_hint("postgresql://ovc:s3cr@et@h.example:5432/db")
+        self.assertNotIn("s3cr", hint)
+        self.assertIn("URL 编码", hint)
+
 
 class ProbeTests(unittest.TestCase):
     def test_probe_surfaces_real_cause(self) -> None:
