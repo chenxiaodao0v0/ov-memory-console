@@ -44,6 +44,28 @@ def split_statements(text: str) -> list[str]:
     return [stmt.strip() for stmt in body.split(";") if stmt.strip()]
 
 
+def apply_schema(conn) -> list[str]:
+    """在**已打开**的连接上建表并写版本；返回缺失的表名（空列表 = 全部就位）。
+
+    单独抽出来是给应用侧的 `OV_DB_AUTO_INIT=1` 用：那条路径不能调 main()，
+    否则 main() 末尾的 db.close() 会把应用自己的连接池关掉。
+    """
+    statements = split_statements(SCHEMA_FILE.read_text(encoding="utf-8"))
+    for stmt in statements:
+        conn.execute(stmt)
+    conn.execute(
+        "INSERT INTO schema_version (version, applied_at) VALUES (?, ?)"
+        " ON CONFLICT (version) DO NOTHING",
+        (SCHEMA_VERSION, _now_text()),
+    )
+    rows = conn.execute(
+        "SELECT table_name AS name FROM information_schema.tables"
+        " WHERE table_schema = current_schema() ORDER BY table_name"
+    ).fetchall()
+    present = [row["name"] for row in rows]
+    return [name for name in EXPECTED_TABLES if name not in present]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="建表并写入 schema 版本")
     parser.add_argument("--dsn", default=os.environ.get(db.DSN_ENV, ""), help="PostgreSQL 连接串")
@@ -64,19 +86,12 @@ def main() -> int:
     db.configure(args.dsn)
     try:
         with db.connect() as conn:
-            for stmt in statements:
-                conn.execute(stmt)
-            conn.execute(
-                "INSERT INTO schema_version (version, applied_at) VALUES (?, ?)"
-                " ON CONFLICT (version) DO NOTHING",
-                (SCHEMA_VERSION, _now_text()),
-            )
+            missing = apply_schema(conn)
             rows = conn.execute(
                 "SELECT table_name AS name FROM information_schema.tables"
                 " WHERE table_schema = current_schema() ORDER BY table_name"
             ).fetchall()
         present = [row["name"] for row in rows]
-        missing = [name for name in EXPECTED_TABLES if name not in present]
         print(f"已建表 {len(present)} 张：{', '.join(present)}")
         if missing:
             print(f"缺少表：{missing}", file=sys.stderr)

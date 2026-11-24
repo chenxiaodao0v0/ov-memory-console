@@ -8,6 +8,14 @@
 
 ---
 
+## 0.25.6 — 2026-11-24
+
+- 新增 `OV_DB_AUTO_INIT=1`：启动发现库里没有 `schema_version` 时自动跑一次建表
+  （复用 `scripts/init_db.py` 的幂等 DDL），平台没有 initContainer 也能一次部署到位。
+  默认关闭——DDL 进启动路径需要建表权限，并发启动也不如 initContainer 干净。
+- `scripts/init_db.py` 抽出 `apply_schema(conn)`，供应用侧复用；`main()` 行为不变
+  （不会误关应用的连接池）。
+
 ## 0.25.5 — 2026-11-24
 
 - 连接串摘要修复：把 keyword 形式误接在 `postgresql://` 后面时（libpq 有时仍能解析成功），

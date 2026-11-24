@@ -219,11 +219,18 @@ def _tcp_probe(server_url: str, timeout: float = 8.0) -> str:
         return f"连不上 {host}:{port}（{exc.__class__.__name__}: {exc}）"
 
 
+def _auto_init_enabled() -> bool:
+    return (os.environ.get("OV_DB_AUTO_INIT") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def _init_db(config: Any) -> str:
     """初始化连接池并校验 schema。返回空串表示就绪，否则返回可读原因。
 
     降级而不是退出：容器里退出会触发无限重启，而「页面能打开、health 说明原因」
     比 CrashLoopBackOff 好排查得多。
+
+    `OV_DB_AUTO_INIT=1` 时，库里没表就在启动阶段跑一次建表（脚本幂等）。
+    默认关闭：DDL 进启动路径需要建表权限，且并发启动时语义不如 initContainer 干净。
     """
     if not config.db_url:
         return "缺少数据库连接：请设置环境变量 OV_DB_URL，或在 config.json 里填 db_url"
@@ -231,10 +238,21 @@ def _init_db(config: Any) -> str:
         db.configure(config.db_url)
         db.ping()
         version = db.schema_version()
+        if version is None and _auto_init_enabled():
+            _log("数据库未初始化，OV_DB_AUTO_INIT 已开启，开始建表…")
+            from scripts.init_db import apply_schema
+
+            with db.connect() as conn:
+                missing = apply_schema(conn)
+            if missing:
+                return f"自动建表后仍缺表：{', '.join(missing)}"
+            version = db.schema_version()
+            _log(f"自动建表完成：schema 版本 {version}")
     except Exception as exc:  # noqa: BLE001 - 统一转成启动期可展示的原因
         return f"数据库不可用：{exc}"
     if version is None:
-        return "数据库未初始化：请先执行 python scripts/init_db.py"
+        return ("数据库未初始化：请先执行 python scripts/init_db.py，"
+                "或设置 OV_DB_AUTO_INIT=1 让服务启动时自动建表")
     _log(f"数据库就绪：schema 版本 {version}")
     return ""
 
