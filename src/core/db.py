@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import os
+import re
 import urllib.parse
 from contextlib import contextmanager
 from typing import Any, Iterable, Iterator
@@ -32,6 +33,9 @@ POOL_MAX = 8
 ACQUIRE_TIMEOUT_SECONDS = 10.0
 CONNECT_TIMEOUT_SECONDS = 5.0
 STATEMENT_TIMEOUT_MS = 30_000
+
+# libpq keyword/value 形式的 `key=value`（value 可带引号）切分
+_CONNINFO_TOKEN = re.compile(r"(\w+)\s*=\s*('(?:[^'\\]|\\.)*'|\S+)")
 
 _pool: ConnectionPool | None = None
 _dsn = ""
@@ -110,7 +114,12 @@ def _target_hint(dsn: str) -> str:
 
     DSN 解析不出来本身就是线索：端口写成非数字、IPv6 缺方括号，
     或密码里的特殊字符没做 URL 编码（libpq 按最后一个 `@` 切主机）。
+
+    也支持 libpq 的 keyword/value 形式（`host=... password=...`）——
+    密码里有 `@ # % : /` 时用它最省事，完全不用编码。
     """
+    if "://" not in dsn:
+        return _conninfo_hint(dsn)
     try:
         parsed = urllib.parse.urlsplit(dsn)
         host = parsed.hostname or "?"
@@ -120,6 +129,15 @@ def _target_hint(dsn: str) -> str:
     except ValueError:
         return "（DSN 无法解析，检查密码里的 @ : / 是否已做 URL 编码）"
     return f"{host}:{port}/{database}（用户 {user}）"
+
+
+def _conninfo_hint(dsn: str) -> str:
+    """keyword/value 连接串的摘要（同样不碰 password）。"""
+    parts: dict[str, str] = {}
+    for key, value in _CONNINFO_TOKEN.findall(dsn):
+        parts[key.lower()] = value.strip("'\"")
+    return (f"{parts.get('host', '?')}:{parts.get('port', '5432')}/"
+            f"{parts.get('dbname', '?')}（用户 {parts.get('user', '?')}）")
 
 
 def _probe_error(dsn: str) -> str:

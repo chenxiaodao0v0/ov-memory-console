@@ -30,6 +30,14 @@ class TargetHintTests(unittest.TestCase):
         # 端口不是数字时 urlsplit 取 .port 会抛 ValueError，这里要退化成可读提示
         self.assertIn("无法解析", db._target_hint("postgresql://u:p@127.0.0.1:abc/db"))
 
+    def test_conninfo_form_is_summarized(self) -> None:
+        # 密码带 @ # % 时推荐用 libpq 的 keyword/value 形式，日志也要能读懂
+        hint = db._target_hint(
+            "host=pgm.example port=6543 dbname=ov_console user=ovc password='p@ss w#rd'")
+        self.assertIn("pgm.example:6543/ov_console", hint)
+        self.assertIn("ovc", hint)
+        self.assertNotIn("p@ss", hint)
+
 
 class ProbeTests(unittest.TestCase):
     def test_probe_surfaces_real_cause(self) -> None:

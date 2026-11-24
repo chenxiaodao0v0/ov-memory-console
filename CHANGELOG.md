@@ -8,6 +8,11 @@
 
 ---
 
+## 0.25.3 — 2026-11-24
+
+- 连接诊断支持 libpq 的 keyword/value 形式（`host=… user=… password=…`）：
+  密码里带 `@ # % : /` 时用它就不必做 URL 编码，日志摘要同样不出现密码。
+
 ## 0.25.2 — 2026-11-24
 
 - **修复：连不上 PG 时只报 `PoolTimeout: pool initialization incomplete`**，
