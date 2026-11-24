@@ -174,7 +174,7 @@ liveness 探针——OV 抖动会被判成容器死了，导致无谓重启。
 
 | # | 位置 | 改成 |
 | --- | --- | --- |
-| 1 | 插件的 `syncBaseURL`（包内 `cordis.patch.yml` 或环境变量 `DSH_SYNC_URL`） | 平台分配的域名，如 `https://memory-console.exexm.com` |
+| 1 | 插件的 `syncBaseURL`（包内 `cordis.patch.yml` 或环境变量 `DSH_SYNC_URL`） | 平台分配的域名：`https://intra-t-ov-memory-console.exexm.com` |
 | 2 | 插件的 `gatewayBaseURL` | 公司网关，如 `https://intra-dev-openviking-memory.exexm.com/gateway` |
 | 3 | 同事的安装说明 | 从「填 GitHub 地址 + 粘团队 key」变成「填 GitHub 地址 + 粘团队 key」，控制台地址由插件默认值带过去 |
 

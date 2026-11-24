@@ -6,7 +6,8 @@
 |---|---|---|
 | **本地 Studio** | http://192.168.10.4:1933/studio | 本机 OpenViking 的可视化界面（账号 `demo`）|
 | **本地控制台** | http://192.168.10.4:8765/ | 记忆共享控制台 · 本地环境（账号 `demo`）|
-| **公司控制台** | http://192.168.10.4:8766/ | 记忆共享控制台 · 公司环境（账号 `default`）|
+| **公司控制台（正式）** | https://intra-t-ov-memory-console.exexm.com | 平台部署，公司环境（账号 `default`），账本在公司 RDS PostgreSQL |
+| **公司控制台（本机副本）** | http://192.168.10.4:8766/ | 只在开发机直连公司 OV 时调试用，**不是**对外入口 |
 | **公司 Studio** | https://intra-dev-openviking-memory.exexm.com/studio | 公司 OpenViking 的可视化界面（账号 `default`）|
 
 ## 两个控制台的区别
@@ -18,7 +19,7 @@
 | 端口 | 8765 | 8766 |
 | 数据源 | 本机 OpenViking（容器 `openviking`）| `intra-dev-openviking-memory.exexm.com` |
 | 账号 | `demo` | `default` |
-| 账本 | 本地 PostgreSQL `ov_console` | 公司 PostgreSQL（实例待定） |
+| 账本 | 本地 PostgreSQL `ov_console` | 公司 RDS PostgreSQL（`pgm-2zep13q239v2qx921o`，库 `ov-memory-console`） |
 | 数据 | 演示/测试数据 | 公司真实数据 |
 
 **两边数据完全隔离**，互不影响。账本各自在自己的 PostgreSQL 里，靠 `OV_DB_URL` 区分；
