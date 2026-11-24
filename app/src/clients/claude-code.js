@@ -300,7 +300,9 @@ function inspect(desired) {
 
 function apply(desired, baseDir, options) {
     const opts = options || {};
-    const file = resolveTarget(settingsPath());
+    // opts.target 是给测试/非默认安装路径用的显式出口；
+    // 没有它，测试只能去改真实的 ~/.claude/settings.json。
+    const file = opts.target || resolveTarget(settingsPath());
     if (!desired || !desired.baseUrl) throw new Error("缺少网关地址，无法写入");
     if (!desired.authToken) throw new Error("缺少身份钥匙（ovgw_），无法写入");
     // 同事机器上若从没装过 Claude Code，~/.claude 可能不存在；

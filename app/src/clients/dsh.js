@@ -53,6 +53,10 @@ function profileName() {
 }
 
 function patchPath() {
+    // 与 claude-code / codex 对齐：给一条环境变量覆盖，测试和非默认安装路径都用它。
+    // 没有这条时，改 DSH 配置的代码在测试里会**写到真实的 ~/.dsh**。
+    const override = process.env.OV_DSH_PATCH;
+    if (override) return override;
     return path.join(dshHome(), "profiles", profileName(), "cordis.patch.yml");
 }
 
@@ -272,6 +276,29 @@ function replaceModelsList(lines, providerLine, entryEnd, modelIds) {
 }
 
 /**
+ * 确保模型列表里**有**这个模型：已有就不动，没有就追加一条。
+ *
+ * 与 replaceModelsList 的区别是"只加不删"——同事手工挑过几十个模型时，
+ * 整块替换会把它们冲掉，而 DSH 的模型选择器是他们日常在用的东西。
+ */
+function ensureModelInList(lines, providerLine, entryEnd, modelId) {
+    const itemIndent = " ".repeat(indentOf(lines[providerLine]) + 4);
+    const block = childRange(lines, providerLine, entryEnd);
+    const modelsLine = findKeyLineIn(lines, block.start, block.end, "models", 8);
+    const entry = [`${itemIndent}- id: ${modelId}`, `${itemIndent}  name: ${modelId}`];
+    if (modelsLine < 0) {
+        const keyIndent = " ".repeat(indentOf(lines[providerLine]) + 2);
+        const tail = childRange(lines, providerLine, entryEnd);
+        lines.splice(tail.end, 0, `${keyIndent}models:`, ...entry);
+        return;
+    }
+    const range = childRange(lines, modelsLine, entryEnd);
+    const pattern = new RegExp(`^\\s*-\\s*id:\\s*${modelId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`);
+    if (lines.slice(range.start, range.end).some((line) => pattern.test(line))) return;
+    lines.splice(range.end, 0, ...entry);
+}
+
+/**
  * 把行数组整理成"一定含有 llm-pi-ai 条目"的样子。
  * 返回新的行数组；不做写入（写不写由调用方判断）。
  */
@@ -410,8 +437,9 @@ function inspect(desired) {
 
 /* ---------- 写入 ---------- */
 
-function applyPatch(desired, baseDir) {
-    const file = patchPath();
+function applyPatch(desired, baseDir, options) {
+    const opts = options || {};
+    const file = opts.target || patchPath();
     const loaded = readFileSafe(file);
     // 新人还没启动过 DSH 时文件可能不存在：当作空数组，我们自己长出来
     const before = loaded.exists ? loaded.text : "[]\n";
@@ -419,6 +447,8 @@ function applyPatch(desired, baseDir) {
 
     const parsed0 = parseProviderBlock(lines);
     const want = desiredValues({ ...desired, currentApi: parsed0.api });
+    // 控制台只给了"默认模型"时用它补列表；给了整份列表就按列表替换
+    const wantModel = String((desired.models && desired.models.default) || "").trim();
 
     // 1) 先保证「插件条目 + providers 段」存在（缺哪层补哪层）
     lines = ensureEntryLines(lines, want, desired.upstreamKey);
@@ -469,6 +499,9 @@ function applyPatch(desired, baseDir) {
         const selected = desired.models && desired.models.models;
         if (Array.isArray(selected) && selected.length) {
             replaceModelsList(lines, parsed.providerLine, parsed.entry.end, selected);
+        } else if (wantModel) {
+            // 只给了"默认模型"时，补进列表即可，绝不删用户自己加的
+            ensureModelInList(lines, parsed.providerLine, parsed.entry.end, wantModel);
         }
     }
 
@@ -595,11 +628,15 @@ function apply(desired, baseDir, options) {
 
     if (typeof opts._beforeWrite === "function") opts._beforeWrite();
 
-    const patchResult = applyPatch(desired, baseDir);
+    const patchResult = applyPatch(desired, baseDir, opts);
     const credResult = applyCredentials(desired.authToken, baseDir);
 
-    // 写后校验：重新解析
-    const check = parseProviderBlock(readFileSafe(patchPath()).text.split(/\r?\n/));
+    // 写后校验：重新解析**刚写入的那个文件**。
+    // 必须是 patchResult.file 而不是 patchPath()：调用方用 opts.target 指定了
+    // 别的目标时，读真实路径会校验失败，随后还会把备份"还原"到真实路径上 ——
+    // 这正是把用户真实配置覆盖成测试夹具的那条路径。
+    const written = patchResult.file;
+    const check = parseProviderBlock(readFileSafe(written).text.split(/\r?\n/));
     const want = desiredValues({ ...desired, currentApi: check.api });
     const problems = [];
     if (check.api !== want.api) problems.push("api");
@@ -608,7 +645,7 @@ function apply(desired, baseDir, options) {
     if (readCredRef().value !== desired.authToken) problems.push(CRED_REF);
     if (problems.length) {
         if (patchResult.backupPath) {
-            try { fs.copyFileSync(patchResult.backupPath, patchPath()); } catch (error) { /* 尽力 */ }
+            try { fs.copyFileSync(patchResult.backupPath, written); } catch (error) { /* 尽力 */ }
         }
         if (credResult.backupPath) {
             try { fs.copyFileSync(credResult.backupPath, credPath()); } catch (error) { /* 尽力 */ }

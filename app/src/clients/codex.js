@@ -396,7 +396,8 @@ function inspect(desired) {
 
 function apply(desired, baseDir, options) {
     const opts = options || {};
-    const file = settingsPath();
+    // opts.target：显式目标文件，测试与非默认安装路径用（默认 ~/.codex/config.toml）
+    const file = opts.target || settingsPath();
     if (!desired || !desired.baseUrl) throw new Error("缺少网关地址，无法写入");
     if (!desired.authToken) throw new Error("缺少身份钥匙（ovgw_），无法写入");
     // 没装过 Codex 的机器上 ~/.codex 可能不存在，先建出来再写
