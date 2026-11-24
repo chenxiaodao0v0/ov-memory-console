@@ -1,6 +1,8 @@
-﻿# 登录自启：确保 Docker / openviking 容器就绪，再拉起本地与公司两个控制台
+# 登录自启：确保 Docker / openviking 容器就绪，再拉起**本地**控制台
 #
-# 由计划任务「OV-Memory-Console-Autostart」在用户登录 1 分钟后调用（Windows PowerShell 5.1）。
+# 公司环境已迁到平台部署（https://intra-t-ov-memory-console.exexm.com），
+# 本机不再跑 8766 那份「公司控制台」副本 —— 双入口会导致两套账本。
+# 只有本地联调（本地 OV + 本地控制台）时用这个脚本。
 # 幂等：端口已在监听就跳过；密钥只在运行时从本机配置读取，不写进任务或本文件。
 # 兼容性：只用 5.1 也支持的写法（Add-Content 而不是 Out-File -Path；正则而不是 Select-String.LineNumber）。
 
@@ -87,21 +89,8 @@ if (-not $localKey) {
     }
 }
 
-$companyKey = $env:OV_COMPANY_ROOT_KEY
-if (-not $companyKey) {
-    $inventory = Join-Path $env:USERPROFILE '.openviking\key-inventory.md'
-    if (Test-Path $inventory) {
-        try {
-            # 显式 UTF-8：5.1 的 Get-Content -Raw 会按 ANSI 解码，中文/上下文匹配会失败
-            $text = [System.IO.File]::ReadAllText($inventory, [System.Text.Encoding]::UTF8)
-            # 「Root API Key」标题后第一个代码块里的第一行
-            if ($text -match '(?s)Root API Key.*?```\s*\r?\n\s*([^\r\n`]+)') {
-                $companyKey = $Matches[1].Trim()
-            }
-        } catch { Say "公司密钥解析失败: $($_.Exception.Message)" }
-    }
-}
-Say "密钥: 本地$(if ($localKey) { '已获取' } else { '缺失' }) / 公司$(if ($companyKey) { '已获取' } else { '缺失' })"
+$companyKey = $null  # 公司环境走平台部署，本机不再需要公司 root key
+Say "密钥: 本地$(if ($localKey) { '已获取' } else { '缺失' })"
 
 # ---- 4. 两个控制台 ----
 function Start-Console([string]$name, [int]$port, [string]$configName, [string]$rootKey) {
@@ -124,6 +113,7 @@ function Start-Console([string]$name, [int]$port, [string]$configName, [string]$
 }
 
 Start-Console '本地控制台' 8765 'config.json' $localKey
-Start-Console '公司控制台' 8766 'config.company.local.json' $companyKey   # 本地实例用这份（容器镜像用 config.company.json）
+# 公司控制台已迁到平台：https://intra-t-ov-memory-console.exexm.com
+# 8766 不再本机启动；确需本机直连公司 OV 调试时，手动用 config.company.local.json 起一个临时实例。
 
 Say '=== 自启结束 ==='

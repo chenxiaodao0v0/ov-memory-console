@@ -38,8 +38,8 @@ function clientModule(id) {
 const https = require("node:https");
 
 /* 内置控制台地址：先指向本机（方便自己测），以后换成公司地址只改这一行。
- * 需要临时指向别处时设环境变量 OV_AGENT_CONSOLE_URL 覆盖，不用改代码。 */
-const BUILTIN_CONSOLE_URL = (process.env.OV_AGENT_CONSOLE_URL || "http://127.0.0.1:8765")
+ * 默认指向公司控制台；需要临时指回本机时设环境变量 OV_AGENT_CONSOLE_URL 覆盖，不用改代码。 */
+const BUILTIN_CONSOLE_URL = (process.env.OV_AGENT_CONSOLE_URL || "https://intra-t-ov-memory-console.exexm.com")
     .replace(/\/+$/, "");
 
 /* 两种导航布局各自的最小窗口尺寸。
