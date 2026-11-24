@@ -14,6 +14,15 @@
 const http = require("node:http");
 const https = require("node:https");
 
+/* 没拿到 bundle 时的兜底网关地址。
+ *
+ * 以前这里回落到"控制台地址 + /gateway"——本地联调时两者同机，看不出问题；
+ * 公司环境里控制台（intra-t-ov-memory-console）和网关（intra-dev-openviking-memory）
+ * 是两台不同的主机，回落过去必然 404，还会被误报成"这把身份钥匙连不上网关"。
+ */
+const DEFAULT_GATEWAY_BASE = process.env.OV_AGENT_GATEWAY_URL
+    || "https://intra-dev-openviking-memory.exexm.com/gateway";
+
 /** 用某把网关钥匙问一次模型列表，返回允许的模型名（失败返回 null）。 */
 function fetchGatewayModels(url, key, timeoutMs = 15000) {
     return new Promise((resolve) => {
@@ -45,10 +54,10 @@ function fetchGatewayModels(url, key, timeoutMs = 15000) {
 
 /** 网关的模型列表地址：…/gateway → …/gateway/v1/models。 */
 function gatewayModelsUrl(gatewayUrl, consoleUrl) {
-    const url = String(gatewayUrl || "");
+    const url = String(gatewayUrl || "").trim();
     if (url) return url.replace(/\/+$/, "") + "/v1/models";
-    const base = String(consoleUrl || "").replace(/\/+$/, "");
-    return base.replace(/\/gateway$/, "") + "/gateway/v1/models";
+    // 控制台地址不再参与推断：公司环境里两者不同主机
+    return DEFAULT_GATEWAY_BASE.replace(/\/+$/, "") + "/v1/models";
 }
 
 /**
