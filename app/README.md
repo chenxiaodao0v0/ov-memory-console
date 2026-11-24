@@ -69,7 +69,42 @@ npm start
 | 读本机客户端配置、判断当前状态 | ⬜ P2 |
 | 写客户端配置（备份 / 只改关键字段 / 回滚） | ⬜ P3 |
 | 切记忆归属、漂移提示、开机自启 | ⬜ P4 |
-| 打包成 Windows 安装包 | ⬜ P5 |
+| 打包成 Windows 安装包 | ✅ 见下方「打包给同事」 |
+
+## 打包给同事
+
+```powershell
+cd app
+npm install
+npm run build:win
+```
+
+产物在 `app/dist/`（只发这两个 exe，别发 `node_modules` / `dist/win-unpacked`）：
+
+| 文件 | 用途 |
+| --- | --- |
+| `ov-memory-agent-<版本>-x64.exe` | **安装版**：向导式，可选安装目录、建桌面/开始菜单快捷方式；装到当前用户，不需要管理员 |
+| `ov-memory-agent-<版本>-portable.exe` | **免安装版**：双击即用，拷 U 盘也能跑 |
+
+内网拉不到 GitHub 时（脚本已默认走 npmmirror，手动跑的话自己带上）：
+
+```powershell
+$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
+$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
+npm run build:win
+```
+
+发版前改一下 `package.json` 里的 `version`，产物文件名会跟着变。
+
+### 同事那边怎么用
+
+1. 装（或直接双击 portable 版），首次启动默认**已经指向公司控制台** `https://intra-t-ov-memory-console.exexm.com` 和公司网关 —— 不用填地址。
+2. 在面板里贴自己的网关 key（`ovgw_...`）绑定身份即可。
+3. 升级直接覆盖安装：卸载时**不删配置**（`deleteAppDataOnUninstall: false`），身份和偏好都保留。
+
+> 未做代码签名，首次运行会弹 SmartScreen「未知发布者」→「更多信息」→「仍要运行」。要消掉得买签名证书，内部分发可以先这样。
+
+本地联调指回本机控制台：`$env:OV_AGENT_CONSOLE_URL = "http://127.0.0.1:8765"`。
 
 ## 安全约定
 

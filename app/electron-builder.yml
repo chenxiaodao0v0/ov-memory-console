@@ -1,0 +1,47 @@
+# 打包配置：给同事发的 Windows 安装包 / 免安装版
+#
+# 用法（在 app/ 目录）：
+#   npm install          # 首次
+#   npm run build:win    # 产出 dist/ 下的安装包与免安装 exe
+#
+# 内网拉不到 GitHub 时，先设镜像再跑（脚本里已默认带上）：
+#   ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/
+#   ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/
+
+appId: com.exexm.ov-memory-agent
+productName: OpenViking记忆代理
+copyright: Copyright © 2026 职行力
+
+directories:
+  output: dist
+  buildResources: assets
+
+# 只打进运行必需的东西，node_modules 里只有 electron 本身（devDependency 不打包）
+files:
+  - src/**/*
+  - assets/**/*
+  - package.json
+
+asar: true
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  icon: assets/icon-512.png
+  artifactName: ov-memory-agent-${version}-${arch}.${ext}
+
+nsis:
+  oneClick: false                 # 给个安装向导，同事能选盘符
+  perMachine: false               # 装到当前用户，不需要管理员权限
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: OpenViking记忆代理
+  deleteAppDataOnUninstall: false # 卸载不删配置：重装后不用重新绑身份
+
+portable:
+  artifactName: ov-memory-agent-${version}-portable.exe
