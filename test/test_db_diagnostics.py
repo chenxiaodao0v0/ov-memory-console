@@ -45,6 +45,15 @@ class TargetHintTests(unittest.TestCase):
         self.assertNotIn("s3cr", hint)
         self.assertIn("URL 编码", hint)
 
+    def test_prefixed_conninfo_still_summarizes(self) -> None:
+        # 误把 keyword 形式接在 `postgresql://` 后面时，摘要不能退化成 `?:5432/host=...`
+        hint = db._target_hint(
+            "postgresql://host=pgm.example port=5432 dbname=ov_console "
+            "user=ovc password=s3cret")
+        self.assertIn("pgm.example:5432/ov_console", hint)
+        self.assertIn("ovc", hint)
+        self.assertNotIn("s3cret", hint)
+
 
 class ProbeTests(unittest.TestCase):
     def test_probe_surfaces_real_cause(self) -> None:

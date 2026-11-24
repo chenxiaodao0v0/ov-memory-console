@@ -8,6 +8,11 @@
 
 ---
 
+## 0.25.5 — 2026-11-24
+
+- 连接串摘要修复：把 keyword 形式误接在 `postgresql://` 后面时（libpq 有时仍能解析成功），
+  摘要不再退化成 `?:5432/host=pgm-...`，改为从原文抽取 host/user/dbname。
+
 ## 0.25.4 — 2026-11-24
 
 - 连接失败摘要改用 libpq 自己的解析（`conninfo_to_dict`）。URI 里 libpq 按

@@ -121,6 +121,11 @@ def _target_hint(dsn: str) -> str:
     也支持 libpq 的 keyword/value 形式（`host=... password=...`）——
     密码里有 `@ # % : /` 时用它最省事，完全不用编码。
     """
+    if "host=" in dsn:
+        # 畸形串（例如误写成 `postgresql://host=...`）：libpq 有时仍按 conninfo
+        # 解析成功，而 URI 分支会把整段当库名，日志退化成 `?:5432/host=...`。
+        # 这里一律走正则抽取，保证摘要至少是「能看懂的目标」。
+        return _conninfo_hint(dsn)
     try:
         info = conninfo_to_dict(dsn)
     except Exception:  # noqa: BLE001 - 解析不了就退化成下面两种可读提示
