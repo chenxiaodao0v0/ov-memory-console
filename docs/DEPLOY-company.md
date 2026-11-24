@@ -11,11 +11,11 @@
 | 服务端 | `http://localhost:1933` | `https://intra-dev-openviking-memory.exexm.com` |
 | 账号 | `demo` | `default` |
 | 控制台端口 | 8765 | 8766 |
-| 登记库 | `shares.db` | `shares.company.db` |
+| 账本库 | 本地 PG（`OV_DB_URL`） | 公司 PG（`OV_DB_URL`） |
 | 审计日志 | `audit.log` | `audit.company.log` |
 | 密钥环境变量 | `OV_LOCAL_ROOT_KEY` | `OV_COMPANY_ROOT_KEY` |
 
-**两个可以同时跑**，端口和数据库都是分开的，不会串数据。
+**两个可以同时跑**，端口和数据库都是分开的，不会串数据。账本在各自的 PostgreSQL 里，靠 `OV_DB_URL` 区分——**没有默认值**，不配就降级启动。
 
 ## 启动
 
@@ -89,7 +89,7 @@ X-API-Key: <root key>
 2. **公司环境有 763 个文件**，首次打开共享清单时孤儿扫描会遍历 `resources/share` 与 `team-memory`，目录不存在时直接跳过，不会报错
 3. **请求超时设为 90 秒**（本地 60 秒），公司环境跨网络稍慢
 4. **`tls_verify: true`**，公司用 HTTPS；本地是 HTTP 所以关掉
-5. 登记库 `shares.company.db` 是**新建的**，公司环境现有的共享记录不会自动带过来；打开共享清单会自动扫盘补登记
+5. 共享登记（`shared_assets`）可以用「共享清单 → 孤儿自愈」从 OV 侧扫盘补登记，所以即使账本丢了也能重建；但团队（`teams`）与记忆代理（`agent_*`）是纯期望态，**必须迁移**，重建等于让同事重新绑一次 App
 
 ## 两个环境的验证基线
 

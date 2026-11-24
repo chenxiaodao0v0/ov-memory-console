@@ -8,8 +8,9 @@
 #      而 Recreate 能保证旧 Pod 完全退出后再起新的（避免两轮回流叠加）。
 #   3. 健康检查打 /api/health（免 token），它只回版本与账号信息，不触发 OV 写入。
 #      数据库连不上时它返回 503 并写明原因（降级模式，不退出进程）。
-#   4. 账本在 PostgreSQL：部署前先跑一次 `python scripts/init_db.py`（需要 DDL 权限），
-#      应用启动只校验 schema_version，不自动建表。
+#   4. 账本在 PostgreSQL：建表由 initContainer 跑 `scripts/init_db.py`（幂等，每次部署都跑）。
+#      应用启动只校验 schema_version，不自动建表——DDL 不能进请求路径。
+#      若公司账号只有 DML 权限：删掉 initContainers 段，改由 DBA 执行 scripts/schema.pg.sql 一次。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -35,10 +36,34 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         runAsGroup: 10001
-        fsGroup: 10001                      # 让 PVC 上的 SQLite 文件对容器用户可写
+        fsGroup: 10001                      # 让挂载卷上的文件对容器用户可写
+      initContainers:
+        # 建表 / 升级 schema。幂等（全部 CREATE ... IF NOT EXISTS），每次部署跑一遍，
+        # 耗时毫秒级。放在这里而不是应用启动时，是为了让「账号没有 DDL 权限」
+        # 在部署阶段就暴露，而不是上线后才发现 /api/health 一直 503。
+        # 代价：PG 不可达时 Pod 会卡在 Init 阶段反复重试（这是 fail-fast，符合预期）。
+        - name: init-db
+          image: REPLACE_ME/ov-memory-console:0.25.0
+          imagePullPolicy: IfNotPresent
+          command: ["python", "scripts/init_db.py"]
+          env:
+            - name: OV_DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: ov-memory-console
+                  key: db-url
+            - name: TZ
+              value: Asia/Shanghai
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
       containers:
         - name: console
-          image: REPLACE_ME/ov-memory-console:0.24.8
+          image: REPLACE_ME/ov-memory-console:0.25.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

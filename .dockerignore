@@ -8,7 +8,11 @@ __pycache__
 *.pyc
 data
 docs
-scripts
+# 镜像里只需要建表/迁移这三个脚本；本地启停与压测脚本不进镜像
+scripts/*
+!scripts/init_db.py
+!scripts/schema.pg.sql
+!scripts/migrate_sqlite_to_pg.py
 test
 *.md
 *.bak*

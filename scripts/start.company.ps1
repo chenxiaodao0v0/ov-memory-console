@@ -3,15 +3,16 @@
 # 与本地版的区别：
 #   - 配置文件      config.company.local.json（本地实例专用：端口 8766、独立的库与日志）
 #   - 端口          8766（避开本地 8765，可同时运行）
-#   - 登记库        shares.company.db（与本地数据完全隔离）
+#   - 账本库        PostgreSQL（OV_DB_URL 指向公司 PG 的独立库，与本地数据完全隔离）
 #   - 审计日志      audit.company.log
 #   - 根密钥        从环境变量 OV_COMPANY_ROOT_KEY 读，不写进任何文件
 #
 # 用法：
 #   $env:OV_COMPANY_ROOT_KEY = "<公司 root key>"
+#   $env:OV_DB_URL = "postgresql://user:pass@pg-host:5432/ov_console_company"
 #   .\start.company.ps1
 #
-# 找不到密钥时脚本会直接报错退出，不会用错环境的 key。
+# 找不到密钥或连接串时脚本会直接报错退出，不会用错环境的 key / 库。
 
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot -Parent)
