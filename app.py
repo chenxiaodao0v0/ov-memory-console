@@ -239,19 +239,30 @@ def _init_db(config: Any) -> str:
     return ""
 
 
+def _setup_logging() -> None:
+    """日志写 data/sync.log；目录写不进去就退到 stdout，绝不因此让进程起不来。
+
+    K8s 里挂载卷会整个遮蔽镜像内的 /app/data（镜像里的 chmod 对卷无效），
+    卷属主常是 root 而进程跑 uid=1000。为一个日志文件把服务打进
+    CrashLoopBackOff 不划算：审计日志本身已对 OSError 静默降级，这里同样退化。
+    """
+    fmt = "%(asctime)s %(levelname)s %(name)s %(message)s"
+    try:
+        DATA.mkdir(parents=True, exist_ok=True)
+        handlers: list[logging.Handler] = [logging.FileHandler(DATA / "sync.log", encoding="utf-8")]
+    except OSError as exc:
+        uid = getattr(os, "getuid", lambda: "n/a")()
+        print(f"[启动警告] 数据目录不可写：{DATA}（{exc.__class__.__name__}: {exc}）\n"
+              f"  日志只写 stdout，审计日志与快照相关功能不可用；进程 uid={uid}。\n"
+              f"  要落盘请让挂载卷对该 uid 可写：securityContext.fsGroup，"
+              f"或在 initContainer 里 chown（镜像内的 chmod 会被挂载卷遮蔽）。", flush=True)
+        handlers = [logging.StreamHandler()]
+    logging.basicConfig(level=logging.INFO, format=fmt, handlers=handlers)
+
+
 def main() -> None:
     config = load_config()
-    # 数据目录可能来自 OV_DATA_DIR（容器里挂载点不一定存在或父目录未建），先确保可写
-    DATA.mkdir(parents=True, exist_ok=True)
-    try:
-        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s",
-                            handlers=[logging.FileHandler(DATA / "sync.log", encoding="utf-8")])
-    except PermissionError:
-        # 最常见：容器以非 root 运行，但挂载卷属主是 root
-        print(f"[启动失败] 数据目录不可写：{DATA}\n"
-              f"  容器内以 uid={os.getuid()} 运行，请让挂载卷对该用户可写"
-              f"（例如 securityContext.fsGroup 或把目录 chown 给同一 uid）。", flush=True)
-        raise
+    _setup_logging()
     _log(f"服务端={config.server_url} 账号={config.account_id or '(自动)'} 数据目录={DATA}")
 
     # 先探 TCP：不通就降级启动（继续监听，health 返回明确原因），而不是静默卡 9 分钟

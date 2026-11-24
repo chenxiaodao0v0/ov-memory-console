@@ -8,6 +8,15 @@
 
 ---
 
+## 0.25.1 — 2026-11-24
+
+- **修复：数据目录不可写时启动直接退出**。K8s 挂载卷会整个遮蔽镜像里的 `/app/data`
+  （镜像内 `chmod 0777` 对卷无效），卷根是 `root:root` 而进程跑 `uid=1000` 时，
+  连 `sync.log` 都打不开，服务被平台打成 CrashLoopBackOff。
+  现在日志退到 stdout、审计日志与快照静默跳过，服务照常启动，`/api/health` 返回 200。
+- 要真正落盘仍需平台侧放开卷权限：`securityContext.fsGroup: 1000`，
+  或 initContainer 里 `chown -R 1000:1000 /app/data`。
+
 ## 0.25.0 — 2026-11-24
 
 - **破坏性变更：账本层从 SQLite 换到 PostgreSQL**（单一后端，不再保留 SQLite 分支）。
