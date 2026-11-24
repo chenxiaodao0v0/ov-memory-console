@@ -16,9 +16,11 @@
 from __future__ import annotations
 
 import os
+import urllib.parse
 from contextlib import contextmanager
 from typing import Any, Iterable, Iterator
 
+import psycopg
 from psycopg import Connection
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
@@ -78,6 +80,11 @@ def configure(dsn: str) -> None:
         raise DBError("缺少数据库连接：请设置环境变量 OV_DB_URL，或在 config.json 里填 db_url")
     if _pool is not None:
         return
+    # 先直连探一次再建池：池子初始化失败只会抛 PoolTimeout，真实原因被吞掉；
+    # 而失败的池子还会在后台线程反复重连（日志刷屏 + close 卡 5 秒）。
+    error = _probe_error(dsn)
+    if error:
+        raise DBError(f"连不上 PostgreSQL {_target_hint(dsn)}：{error}")
     _dsn = dsn
     pool = ConnectionPool(
         dsn,
@@ -92,8 +99,42 @@ def configure(dsn: str) -> None:
         pool.open(wait=True, timeout=CONNECT_TIMEOUT_SECONDS)
     except Exception as exc:  # noqa: BLE001 - 统一转成启动期可展示的原因
         pool.close()
-        raise DBError(f"连不上 PostgreSQL（{type(exc).__name__}: {exc}）") from exc
+        raise DBError(
+            f"连接池初始化失败 {_target_hint(dsn)}：{type(exc).__name__}: {exc}"
+        ) from exc
     _pool = pool
+
+
+def _target_hint(dsn: str) -> str:
+    """摘出 host:port/库（用户），**密码永不进日志**。
+
+    DSN 解析不出来本身就是线索：端口写成非数字、IPv6 缺方括号，
+    或密码里的特殊字符没做 URL 编码（libpq 按最后一个 `@` 切主机）。
+    """
+    try:
+        parsed = urllib.parse.urlsplit(dsn)
+        host = parsed.hostname or "?"
+        port = parsed.port or 5432
+        database = (parsed.path or "/").lstrip("/") or "?"
+        user = urllib.parse.unquote(parsed.username or "") or "?"
+    except ValueError:
+        return "（DSN 无法解析，检查密码里的 @ : / 是否已做 URL 编码）"
+    return f"{host}:{port}/{database}（用户 {user}）"
+
+
+def _probe_error(dsn: str) -> str:
+    """直连一次，拿 libpq 的真实错误文本。
+
+    池子初始化超时只抛 `PoolTimeout: pool initialization incomplete after
+    5.0 sec`，把真正的原因（域名解析失败 / 端口不通 / 认证失败 / 要求 SSL）
+    吞掉了，平台上就只能看到一句「连不上 PostgreSQL」，等于没信息。
+    """
+    try:
+        with psycopg.connect(dsn, connect_timeout=int(CONNECT_TIMEOUT_SECONDS)) as conn:
+            conn.execute("SELECT 1")
+    except Exception as exc:  # noqa: BLE001 - 探针只为拿到可读原因
+        return f"{type(exc).__name__}: {exc}"
+    return ""
 
 
 def close() -> None:
