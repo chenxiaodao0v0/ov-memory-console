@@ -47,13 +47,26 @@ function createStore(baseDir) {
             return {
                 consoleUrl: String(raw.consoleUrl || ""),
                 applyToken: String(raw.applyToken || ""),
+                userId: String(raw.userId || ""),
+                // 桌面悬浮球：是否显示 + 上次停在哪
+                floatVisible: raw.floatVisible !== false,
+                floatPos: raw.floatPos && typeof raw.floatPos.x === "number"
+                    ? { x: raw.floatPos.x, y: raw.floatPos.y } : null,
             };
         },
 
+        /** 按字段合并：只传想改的字段，其它保持原样（换绑/解绑都要用）。 */
         writeConfig(payload) {
+            const current = this.readConfig();
             const next = {
-                consoleUrl: String((payload && payload.consoleUrl) || "").trim().replace(/\/+$/, ""),
-                applyToken: String((payload && payload.applyToken) || "").trim(),
+                consoleUrl: String((payload && payload.consoleUrl) ?? current.consoleUrl)
+                    .trim().replace(/\/+$/, ""),
+                applyToken: String((payload && payload.applyToken) ?? current.applyToken).trim(),
+                userId: String((payload && payload.userId) ?? current.userId).trim(),
+                floatVisible: (payload && payload.floatVisible !== undefined)
+                    ? Boolean(payload.floatVisible) : current.floatVisible,
+                floatPos: (payload && payload.floatPos !== undefined)
+                    ? payload.floatPos : current.floatPos,
             };
             writeJsonPrivate(configPath, next);
             return next;
@@ -64,7 +77,41 @@ function createStore(baseDir) {
             return {
                 personalGatewayKey: String(raw.personalGatewayKey || ""),
                 vendorKey: String(raw.vendorKey || ""),
+                // OpenViking 用户钥匙：给 WorkBuddy 的 MCP 用（网关的 ovgw_ 那套不认这个端点）
+                ovUserKey: String(raw.ovUserKey || ""),
+                // 团队钥匙由 App 本地代管：{ team_id: { label, key } }
+                teamKeys: readTeamKeys(raw.teamKeys),
             };
+        },
+
+        /** 覆盖写入团队钥匙（从控制台拉到什么就存什么）。 */
+        writeTeamKeys(teams) {
+            const current = this.readCredentials();
+            const next = {};
+            for (const item of Array.isArray(teams) ? teams : []) {
+                const teamId = String((item && item.team_id) || "").trim();
+                const key = String((item && item.key) || "").trim();
+                if (!teamId || !key) continue;          // 没钥匙的团队不占位
+                next[teamId] = { label: String(item.label || teamId), key };
+            }
+            writeJsonPrivate(credPath, {
+                personalGatewayKey: current.personalGatewayKey,
+                vendorKey: current.vendorKey,
+                // 必须带上，否则会把刚写好的 OV 用户钥匙冲掉（WorkBuddy 的 MCP 要用）
+                ovUserKey: current.ovUserKey || "",
+                teamKeys: next,
+            });
+            return { teamCount: Object.keys(next).length };
+        },
+
+        /** 某把钥匙当前该用哪一把：个人走本机，团队走本地代管的团队钥匙。 */
+        keyForIdentity(identity) {
+            const creds = this.readCredentials();
+            const text = String(identity || "personal");
+            if (!text.startsWith("team:")) return creds.personalGatewayKey || "";
+            const teamId = text.slice("team:".length);
+            const entry = creds.teamKeys[teamId];
+            return entry ? entry.key : "";
         },
 
         writeCredentials(payload) {
@@ -73,6 +120,8 @@ function createStore(baseDir) {
                 personalGatewayKey: String(
                     (payload && payload.personalGatewayKey) ?? current.personalGatewayKey).trim(),
                 vendorKey: String((payload && payload.vendorKey) ?? current.vendorKey).trim(),
+                ovUserKey: String((payload && payload.ovUserKey) ?? current.ovUserKey).trim(),
+                teamKeys: current.teamKeys || {},
             };
             writeJsonPrivate(credPath, next);
             return {
@@ -86,6 +135,19 @@ function createStore(baseDir) {
 }
 
 /** 只回掩码，明文永远不进界面、不进日志。 */
+/** 团队钥匙表：只接受 { team_id: {label, key} } 形状，坏数据当空。 */
+function readTeamKeys(raw) {
+    if (!raw || typeof raw !== "object") return {};
+    const out = {};
+    for (const [teamId, item] of Object.entries(raw)) {
+        const id = String(teamId || "").trim();
+        const key = String((item && item.key) || "").trim();
+        if (!id || !key) continue;
+        out[id] = { label: String((item && item.label) || id), key };
+    }
+    return out;
+}
+
 function maskKey(value) {
     const text = String(value || "");
     if (!text) return "";

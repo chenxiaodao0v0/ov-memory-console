@@ -19,13 +19,23 @@ from typing import Any, Callable
 
 from src.core.ovclient import OVClient, OVError, audit, load_config, tail_audit
 from src.core.linkfix import scan as scan_links
-from src.views.agentviews import (route_agent_bundle, route_agent_events,
-                                  route_agent_identity, route_agent_members,
+from src.views.agentviews import (route_agent_bind, route_agent_bundle, route_agent_enabled,
+    route_agent_ovkey,
+    route_agent_teamkeys,
+                                  route_agent_events, route_agent_identity,
+                                  route_agent_members, route_agent_models,
                                   route_agent_profile, route_agent_report,
                                   route_agent_token)
 from src.views.memviews import (route_link_repair, route_link_scan,
                       route_memories)
 from src.views.aclviews import clear_boards_cache, route_acl_boards
+from src.views.tenantviews import (init_tenant_scheduler, route_tenant_batches,
+                                   route_tenant_collect, route_tenant_content,
+                                   route_tenant_detail, route_tenant_list,
+                                   route_tenant_reindex, route_tenant_rollback,
+                                   route_tenant_distill, route_tenant_projects,
+                                   route_tenant_schedule, route_tenant_whitelist,
+                                   route_tenant_schedule_run)
 from src.domain.arbitration import (route_arbitration_decide, route_arbitration_detail,
                           route_arbitration_list, route_arbitration_stats)
 from src.domain.divergence import route_divergence, route_divergence_known
@@ -553,6 +563,20 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/users"): route_users,
     ("GET", "/api/groups"): route_groups,
     ("GET", "/api/memories"): route_memories,
+    ("GET", "/api/tenant/list"): route_tenant_list,
+    ("GET", "/api/tenant/detail"): route_tenant_detail,
+    ("GET", "/api/tenant/content"): route_tenant_content,
+    ("POST", "/api/tenant/collect"): route_tenant_collect,
+    ("GET", "/api/tenant/batches"): route_tenant_batches,
+    ("POST", "/api/tenant/rollback"): route_tenant_rollback,
+    ("GET", "/api/tenant/schedule"): route_tenant_schedule,
+    ("POST", "/api/tenant/schedule"): route_tenant_schedule,
+    ("POST", "/api/tenant/schedule/run"): route_tenant_schedule_run,
+    ("POST", "/api/tenant/reindex"): route_tenant_reindex,
+    ("GET", "/api/tenant/whitelist"): route_tenant_whitelist,
+    ("POST", "/api/tenant/whitelist"): route_tenant_whitelist,
+    ("GET", "/api/tenant/projects"): route_tenant_projects,
+    ("POST", "/api/tenant/distill"): route_tenant_distill,
     ("GET", "/api/content"): route_content,
     ("POST", "/api/publish"): route_publish,
     ("POST", "/api/share"): route_share,
@@ -618,7 +642,12 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     # 控制台不接触厂商钥匙（sk-…），只存身份钥匙的指纹与配置版本。
     ("GET", "/api/agent/profile"): route_agent_profile,
     ("POST", "/api/agent/identity"): route_agent_identity,
+    ("POST", "/api/agent/teamkeys"): route_agent_teamkeys,
+    ("POST", "/api/agent/ovkey"): route_agent_ovkey,
     ("POST", "/api/agent/token"): route_agent_token,
+    ("POST", "/api/agent/models"): route_agent_models,
+    ("POST", "/api/agent/enabled"): route_agent_enabled,
+    ("POST", "/api/agent/bind"): route_agent_bind,
     ("GET", "/api/agent/bundle"): route_agent_bundle,
     ("POST", "/api/agent/report"): route_agent_report,
     ("GET", "/api/agent/members"): route_agent_members,

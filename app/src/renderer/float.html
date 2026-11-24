@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;">
+    <title>记忆归属</title>
+    <link rel="stylesheet" href="float.css">
+</head>
+<body>
+    <!-- 悬浮球：球 + 当前归属标签（状态显示） -->
+    <div id="ball" class="ball-wrap" hidden>
+        <div class="ball" id="ballBody">
+            <span class="ball-letter" id="ballLetter">·</span>
+            <span class="ball-ring" id="ballRing"></span>
+        </div>
+        <div class="ball-label" id="ballLabel">未绑定</div>
+    </div>
+
+    <!-- 弹出面板 -->
+    <div id="panel" class="panel" hidden>
+        <div class="panel-head">
+            <div class="panel-title">一键切换记忆归属</div>
+            <div class="panel-sub" id="panelSub">—</div>
+        </div>
+        <div class="panel-list" id="panelList"></div>
+        <div class="panel-foot" id="panelFoot"></div>
+    </div>
+
+    <script src="float.js"></script>
+</body>
+</html>

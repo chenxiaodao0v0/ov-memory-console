@@ -89,6 +89,21 @@
 
 这一节单独拎出来，因为它和 `ov-memory-console` 的记忆能力**正面重叠**。
 
+> ## ⚠️ 读本节前必看：这些机制是 magpie 的，不是 OpenViking 的
+>
+> **2026-11-19 纠正。** 本节描述的保留策略（候选 30 天归档、归档再 30 天删除、每晚整理）**全部属于 magpie**。
+> 我们一度误以为 OpenViking 也有同样的机制，**那是错的**，已实测核实：
+>
+> | 查什么（本地 OV `v0.5.2`） | 结论 |
+> | --- | --- |
+> | 账号设置有没有 retention 配置 | 只有 `acl` 和 `agent_evolution` 两项，**没有保留策略** |
+> | 有没有记忆数量/容量上限淘汰 | grep `max_memories` / `memory_limit` 等**全为空** |
+> | `scheduling/expiry` 模块管什么 | 管 **session 过期**，且只在 `idle_backend=redis` 时启用；本机默认 `local`，**未启用** |
+> | 记忆减少的真实原因 | **语义维护**：抽取 prompt 允许 `create / update / delete / reorganize`，覆盖式更新 |
+>
+> 一句话对比：**magpie 按"时间"淘汰记忆；OpenViking 按"语义"覆盖记忆，基本只增不减。**
+> 详见 [3.6](#36-别把它的保留策略当成-openviking-的重要纠正)。
+
 ### 3.1 数据模型：文件即记忆
 
 源真相是配置目录下 `memory/` 里的 Markdown，一个文件一条记忆：YAML front matter 存字段，正文是内容。
@@ -140,6 +155,47 @@
 | 可解释性 | 极高（文件可读、可手改、可追溯引文） | 中（需控制台看） |
 
 **结论**：magpie 的记忆是「**个人、离线、可读、可控**」，OV 的记忆是「**团队、在线、自动、可检索**」。二者不是替代关系，但 magpie 已经把「个人跨 Agent 记忆」这个场景吃掉了——**我们不该在这个场景里和它抢**，应该守住团队维度。
+
+### 3.6 别把它的保留策略当成 OpenViking 的（重要纠正）
+
+> 这一节是**纠错记录**。写下来的目的不是解释 magpie，而是防止以后（包括 AI）再犯同样的错：
+> 把 `3.3` 里那套"30 天归档、再 30 天删除、每晚整理"当成 OpenViking 的机制去引用。
+
+#### 发生了什么
+
+2026-11-19 讨论"记忆会不会越积越多"时，我们把 magpie 的保留策略说成了 OpenViking 的设计。
+直接原因是**知识串台**：刚做完 magpie 的记忆子系统源码剖析，转头讲 OV 时把上一套机制套了上去。
+教训：**跨系统类比时，必须回到源码或接口取证，不能凭"刚读过的那套"推断。**
+
+#### OpenViking 实测到的四条事实
+
+查证对象：本地实例 `v0.5.2`（`http://localhost:1933`），账号 `demo`。
+
+| # | 查什么 | 怎么查 | 结果 |
+| --- | --- | --- | --- |
+| 1 | 有没有保留策略配置 | `GET /api/v1/admin/accounts/demo/settings` | 只有 `acl`、`agent_evolution`，**无 retention 项** |
+| 2 | 有没有数量/容量上限淘汰 | 源码 grep `max_memories` / `memory_limit` / `memor.*max_count` | **全部为空** |
+| 3 | `scheduling/expiry` 是给谁用的 | 源码：`service/core.py`、`service/session_expiry.py` | 服务 **session 过期**，且仅当 `idle_backend=redis` 才启用；本机默认 `local`，**未启用** |
+| 4 | 记忆实际怎么"变少" | 抽取 prompt：`session/memory/extraction_output_protocol/prompt_fragments.py` | 允许 `create / update / delete / reorganize`，即**语义覆盖** |
+
+补充：本机 `ov.conf` 里没有 `session` 也没有 `expiry` 配置段，说明这些能力都走内置默认值，且默认不开。
+
+#### 两套机制的差别（这才是要记住的）
+
+| | magpie | OpenViking |
+| --- | --- | --- |
+| 淘汰依据 | **时间**（候选 30 天 → 归档；再 30 天 → 删除） | **语义**（新结论是否推翻旧记忆） |
+| 谁来做 | 每晚定时任务 + 模型审阅，有"To review"待审列表 | 每次 commit 时由抽取模型决定 |
+| 用户的干预点 | 开关、"To review"列表、Undo | 改 memory schema，或干脆不管 |
+| 默认结果 | 旧记忆会**消失** | 旧记忆**一直留着**，除非被新结论覆盖 |
+
+#### 对当前工作的影响
+
+1. 控制台的「记忆代理」**不需要**做任何记忆清理逻辑——生命周期不归我们管。
+2. `events/2026/11/19/` 这种按日期分目录**只是组织方式**，不是过期清理。
+3. 但"记忆库会越来越胖"是真实趋势，胖了会让召回噪音变多。以后若感觉"记乱了"，三个方向：
+   调 memory schema 控制提炼侧重；调网关 policy 的 `score_threshold`（现为 0.35）提高召回门槛；自建"待审列表"（那才是 magpie 那种做法，属于新功能）。
+4. **先不动**，等记忆量到几百条、真的感觉到"记起了不该记的"再处理。
 
 ---
 

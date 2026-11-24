@@ -117,6 +117,12 @@ class Config:
     team_memcopy_per_member_limit: int = 0
     team_memcopy_prune_batch: int = 50
     team_memcopy_retention_days: int = 0
+    # 租户记忆归集：白名单 {租户中文名: [别名...]}。
+    # 放配置里而不是写死代码，换租户/加别名不用改程序。
+    tenant_tenants: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    tenant_batch_limit: int = 200
+    tenant_memory_enabled: bool = False
+    tenant_memory_interval_hours: float = 24.0
     team_key_policy: str = "memory-on"
     team_key_upstreams: tuple[str, ...] = ("company-gateway",)
     # 记忆代理：各客户端该用哪些模型（团队策略）。空 = 用 domain/agentcfg 里的默认值。
@@ -171,6 +177,14 @@ def load_config(path: Path | str | None = None) -> Config:
         team_memcopy_per_member_limit=int(raw.get("team_memcopy_per_member_limit") or 0),
         team_memcopy_prune_batch=max(1, int(raw.get("team_memcopy_prune_batch") or 50)),
         team_memcopy_retention_days=int(raw.get("team_memcopy_retention_days") or 0),
+        tenant_tenants={
+            str(name).strip(): tuple(str(a).strip() for a in (aliases or ()) if str(a).strip())
+            for name, aliases in (raw.get("tenant_tenants") or {}).items()
+            if str(name).strip()
+        },
+        tenant_batch_limit=int(raw.get("tenant_batch_limit") or 200),
+        tenant_memory_enabled=bool(raw.get("tenant_memory_enabled")),
+        tenant_memory_interval_hours=float(raw.get("tenant_memory_interval_hours") or 24),
         team_key_policy=str(raw.get("team_key_policy") or "memory-on"),
         team_key_upstreams=tuple(raw.get("team_key_upstreams") or ("company-gateway",)),
         agent_models={

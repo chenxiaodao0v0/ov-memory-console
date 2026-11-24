@@ -6,95 +6,222 @@
           content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;">
     <title>记忆代理</title>
     <link rel="stylesheet" href="shell.css">
+    <link rel="stylesheet" href="shell-layout.css">
+    <link rel="stylesheet" href="detail.css">
+    <link rel="stylesheet" href="skills.css">
 </head>
 <body>
-    <header class="bar">
-        <div class="bar-left">
-            <span class="dot" id="dot"></span>
-            <span class="conn" id="connText">未配置</span>
-        </div>
-        <div class="bar-right">
-            <span class="ver" id="appVersion"></span>
-        </div>
-    </header>
-
-    <main>
-        <!-- ① 连接控制台 -->
-        <section class="card">
-            <div class="card-head">
-                <span class="card-title">① 连接控制台</span>
-                <button class="btn btn-sm" id="toggleSettings">修改</button>
+    <div class="shell" id="shell" data-layout="topbar" data-view="providers">
+        <!-- 侧边栏（仅侧边栏布局时显示） -->
+        <aside class="sidebar" id="sidebar">
+            <div class="brand">
+                <img src="assets/app.png" alt="">
+                <span>记忆代理</span>
             </div>
-            <div class="card-body" id="settingsBody" hidden>
-                <label class="field">
-                    <span>控制台地址</span>
-                    <input id="consoleUrl" type="text" placeholder="http://127.0.0.1:8765" spellcheck="false">
-                </label>
-                <label class="field">
-                    <span>下发令牌</span>
-                    <input id="applyToken" type="password" placeholder="ovag_..." spellcheck="false">
-                </label>
-                <p class="note">令牌在控制台「记忆代理」页点「生成命令」拿到。它只代表你自己，别发给别人。</p>
-                <div class="row">
-                    <button class="btn btn-primary" id="saveBtn">保存并检查</button>
-                    <span class="hint" id="saveHint"></span>
+            <nav class="nav" id="navSide"></nav>
+            <div class="sidebar-foot">
+                <button class="icon-btn" id="toggleLayoutSide" title="切换到顶栏布局">⇥</button>
+            </div>
+        </aside>
+
+        <div class="main-col">
+            <!-- 顶栏：状态 + 导航（顶栏布局时） + 版本 -->
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button class="icon-btn only-sidebar" id="toggleLayoutTop" title="切换到侧边栏布局">☰</button>
+                    <span class="dot" id="dot"></span>
+                    <span class="conn" id="connText">未绑定</span>
+                </div>
+                <nav class="nav nav-inline" id="navTop"></nav>
+                <div class="topbar-right">
+                    <span class="ver" id="appVersion"></span>
+                    <button class="icon-btn only-topbar" id="toggleLayout" title="切换布局">▤</button>
+                </div>
+            </header>
+
+            <main id="content">
+                <!-- 视图一：供应商 -->
+                <section class="view" id="viewProviders">
+                    <section class="hero" id="identityCard">
+                        <div class="identity">
+                            <div class="identity-avatar" id="identityAvatar">·</div>
+                            <div class="identity-text">
+                                <div class="identity-name" id="identityName">—</div>
+                                <div class="identity-sub" id="identitySub">—</div>
+                            </div>
+                            <button class="btn btn-sm" id="viewIdentityBtn">我的身份</button>
+                        </div>
+                        <div class="identity-meta" id="identityMeta"></div>
+                    </section>
+
+                    <section class="block" id="providerCard">
+                        <div class="block-head">
+                            <h2 class="block-title">供应商</h2>
+                            <button class="btn btn-sm" id="probeBtn">刷新模型目录</button>
+                        </div>
+                        <div class="list" id="providerBody"></div>
+                    </section>
+
+                    <section class="card" id="detailCard" hidden>
+                        <div class="card-head">
+                            <button class="btn btn-sm" id="backBtn">← 返回</button>
+                            <span class="card-title" id="detailTitle">供应商详情</span>
+                        </div>
+                        <div class="card-body" id="detailBody"></div>
+                    </section>
+                </section>
+
+                <!-- 视图二：我的身份 -->
+                <section class="view" id="viewSkills" hidden>
+            <section class="block">
+                <div class="block-head">
+                    <h2>技能</h2>
+                    <p>管理 teamai 分发给各 AI 客户端的技能。开关即时生效（同时改配置和各客户端目录）；「完整同步」是拉一次团队最新资产。</p>
+                </div>
+                <div class="skill-toolbar">
+                    <label class="skill-search">
+                        <input type="search" id="skillSearch" placeholder="搜索技能名或描述" spellcheck="false">
+                    </label>
+                    <button class="btn btn-sm" id="skillReloadBtn">刷新</button>
+                    <button class="btn btn-sm" id="skillApplyBtn">完整同步</button>
+                </div>
+                <div class="skill-summary" id="skillSummary"></div>
+                <p class="skill-hint" id="skillHint"></p>
+                <div class="skill-list" id="skillList"><div class="empty">加载中…</div></div>
+                <div class="skill-viewer" id="skillViewer" hidden></div>
+            </section>
+        </section>
+
+        <section class="view" id="viewIdentity" hidden>
+                    <article class="profile">
+                        <div class="profile-head">
+                            <div class="profile-avatar" id="profileAvatar">·</div>
+                            <div>
+                                <h2 class="profile-name" id="profileName">—</h2>
+                                <p class="profile-sub" id="profileSub">—</p>
+                            </div>
+                        </div>
+                        <div class="profile-body" id="profileBody"></div>
+                        <div class="profile-actions">
+                            <button class="btn" id="unbindBtn">换绑身份</button>
+                        </div>
+                    </article>
+
+                    <section class="block">
+                        <div class="block-head">
+                            <h2 class="block-title">记忆归属</h2>
+                            <span class="hint" id="identityVersion"></span>
+                        </div>
+                        <div class="list" id="identityOptions"></div>
+                        <p class="note" id="identityHint">切换后，已开启的客户端会被改写成对应身份的钥匙。</p>
+                    </section>
+                </section>
+
+                <!-- 视图三：设置 -->
+                <section class="view" id="viewSettings" hidden>
+                    <section class="block">
+                        <div class="block-head"><h2 class="block-title">界面布局</h2></div>
+                        <div class="list">
+                            <div class="setting-row">
+                                <div>
+                                    <div class="setting-name">导航方式</div>
+                                    <div class="setting-desc">侧边栏适合宽屏，顶栏适合窄屏</div>
+                                </div>
+                                <div class="segmented" id="layoutSwitch">
+                                    <button data-layout="sidebar">侧边栏</button>
+                                    <button data-layout="topbar">顶栏</button>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="block">
+                        <div class="block-head"><h2 class="block-title">连接</h2></div>
+                        <div class="list">
+                            <div class="setting-row">
+                                <div>
+                                    <div class="setting-name">桌面悬浮球</div>
+                                    <div class="setting-desc">桌面上放一个小球，随时切换记忆归属</div>
+                                </div>
+                                <div class="segmented" id="floatSwitch">
+                                    <button data-float="on">显示</button>
+                                    <button data-float="off">隐藏</button>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div>
+                                    <div class="setting-name">控制台地址</div>
+                                    <div class="setting-desc">随安装包内置，不需要手动填</div>
+                                </div>
+                                <span class="mono setting-value" id="settingConsole">—</span>
+                            </div>
+                            <div class="setting-row">
+                                <div>
+                                    <div class="setting-name">本机存储</div>
+                                    <div class="setting-desc">令牌与两把钥匙只存在这台电脑</div>
+                                </div>
+                                <span class="mono setting-value" id="settingPath">—</span>
+                            </div>
+                        </div>
+                    </section>
+                </section>
+            </main>
+        </div>
+    </div>
+
+    <!-- 登录 / 绑定身份（首次使用，或点了换绑之后）
+         这是一个整屏页面：把主界面整个盖住，而不是在下面露出来 -->
+    <section class="login" id="bindView" hidden>
+        <div class="login-panel">
+            <div class="login-brand">
+                <img class="login-logo" src="assets/app.png" alt="">
+                <div>
+                    <div class="login-title">记忆代理</div>
+                    <div class="login-caption">绑定你的身份</div>
                 </div>
             </div>
-            <div class="card-body" id="summaryBody">
-                <p class="note" id="summaryText">还没有配置。点右上角「修改」填入控制台地址和令牌。</p>
-            </div>
-        </section>
 
-        <!-- ② 控制台下发的配置 -->
-        <section class="card">
-            <div class="card-head">
-                <span class="card-title">② 控制台下发的配置</span>
-                <button class="btn btn-sm" id="refreshBtn">重新检查</button>
+            <div class="login-clients">
+                <img src="assets/claude.svg" alt="Claude Code" title="Claude Code">
+                <img src="assets/codex.svg" alt="Codex" title="Codex">
+                <img src="assets/dsh.svg" alt="DSH" title="DSH">
+                <img src="assets/workbuddy.png" alt="WorkBuddy" title="WorkBuddy">
             </div>
-            <div class="card-body" id="bundleBody">
-                <p class="note">连上控制台后这里会显示：网关地址、记忆归属、可用模型。</p>
-            </div>
-        </section>
 
-        <!-- ③ 本机钥匙：只存本机，不上传 -->
-        <section class="card">
-            <div class="card-head">
-                <span class="card-title">③ 本机钥匙</span>
-                <span class="badge-ok">只存这台电脑</span>
-            </div>
-            <div class="card-body">
-                <label class="field">
-                    <span>个人身份钥匙 <code>ovgw_</code><i id="pkState" class="field-state"></i></span>
-                    <input id="personalKey" type="password" placeholder="留空表示不修改" spellcheck="false">
-                </label>
-                <label class="field">
-                    <span>厂商钥匙 <code>sk-</code><i id="vkState" class="field-state"></i></span>
-                    <input id="vendorKey" type="password" placeholder="留空表示不修改" spellcheck="false">
-                </label>
-                <p class="note">这两把钥匙只写在本机（权限 0600），不会上传控制台。换电脑时重新粘一次。</p>
-                <div class="row">
-                    <button class="btn btn-primary" id="saveCredBtn">保存钥匙</button>
-                    <span class="hint" id="credHint"></span>
-                </div>
-            </div>
-        </section>
+            <p class="login-hint" id="loginReason">用网关钥匙认一下人，控制台会告诉你属于谁、在哪个团队。</p>
 
-        <!-- ④ 本机客户端 -->
-        <section class="card">
-            <div class="card-head">
-                <span class="card-title">④ 本机客户端</span>
-                <span class="hint">一个客户端一个来</span>
-            </div>
-            <div class="card-body" id="clientsBody">
-                <p class="note">连上控制台后这里会显示每个客户端的状态。</p>
-            </div>
-        </section>
-    </main>
+            <label class="field">
+                <span>网关钥匙 <code>ovgw_</code></span>
+                <input id="bindGatewayKey" type="password" placeholder="ovgw_..." spellcheck="false" autocomplete="off">
+            </label>
+            <label class="field">
+                <span>厂商钥匙 <code>sk-</code></span>
+                <input id="bindVendorKey" type="password" placeholder="sk-..." spellcheck="false" autocomplete="off">
+            </label>
+            <p class="note">两把钥匙都只存在这台电脑上，不会上传控制台。</p>
 
-    <footer class="foot">
-        <span id="footInfo"></span>
-    </footer>
+            <button class="btn btn-primary btn-block" id="bindBtn">绑定身份</button>
+            <p class="login-error" id="bindHint"></p>
+            <p class="login-endpoint">控制台：<span id="bindEndpoint">—</span></p>
+        </div>
+    </section>
 
+    <!-- 通用确认弹窗（换绑等破坏性操作前用） -->
+    <div class="modal-mask" id="confirmModal" hidden>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+            <div class="modal-title" id="confirmTitle">确认</div>
+            <div class="modal-body" id="confirmBody"></div>
+            <div class="modal-actions">
+                <button class="btn" id="confirmCancel">取消</button>
+                <button class="btn btn-danger" id="confirmOk">确认</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="settings.js"></script>
+    <script src="skills.js"></script>
+    <script src="detail.js"></script>
+    <script src="identity.js"></script>
     <script src="shell.js"></script>
 </body>
 </html>

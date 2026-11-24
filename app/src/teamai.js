@@ -1,0 +1,355 @@
+/* teamai 技能管理
+ *
+ * 为什么这里读文件、写操作却调 CLI：
+ *   读——直接扫目录和解析配置，毫秒级；调 CLI 要起 node 进程，一次几百毫秒，
+ *       列表页每次刷新都等不起。
+ *   写——必须调 CLI。teamai 的配置是 YAML，自己拼字符串容易写坏格式，
+ *       而且 CLI 还负责刷新它自己的状态记录。宁可慢一点也不能写坏别人的配置。
+ *
+ * 路径不硬编码：team repo 位置从 ~/.teamai/config.yaml 读，
+ * 各客户端的 skills 目录从 team-repo/teamai.yaml 的 toolPaths 读。
+ * 这样用户在 teamai 那边改了配置，App 跟着走，不需要改代码。
+ */
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { execFile } = require("node:child_process");
+
+const TEAMAI_HOME = path.join(os.homedir(), ".teamai");
+const CONFIG_FILE = path.join(TEAMAI_HOME, "config.yaml");
+const CLI_CMD = path.join(TEAMAI_HOME, "bin", "teamai.cmd");
+
+/** 读文本，失败返回空串（配置缺失是正常情况，不该抛） */
+function readSafe(file) {
+    try {
+        return fs.readFileSync(file, "utf8");
+    } catch (error) {
+        return "";
+    }
+}
+
+/** team repo 的本地路径：优先配置里的 repo.localPath */
+function repoPath() {
+    const text = readSafe(CONFIG_FILE);
+    const hit = /localPath:\s*(.+)/.exec(text);
+    if (hit) {
+        const value = hit[1].trim().replace(/^["']|["']$/g, "");
+        if (value) return value;
+    }
+    return path.join(TEAMAI_HOME, "team-repo");
+}
+
+/**
+ * 各客户端的 skills 目录。
+ *
+ * 从 teamai.yaml 的 toolPaths 读，只认 `name: { skills: 相对路径 }` 这种写法
+ * （记忆代理使用的就是这种单行格式）。读不到就退回内置默认表，
+ * 免得配置语法一变整个技能页就空掉。
+ */
+function skillTargets() {
+    const yaml = readSafe(path.join(repoPath(), "teamai.yaml"));
+    const targets = [];
+    const block = /^toolPaths:\s*\n([\s\S]*?)(?=^\S)/m.exec(yaml);
+    if (block) {
+        const line = /^[ \t]+([\w-]+):\s*\{\s*skills:\s*([^\s},]+)/gm;
+        let hit = line.exec(block[1]);
+        while (hit) {
+            targets.push({ tool: hit[1], dir: path.join(os.homedir(), hit[2].trim()) });
+            hit = line.exec(block[1]);
+        }
+    }
+    if (targets.length) return targets.map(probeDir);
+
+    // 兜底：teamai 内置表的 skills 路径
+    return [
+        ["claude", ".claude/skills"], ["codex", ".codex/skills"],
+        ["codebuddy", ".codebuddy/skills"], ["copilot", ".github/skills"],
+        ["qoder", ".qoder/skills"], ["trae-cn", ".trae-cn/skills"],
+        ["workbuddy", ".workbuddy/skills"], ["dsh", ".dsh/skills"],
+    ].map(([tool, rel]) => probeDir({ tool, dir: path.join(os.homedir(), rel) }));
+}
+
+/**
+ * 目录探测：teamai 对某些工具会在用户级路径前再套一层工具根
+ * （例如 copilot 实际落在 ~/.copilot/.github/skills，而不是 ~/.github/skills）。
+ * 配置里只能写一份，所以这里按已存在的目录纠正一次。
+ */
+const DIR_ALTERNATIVES = {
+    copilot: [".copilot/.github/skills", ".copilot/skills", ".github/skills"],
+    "trae-cn": [".trae-cn/skills", ".trae/skills"],
+};
+
+function probeDir(target) {
+    const alternatives = DIR_ALTERNATIVES[target.tool];
+    if (!alternatives) return target;
+    if (fs.existsSync(target.dir)) return target;
+    for (const rel of alternatives) {
+        const candidate = path.join(os.homedir(), rel);
+        if (fs.existsSync(candidate)) return { tool: target.tool, dir: candidate };
+    }
+    return target;
+}
+
+/** 当前被排除的 skill 名（teamai 的 excludedSkills） */
+function excludedNames() {
+    const text = readSafe(CONFIG_FILE);
+    const names = new Set();
+
+    // 块状：excludedSkills:\n  - a\n  - b
+    const block = /^excludedSkills:\s*\n((?:[ \t]+-[^\n]*\n?)*)/m.exec(text);
+    if (block) {
+        const item = /^[ \t]+-\s*(.+)$/gm;
+        let hit = item.exec(block[1]);
+        while (hit) {
+            names.add(hit[1].trim().replace(/^["']|["']$/g, ""));
+            hit = item.exec(block[1]);
+        }
+    }
+    // 行内：excludedSkills: [a, b]
+    const inline = /^excludedSkills:\s*\[([^\]]*)\]/m.exec(text);
+    if (inline) {
+        inline[1].split(",").map((s) => s.trim().replace(/^["']|["']$/g, ""))
+            .filter(Boolean).forEach((name) => names.add(name));
+    }
+    return names;
+}
+
+/** 扫一个 skill 目录：看有没有 SKILL.md、有多少文件 */
+function inspectSkillDir(dir) {
+    try {
+        const stat = fs.statSync(dir);
+        if (!stat.isDirectory()) return null;
+        const names = fs.readdirSync(dir);
+        return { hasSkillMd: names.includes("SKILL.md"), entries: names.length };
+    } catch (error) {
+        return null;
+    }
+}
+
+/** 从 SKILL.md 抽 name / description（只认 frontmatter 里的简单形式） */
+function parseFrontmatter(text) {
+    const out = {};
+    const hit = /^---\s*\n([\s\S]*?)\n---/.exec(text);
+    if (!hit) return out;
+    for (const line of hit[1].split("\n")) {
+        const kv = /^([\w-]+):\s*(.*)$/.exec(line.trim());
+        if (!kv) continue;
+        out[kv[1]] = kv[2].trim().replace(/^["']|["']$/g, "");
+    }
+    return out;
+}
+
+/** 技能全貌：团队有哪些、各自装到哪些客户端、哪些被排除 */
+function listSkills() {
+    const repo = repoPath();
+    const skillsDir = path.join(repo, "skills");
+    const excluded = excludedNames();
+    const targets = skillTargets();
+
+    let names = [];
+    try {
+        names = fs.readdirSync(skillsDir, { withFileTypes: true })
+            .filter((item) => item.isDirectory())
+            .map((item) => item.name)
+            .sort();
+    } catch (error) {
+        return { ok: false, error: `读不到团队技能目录：${skillsDir}`, skills: [], targets: [] };
+    }
+
+    const skills = names.map((name) => {
+        const dir = path.join(skillsDir, name);
+        const meta = parseFrontmatter(readSafe(path.join(dir, "SKILL.md")));
+        const installed = {};
+        for (const target of targets) {
+            const info = inspectSkillDir(path.join(target.dir, name));
+            if (info && info.hasSkillMd) installed[target.tool] = true;
+        }
+        return {
+            name,
+            title: meta.name || name,
+            description: meta.description || "",
+            excluded: excluded.has(name),
+            installed,
+            installedCount: Object.keys(installed).length,
+        };
+    });
+
+    return {
+        ok: true,
+        repo,
+        targets: targets.map((item) => ({ tool: item.tool, dir: item.dir })),
+        total: skills.length,
+        excludedCount: excluded.size,
+        skills,
+    };
+}
+
+/** 读某个 skill 的 SKILL.md 正文与文件清单 */
+function readSkill(name) {
+    const clean = String(name || "").replace(/[^\w.-]/g, "");
+    if (!clean) return { ok: false, error: "缺少技能名" };
+    const dir = path.join(repoPath(), "skills", clean);
+    const content = readSafe(path.join(dir, "SKILL.md"));
+    if (!content) return { ok: false, error: `找不到 ${clean} 的 SKILL.md` };
+
+    let files = [];
+    try {
+        files = fs.readdirSync(dir, { withFileTypes: true })
+            .map((item) => (item.isDirectory() ? `${item.name}/` : item.name))
+            .sort();
+    } catch (error) {
+        files = ["SKILL.md"];
+    }
+    return { ok: true, name: clean, content, files };
+}
+
+/**
+ * 从 teamai 自己生成的 teamai.cmd 里解析出 node 与入口脚本。
+ *
+ * 那是个自动生成的包装器，内容形如：
+ *   "C:\Program Files\nodejs\node.exe" "...\dist\index.js" %*
+ * 直接调 node 能省掉 cmd.exe 一跳（约 150~200ms），也避开
+ * execFile(shell: true) 的 DEP0190 参数未转义警告。
+ * 解析失败就返回 null，调用方退回走 .cmd。
+ */
+function cliInvocation() {
+    const text = readSafe(CLI_CMD);
+    const hit = /^\s*"([^"]+)"\s+"([^"]+)"\s*%\*/m.exec(text);
+    if (!hit) return null;
+    const [, nodeExe, script] = hit;
+    if (!fs.existsSync(nodeExe) || !fs.existsSync(script)) return null;
+    return { nodeExe, script };
+}
+
+/**
+ * 调 teamai CLI。写操作必须走它，避免自己拼 YAML 写坏配置。
+ *
+ * cwd 必须显式给用户主目录：teamai 的 exclude 命令会从 cwd 往上找项目配置
+ * （detectProjectConfig 里跑一串 git 命令）。
+ *   - 慢：App 从仓库目录启动时，每次开关都要多花 1~3 秒做 git 探测
+ *   - 错：所在目录一旦有 .teamai 项目配置，排除列表会写到项目作用域，
+ *         而不是用户全局，切换就静默失效
+ * 固定到主目录，团队仓库一般在别处，探测直接短路，作用域永远是全局。
+ */
+function runCli(args, timeoutMs = 120000) {
+    return new Promise((resolve) => {
+        if (!fs.existsSync(CLI_CMD)) {
+            resolve({ ok: false, error: `找不到 teamai 命令：${CLI_CMD}` });
+            return;
+        }
+
+        const invocation = cliInvocation();
+        // 走 .cmd 时是 shell 拼接：参数必须不含 shell 元字符，
+        // 技能名在入口处已按 [\w.-] 过滤过，这里再兜一次底。
+        const safeArgs = args.map((arg) => String(arg).replace(/[^\w.-]/g, ""));
+        const command = invocation ? invocation.nodeExe : CLI_CMD;
+        const argv = invocation ? [invocation.script, ...safeArgs] : safeArgs;
+        const options = {
+            shell: !invocation,
+            cwd: os.homedir(),
+            timeout: timeoutMs,
+            windowsHide: true,
+        };
+
+        execFile(command, argv, options, (error, stdout, stderr) => {
+            const output = `${stdout || ""}${stderr || ""}`.trim();
+            if (error) {
+                resolve({ ok: false, error: output || error.message });
+                return;
+            }
+            resolve({ ok: true, output });
+        });
+    });
+}
+
+/**
+ * 把单个 skill 在各客户端目录里装上或删掉。
+ *
+ * 为什么不调 teamai pull：
+ *   pull 会同步 302 docs + 132 learnings + 全部 skill，为动一个目录跑全量太重。
+ *   实测直接改目录，teamai 不校验、下次 pull 会自愈，所以只动目标目录就够。
+ *
+ * 为什么并行：
+ *   skill 动辄一百多个文件（anatomy 就是 173 个），串行拷 8 份要 5 秒左右，
+ *   用户会以为点了没反应。并行写 8 个互不相干的目录是安全的，能压到 1 秒级。
+ *
+ * 跳过符号链接：有些客户端把 skills 目录做成链接，删穿过去会伤到链接目标。
+ */
+async function syncSkillFiles(name, enabled) {
+    const source = path.join(repoPath(), "skills", name);
+
+    if (enabled && !fs.existsSync(source)) {
+        return { done: [], skipped: [], error: `团队仓库里没有 ${name}` };
+    }
+
+    const results = await Promise.all(skillTargets().map(async (target) => {
+        const dest = path.join(target.dir, name);
+        try {
+            if (enabled) {
+                if (fs.existsSync(dest)) return { tool: target.tool, done: false };
+                await fs.promises.mkdir(target.dir, { recursive: true });
+                await fs.promises.cp(source, dest, { recursive: true });
+                return { tool: target.tool, done: true };
+            }
+            if (!fs.existsSync(dest)) return { tool: target.tool, done: false };
+            if (fs.lstatSync(dest).isSymbolicLink()) return { tool: target.tool, done: false };
+            await fs.promises.rm(dest, { recursive: true, force: true });
+            return { tool: target.tool, done: true };
+        } catch (error) {
+            return { tool: target.tool, done: false };
+        }
+    }));
+
+    return {
+        done: results.filter((item) => item.done).map((item) => item.tool),
+        skipped: results.filter((item) => !item.done).map((item) => item.tool),
+    };
+}
+
+/**
+ * 载入 / 取消载入。
+ *
+ * 两件事一起做：
+ *   1. 改 teamai 的排除列表 —— 不加这一步，下次 pull 会把删掉的装回来
+ *   2. 立即动各客户端目录 —— 让操作当当场生效，不用跑全量 pull
+ */
+async function setSkillEnabled(name, enabled) {
+    const clean = String(name || "").replace(/[^\w.-]/g, "");
+    if (!clean) return { ok: false, error: "缺少技能名" };
+
+    const args = enabled
+        ? ["skill", "exclude", "remove", clean]
+        : ["skill", "exclude", "add", clean];
+    const result = await runCli(args, 60000);
+    // 配置没改成就不动文件：两份状态必须一致，否则下次 pull 会把删掉的装回来
+    if (!result.ok) return result;
+
+    const sync = await syncSkillFiles(clean, enabled);
+    return { ...result, synced: sync.done, skipped: sync.skipped, syncError: sync.error };
+}
+
+/** 让排除列表真正生效（teamai pull 会按它重新分发） */
+async function applyToClients() {
+    return runCli(["pull"], 600000);
+}
+
+/**
+ * 注册 IPC。放在这里而不是 main.js：main.js 已经接近行数上限，
+ * 而且这些 handler 只跟 teamai 有关，内聚在本模块更合理。
+ */
+function registerIpc(ipcMain) {
+    ipcMain.handle("ov:skills:list", () => listSkills());
+    ipcMain.handle("ov:skills:read", (_event, payload) =>
+        readSkill(String((payload && payload.name) || "")));
+    ipcMain.handle("ov:skills:setEnabled", async (_event, payload) => {
+        const name = String((payload && payload.name) || "");
+        const enabled = Boolean(payload && payload.enabled);
+        return setSkillEnabled(name, enabled);
+    });
+    ipcMain.handle("ov:skills:apply", () => applyToClients());
+}
+
+module.exports = {
+    listSkills, readSkill, setSkillEnabled, applyToClients, runCli, registerIpc,
+};

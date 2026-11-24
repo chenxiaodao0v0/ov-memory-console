@@ -88,7 +88,7 @@ test("已有配置：只改目标，其它段落与注释逐字节保留", () =>
     // 注释与其它段落保留
     assert.match(text, /# 这行注释必须保留/);
     assert.match(text, /\[mcp_servers\.epaasctl\]/);
-    assert.match(text, /\[projects\.'d:\\\\\\\\work\\\\\\\\demo'\]/);
+    assert.ok(text.includes("[projects.'d:\\\\work\\\\demo']"), "项目段落必须原样保留");
     cleanup(box);
 });
 
@@ -157,6 +157,18 @@ test("还原时用户应用后新增的段落保留", () => {
     const text = fs.readFileSync(box.config, "utf8");
     assert.match(text, /\[user_added_after\]/, "用户后来加的段落必须保留");
     assert.match(text, /^model_provider = "custom"$/m);
+    cleanup(box);
+});
+
+test("没有回填记录时：整文件回到最开始那份快照", () => {
+    const box = sandbox();
+    write(box, SAMPLE);
+    codex.apply(DESIRED, box.baseDir);
+    fs.rmSync(path.join(box.baseDir, "state"), { recursive: true, force: true });
+
+    const result = codex.rollback(box.baseDir);
+    assert.equal(result.mode, "snapshot", "没记录就整文件回快照");
+    assert.equal(fs.readFileSync(box.config, "utf8"), SAMPLE);
     cleanup(box);
 });
 

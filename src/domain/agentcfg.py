@@ -32,6 +32,10 @@ SUPPORTED_CLIENTS: tuple[dict[str, str], ...] = (
      "hint": "下一次请求即生效。注意 DSH 会覆写配置，工具需要定期回写"},
     {"id": "codex", "name": "Codex", "restart": "required",
      "hint": "必须重启 Codex 才会读到新配置"},
+    # WorkBuddy 走 MCP（写 mcp.json），不写模型配置：它的自定义模型不支持
+    # 自定义请求头，而网关 passthrough 必须带上游钥匙，所以只能用 MCP 接记忆。
+    {"id": "workbuddy", "name": "WorkBuddy", "restart": "required",
+     "hint": "改完需要重开 WorkBuddy；首次还要在它的 MCP 设置里点一下信任"},
 )
 
 # 各客户端该用哪些模型。**这是团队策略，由控制台决定，App 只负责写进去。**
@@ -53,6 +57,9 @@ DEFAULT_CLIENT_MODELS: dict[str, dict[str, str]] = {
     "codex": {
         "default": "deepseek-v4.1-flash-1017",
     },
+    # DSH 的模型是"列表"（选择器里能选哪些），默认留空表示"不动用户现有的列表"。
+    # 空字典很重要：写了 models 就会整块替换，可能把同事自己挑的 68 个模型冲掉。
+    "dsh": {},
 }
 
 IDENTITY_PERSONAL = "personal"
@@ -71,11 +78,16 @@ CREATE TABLE IF NOT EXISTS agent_members (
     active_identity TEXT NOT NULL DEFAULT 'personal',
     config_version  INTEGER NOT NULL DEFAULT 1,
     apply_token     TEXT NOT NULL DEFAULT '',
+    -- 这个人给各客户端挑的模型（JSON）。空串=用默认值。
+    -- 例：{"claude-code": {"default": "x", "sonnet": "y"}, "dsh": {"models": ["a","b"]}}
+    client_models   TEXT NOT NULL DEFAULT '',
     updated_at      TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS agent_clients (
     user_id        TEXT NOT NULL,
     client_id      TEXT NOT NULL,
+    -- 接管开关：1=正在代理（配置已写入），0=未接管
+    enabled        INTEGER NOT NULL DEFAULT 0,
     state          TEXT NOT NULL DEFAULT 'unconfigured',
     client_version TEXT NOT NULL DEFAULT '',
     platform       TEXT NOT NULL DEFAULT '',
@@ -105,6 +117,13 @@ class AgentStore:
     def _ensure(self) -> None:
         with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
             conn.executescript(SCHEMA)
+            # 老库升级：CREATE TABLE IF NOT EXISTS 不会给已有表加列，这里补
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(agent_members)")}
+            if "client_models" not in columns:
+                conn.execute("ALTER TABLE agent_members ADD COLUMN client_models TEXT NOT NULL DEFAULT ''")
+            client_columns = {row[1] for row in conn.execute("PRAGMA table_info(agent_clients)")}
+            if "enabled" not in client_columns:
+                conn.execute("ALTER TABLE agent_clients ADD COLUMN enabled INTEGER NOT NULL DEFAULT 0")
 
     # ---- agent_members ----
 
@@ -145,6 +164,22 @@ class AgentStore:
         current = self.ensure_member(user_id)
         fields["config_version"] = int(current.get("config_version") or 1) + 1
         return self.update_member(user_id, **fields)
+
+    def read_client_models(self, user_id: str) -> dict[str, Any]:
+        """这个人给各客户端挑过的模型；没挑过返回空字典。"""
+        row = self.member(user_id) or {}
+        raw = str(row.get("client_models") or "").strip()
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+
+    def write_client_models(self, user_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        self.ensure_member(user_id)
+        return self.update_member(user_id, client_models=json.dumps(payload, ensure_ascii=False))
 
     def member_by_token(self, token: str) -> dict[str, Any] | None:
         if not token:
@@ -187,6 +222,20 @@ class AgentStore:
                 (user_id, client_id, str(fields.get("state") or STATE_UNCONFIGURED),
                  str(fields.get("client_version") or ""), str(fields.get("platform") or ""),
                  str(fields.get("detail") or ""), fields["reported_at"]))
+
+    def set_client_enabled(self, user_id: str, client_id: str, enabled: bool) -> None:
+        """记下某个客户端是否正在被接管（开关状态）。"""
+        self.ensure_member(user_id)
+        with sqlite_connect(self.path, row_factory=sqlite3.Row) as conn:
+            conn.execute(
+                "INSERT INTO agent_clients (user_id, client_id, enabled, state, reported_at) "
+                "VALUES (?, ?, ?, 'unconfigured', ?) "
+                "ON CONFLICT(user_id, client_id) DO UPDATE SET enabled = excluded.enabled",
+                (user_id, client_id, 1 if enabled else 0, utc_now()))
+
+    def client_enabled(self, user_id: str, client_id: str) -> bool:
+        row = next((item for item in self.clients(user_id) if item["client_id"] == client_id), None)
+        return bool(row and row.get("enabled"))
 
     # ---- agent_events ----
 
@@ -244,6 +293,28 @@ class AgentService:
             })
         return options
 
+    def team_keys(self, user_id: str) -> list[dict[str, Any]]:
+        """这个人所在团队的网关钥匙（控制台代管，可下发给 App 本地管理）。
+
+        只给"他确实是成员"的团队，且只在团队真的配了钥匙时给值——
+        App 拿到后存在本机凭据里，切换归属时自己换用哪一把。
+        """
+        rows: list[dict[str, Any]] = []
+        for item in self.identity_options(user_id):
+            team_id = item.get("team_id")
+            if not team_id:
+                continue
+            team = self.client.team_service.store.get(team_id)
+            key = str(getattr(team, "gateway_key", "") or "") if team else ""
+            rows.append({
+                "team_id": team_id,
+                "identity": item["identity"],
+                "label": item["label"],
+                "key": key,
+                "key_available": bool(key),
+            })
+        return rows
+
     def profile(self, user_id: str) -> dict[str, Any]:
         member = self.store.ensure_member(user_id)
         clients = {row["client_id"]: row for row in self.store.clients(user_id)}
@@ -255,6 +326,7 @@ class AgentService:
                 "name": spec["name"],
                 "hint": spec["hint"],
                 "restart": spec["restart"],
+                "enabled": bool(row.get("enabled")),
                 "state": row.get("state") or STATE_UNCONFIGURED,
                 "client_version": row.get("client_version") or "",
                 "platform": row.get("platform") or "",
@@ -308,6 +380,93 @@ class AgentService:
         self.store.event(user_id, "issue_token", result="ok")
         return token
 
+    def bind(self, gateway_key: str) -> dict[str, Any]:
+        """用网关钥匙认人：这把钥匙是谁的，就返回谁的身份与团队。
+
+        钥匙本身不落库——认完人就丢掉，控制台只留它对应的 user_id。
+        这是 App 首次启动唯一的入口，不依赖控制台登录态。
+        """
+        key = str(gateway_key or "").strip()
+        if not key.startswith("ovgw_"):
+            raise OVError(400, "这不像一把网关钥匙（应以 ovgw_ 开头）")
+        user_id = self.user_of_gateway_key(key)
+        if not user_id:
+            raise OVError(401, "这把钥匙没有对应的成员")
+        try:
+            self.client.gateway_models(key)          # 真能用才算数
+        except Exception as exc:                     # noqa: BLE001
+            raise OVError(401, "这把钥匙连不上网关，请确认它没有失效") from exc
+
+        member = self.store.ensure_member(user_id)
+        token = str(member.get("apply_token") or "") or self.issue_token(user_id)
+        profile = self.profile(user_id)
+        self.store.event(user_id, "bind", result="ok")
+        return {
+            "user_id": user_id,
+            "apply_token": token,
+            "gateway_url": profile["gateway_url"],
+            "active_identity": profile["active_identity"],
+            "active_label": profile["active_label"],
+            "identity_options": profile["identity_options"],
+            "config_version": profile["config_version"],
+            "teams": [item for item in profile["identity_options"] if item.get("team_id")],
+        }
+
+    def ov_user_key(self, user_id: str) -> dict[str, Any]:
+        """这个人的 OpenViking 用户钥匙（给 WorkBuddy 的 MCP 用）。
+
+        注意 MCP 端点和网关端点是两套凭证：
+          - 网关 /gateway/v1/*  认 `ovgw_` 网关钥匙
+          - MCP   /mcp          认 OpenViking 用户钥匙（形如 ZGVtbw.YWxpY2U...，点分 base64）
+
+        关键：**要按当前记忆归属返回**。
+        切到团队时，MCP 记忆必须落进团队空间，所以要给团队的记忆用户（TeamRD）的钥匙；
+        给本人的那把会让记忆继续写进个人空间——实测过，这是真会发生的错。
+
+        令牌只对应一个人，所以只会给出他自己的（或他所在团队的）钥匙。
+        """
+        member = self.store.ensure_member(user_id)
+        active = str(member.get("active_identity") or IDENTITY_PERSONAL)
+        target = user_id                      # 默认个人：用自己的
+        label = "个人"
+        if active.startswith(IDENTITY_TEAM_PREFIX):
+            team_id = active[len(IDENTITY_TEAM_PREFIX):]
+            team = self.client.team_service.store.get(team_id)
+            memory_user = str(getattr(team, "memory_user", "") or "")
+            if memory_user:
+                target = memory_user
+                label = team.name if team else memory_user
+        try:
+            key = self.client.user_key(target)
+        except Exception as exc:                              # noqa: BLE001
+            raise OVError(404, f"拿不到 {target} 的 OpenViking 用户钥匙：{exc}") from exc
+        if not key:
+            raise OVError(404, f"{target} 没有可用的 OpenViking 用户钥匙")
+        return {
+            "user_id": user_id,
+            "memory_user": target,
+            "identity": active,
+            "identity_label": label,
+            "key": key,
+            "key_masked": key[:10] + "…" + key[-4:],
+        }
+
+    def user_of_gateway_key(self, key: str) -> str:
+        """网关钥匙 → user_id：用管理员钥匙查网关 key 目录，按前缀匹配。
+
+        网关侧存的前缀是 12 位（如 ovgw_z1sO7kU），用 startswith 匹配，
+        这样以后前缀长度变了也不会失配。
+        """
+        text = str(key or "").strip()
+        if len(text) < 12:
+            return ""
+        admin_key, _ = self.client.admin_key()
+        for entry in self.client.gateway_keys(admin_key):
+            prefix = str(entry.get("prefix") or "")
+            if prefix and text.startswith(prefix):
+                return str(entry.get("user_id") or "")
+        return ""
+
     def bundle(self, user_id: str) -> dict[str, Any]:
         """工具要的完整期望态。个人归属时不带钥匙（控制台没有）。"""
         self.store.ensure_member(user_id)
@@ -322,40 +481,107 @@ class AgentService:
             "gateway_url": profile["gateway_url"],
             "identity": active,
             "identity_label": profile["active_label"],
+            # App 用它显示"所属团队"和可切换的记忆归属
+            "identity_options": profile["identity_options"],
             "identity_key": identity_key,
             "identity_key_source": "console" if identity_key else "local",
             "config_version": profile["config_version"],
-            "clients": [dict(item) for item in SUPPORTED_CLIENTS],
+            "clients": [
+                dict(item) | {"enabled": bool(
+                    next((row for row in profile["clients"] if row["id"] == item["id"]), {}).get("enabled"))}
+                for item in SUPPORTED_CLIENTS
+            ],
             "models": self.gateway_models(),
-            # 每个客户端该写哪些模型。客户端不认识"团队模型策略"，只照抄。
-            "client_models": self.client_models(),
+            # 每个客户端该写哪些模型：默认值 + 这个人自己挑的。
+            "client_models": self.client_models(user_id),
         }
 
-    def client_models(self) -> dict[str, dict[str, str]]:
+    def client_models(self, user_id: str = "") -> dict[str, Any]:
         """下发给各客户端的模型映射。
 
-        优先级：config.json 的 `agent_models`（管理员可改）> 代码里的默认值。
-        只下发网关确实提供的模型，避免"写进去却调不通"。
+        优先级（后者覆盖前者）：
+          1. 代码里的 DEFAULT_CLIENT_MODELS
+          2. config.json 的 `agent_models`（管理员统一改）
+          3. 这个人自己在「供应商详情」里挑的（存在 agent_members.client_models）
+
+        值的形状按客户端自己的配置来：Claude Code / Codex 是具名槽位（字符串），
+        DSH 是 models 列表（数组）。`_missing` 标出网关没有的模型。
         """
         overrides = getattr(self.client.config, "agent_models", None) or {}
+        personal = self.store.read_client_models(user_id) if user_id else {}
         available = set(self.gateway_models())
-        result: dict[str, dict[str, str]] = {}
+        result: dict[str, Any] = {}
+
         for client_id, mapping in DEFAULT_CLIENT_MODELS.items():
-            chosen = dict(mapping)
-            for slot, model in (overrides.get(client_id) or {}).items():
-                if model:
-                    chosen[str(slot)] = str(model)
+            chosen: dict[str, Any] = dict(mapping)
+            for layer in (overrides.get(client_id) or {}, personal.get(client_id) or {}):
+                if not isinstance(layer, dict):
+                    continue
+                for slot, model in layer.items():
+                    if isinstance(model, list):
+                        cleaned = [str(m).strip() for m in model if str(m).strip()]
+                        if cleaned:
+                            chosen[str(slot)] = cleaned
+                    elif str(model or "").strip():
+                        chosen[str(slot)] = str(model).strip()
             if available:
-                # 网关列出了模型就做一次过滤：对不上的保留原值但标记出来，
-                # 让页面能提示"这个模型网关没有"，而不是静默失败。
-                result[client_id] = {
-                    slot: model for slot, model in chosen.items()
-                }
-                result[client_id]["_missing"] = ",".join(
-                    sorted({m for m in chosen.values() if m not in available}))
-            else:
-                result[client_id] = chosen
+                flat: list[str] = []
+                for value in chosen.values():
+                    flat.extend(value if isinstance(value, list) else [value])
+                chosen["_missing"] = ",".join(sorted({m for m in flat if m not in available}))
+            result[client_id] = chosen
         return result
+
+    @staticmethod
+    def _supported_ids() -> set[str]:
+        """受支持的客户端 id。
+
+        注意不能用 DEFAULT_CLIENT_MODELS 判断：WorkBuddy 走 MCP、没有模型配置，
+        但它照样是受支持的客户端，开关必须能切。
+        """
+        return {spec["id"] for spec in SUPPORTED_CLIENTS}
+
+    def set_client_enabled(self, user_id: str, client_id: str, enabled: bool) -> dict[str, Any]:
+        """切换某个客户端的接管开关。
+
+        控制台只记状态；真正的配置写入/还原由成员机器上的 App 执行。
+        开=App 下一轮会把配置写进去；关=App 会还原成接管前的样子。
+        """
+        if client_id not in self._supported_ids():
+            raise OVError(400, f"不支持的客户端：{client_id}")
+        self.store.set_client_enabled(user_id, client_id, enabled)
+        self.store.bump_version(user_id)
+        self.store.event(user_id, "set_client_enabled", target=client_id,
+                         result="on" if enabled else "off")
+        return {"client_id": client_id, "enabled": bool(enabled),
+                "config_version": (self.store.member(user_id) or {}).get("config_version", 0)}
+
+    def set_client_models(self, user_id: str, client_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """保存某人为某个客户端挑的模型。只接受网关确实提供的模型名。"""
+        if client_id not in self._supported_ids():
+            raise OVError(400, f"不支持的客户端：{client_id}")
+        if not isinstance(payload, dict):
+            raise OVError(400, "模型配置必须是对象")
+
+        available = set(self.gateway_models())
+        cleaned: dict[str, Any] = {}
+        for slot, value in payload.items():
+            if isinstance(value, list):
+                names = [str(item).strip() for item in value if str(item).strip()]
+            else:
+                names = [str(value).strip()] if str(value or "").strip() else []
+            for name in names:
+                if available and name not in available:
+                    raise OVError(400, f"网关没有这个模型：{name}")
+            cleaned[str(slot)] = names if isinstance(value, list) else (names[0] if names else "")
+
+        current = self.store.read_client_models(user_id)
+        current[client_id] = cleaned
+        self.store.write_client_models(user_id, current)
+        self.store.bump_version(user_id)
+        self.store.event(user_id, "set_client_models", target=client_id, result="ok")
+        return {"client_id": client_id, "models": cleaned,
+                "config_version": (self.store.member(user_id) or {}).get("config_version", 0)}
     def gateway_models(self) -> list[str]:
         """网关当前提供的模型名，供页面和工具展示；取不到就返回空表。
 

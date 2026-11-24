@@ -23,6 +23,7 @@ from typing import Any
 from src.core.sqliteutil import connect as sqlite_connect
 from src.core.ovclient import OVClient, OVError, load_config
 from src.paths import DATA
+from src.views.tenantviews import init_tenant_scheduler
 from src.views.api_routes import (BASE_DIR, HTTP_BAD_GATEWAY, HTTP_BAD_REQUEST, HTTP_NOT_FOUND,
                         HTTP_OK, HTTP_SERVER_ERROR, HTTP_UNAUTHORIZED, ROUTES,
                         STATIC_TYPES, WEB_DIR, read_version)
@@ -42,7 +43,9 @@ TOKEN_FREE_PATHS = frozenset({"/api/health", "/api/team/join", "/api/team/leave"
                               # 记忆代理：小工具在成员机器上跑，手里只有「下发令牌」，
                               # 拿不到也不该拿到控制台 token。这两条用 apply_token 自行鉴权，
                               # 且只回/只写令牌对应那一个人的数据。
-                              "/api/agent/bundle", "/api/agent/report"})
+                              "/api/agent/bind", "/api/agent/bundle", "/api/agent/report",
+        "/api/agent/identity", "/api/agent/teamkeys", "/api/agent/ovkey",
+                              "/api/agent/models", "/api/agent/enabled"})
 
 class ConsoleServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -289,6 +292,7 @@ def main() -> None:
     client.team_sync_service = team_sync
     start_reconciler(client)
     start_scheduler(team_sync, config.team_sync_interval_seconds)
+    init_tenant_scheduler(client)  # 租户记忆定时归集（默认关闭）
 
     server = ConsoleServer((config.http_host, config.http_port), client)
     url = f"http://{config.http_host}:{config.http_port}/"

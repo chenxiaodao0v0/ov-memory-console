@@ -17,8 +17,37 @@ const path = require("node:path");
 const fs = require("node:fs");
 const http = require("node:http");
 const { createStore, maskKey } = require("./store");
+const gatewaykeys = require("./gatewaykeys");
+const ovkey = require("./ovkey");
+const desired = require("./desired");
+const { createFloatball, registerBallIpc } = require("./floatball");
 const claudeCode = require("./clients/claude-code");
+const codexClient = require("./clients/codex");
+
+// 已支持的客户端。加 DSH 时这里加一行就行，其余逻辑通用。
+const dshClient = require("./clients/dsh");
+
+const workbuddyClient = require("./clients/workbuddy");
+
+const CLIENTS = [claudeCode, codexClient, dshClient, workbuddyClient];
+
+
+function clientModule(id) {
+    return CLIENTS.find((item) => item.id === id) || null;
+}
 const https = require("node:https");
+
+/* 内置控制台地址：先指向本机（方便自己测），以后换成公司地址只改这一行。
+ * 需要临时指向别处时设环境变量 OV_AGENT_CONSOLE_URL 覆盖，不用改代码。 */
+const BUILTIN_CONSOLE_URL = (process.env.OV_AGENT_CONSOLE_URL || "http://127.0.0.1:8765")
+    .replace(/\/+$/, "");
+
+/* 两种导航布局各自的最小窗口尺寸。
+ * 侧边栏要占 212px，再给内容留够宽度，否则供应商行会被挤扁。 */
+const MIN_WINDOW = {
+    topbar: { width: 420, height: 520 },
+    sidebar: { width: 880, height: 560 },
+};
 
 const POLL_MS = 30 * 1000;
 const REQUEST_TIMEOUT_MS = 15000;
@@ -27,6 +56,7 @@ let store = null;
 let tray = null;
 let win = null;
 let pollTimer = null;
+let ovKeyTried = false;
 let lastState = { connected: false, text: "未配置", version: 0, detail: "" };
 
 /* ---------- 配置持久化 ---------- */
@@ -35,27 +65,16 @@ function configPath() {
     return path.join(app.getPath("userData"), "config.json");
 }
 
+/** 配置读写统一走 store（只有一份实现，悬浮球的偏好也在这里）。 */
 function readConfig() {
-    try {
-        const raw = fs.readFileSync(configPath(), "utf8");
-        const parsed = JSON.parse(raw);
-        return {
-            consoleUrl: String(parsed.consoleUrl || ""),
-            applyToken: String(parsed.applyToken || ""),
-        };
-    } catch (error) {
-        return { consoleUrl: "", applyToken: "" };
-    }
+    const config = store.readConfig();
+    // 地址是内置的：老配置里即使空着，也回退到内置地址
+    if (!config.consoleUrl) config.consoleUrl = BUILTIN_CONSOLE_URL;
+    return config;
 }
 
 function writeConfig(payload) {
-    const next = {
-        consoleUrl: String(payload.consoleUrl || "").trim().replace(/\/+$/, ""),
-        applyToken: String(payload.applyToken || "").trim(),
-    };
-    fs.mkdirSync(path.dirname(configPath()), { recursive: true });
-    fs.writeFileSync(configPath(), JSON.stringify(next, null, 2), { encoding: "utf8", mode: 0o600 });
-    return next;
+    return store.writeConfig(payload || {});
 }
 
 /* ---------- 访问控制台 ---------- */
@@ -92,6 +111,36 @@ function requestJson(baseUrl, apiPath) {
     });
 }
 
+/* ---------- 团队钥匙与校验 ---------- */
+
+/** 从控制台把"本人所在团队的网关钥匙"拉到本机存起来（App 本地代管）。 */
+async function syncTeamKeys() {
+    const config = readConfig();
+    if (!config.applyToken) return { ok: false, error: "还没绑定身份" };
+    const base = (config.consoleUrl || BUILTIN_CONSOLE_URL).replace(/\/+$/, "");
+    const result = await postJson(`${base}/api/agent/teamkeys`, { token: config.applyToken });
+    if (!result.ok) {
+        return { ok: false, error: (result.body && result.body.error) || result.error || "拉取团队钥匙失败" };
+    }
+    const teams = (result.body && result.body.teams) || [];
+    const saved = store.writeTeamKeys(teams);
+    return { ok: true, teamCount: saved.teamCount, teams };
+}
+
+/** 切换前校验：目标钥匙能不能连上、认不认我们要写的模型。 */
+function checkModelsForIdentity(identity) {
+    const config = readConfig();
+    return gatewaykeys.checkIdentityModels({
+        identity,
+        keyFor: (name) => store.keyForIdentity(name),
+        clients: lastState.clients || [],
+        bundle: lastState.bundle,
+        gatewayUrl: lastState.bundle && lastState.bundle.gateway_url,
+        consoleUrl: config.consoleUrl || BUILTIN_CONSOLE_URL,
+    });
+}
+
+
 /* ---------- 托盘与窗口 ---------- */
 
 function iconPath(name) {
@@ -113,6 +162,11 @@ function applyState(next) {
     if (win && !win.isDestroyed()) {
         win.webContents.send("ov:state", lastState);
     }
+    // 悬浮球与面板跟着状态走（不重启、不重建）
+    if (ball) {
+        syncFloatVisibility();
+        ball.pushData();
+    }
 }
 
 function showWindow() {
@@ -128,6 +182,9 @@ function createWindow() {
     win = new BrowserWindow({
         width: 460,
         height: 620,
+        // 顶栏布局允许窄窗；切到侧边栏布局时会把最小宽度抬高（见 ov:window:layout）
+        minWidth: MIN_WINDOW.topbar.width,
+        minHeight: MIN_WINDOW.topbar.height,
         show: false,
         resizable: true,
         title: "记忆代理",
@@ -172,6 +229,11 @@ function createTray() {
 
 async function poll() {
     const config = readConfig();
+    // WorkBuddy 的 MCP 需要 OV 用户钥匙；本地缺就先补一次（失败不阻塞主流程）
+    if (config.applyToken && !store.readCredentials().ovUserKey && !ovKeyTried) {
+        ovKeyTried = true;
+        syncOvUserKey().catch(() => { /* 下次再说 */ });
+    }
     if (!config.consoleUrl || !config.applyToken) {
         applyState({ connected: false, text: "未配置", version: 0, detail: "" });
         return;
@@ -192,70 +254,264 @@ async function poll() {
         bundle,
         clients: inspectClients(bundle),
     });
+    adoptLegacyClients(lastState.clients);
 }
 
-/* ---------- 期望态 -> 本机目标配置 ---------- */
+/**
+ * 切换记忆归属（主窗口与悬浮球共用同一套校验）。
+ *
+ * 顺序：同步团队钥匙 → 校验目标钥匙能否连网关、认不认要写的模型 → 改控制台 → 重写已开启客户端。
+ * 任何一步不通过都不动本机文件。
+ */
+async function applyIdentitySwitch(identity, options) {
+    const ensureAll = Boolean(options && options.ensureAll);
+    const config = readConfig();
+    if (!config.applyToken) return { ok: false, error: "还没绑定身份" };
 
-/** 把控制台下发的期望状态，翻译成 Claude Code 需要的三个值。
- *  身份钥匙：团队归属时控制台会给；个人归属时控制台没有，用本机存的那把。 */
-function buildDesired(bundle) {
-    if (!bundle || !bundle.gateway_url) return null;
-    const creds = store.readCredentials();
-    const authToken = String(bundle.identity_key || "") || creds.personalGatewayKey;
-    // 模型映射由控制台下发（团队策略），App 不自己发明模型名
-    const mapping = (bundle.client_models || {})["claude-code"] || {};
-    const models = {};
-    for (const slot of ["default", "sonnet", "opus", "haiku"]) {
-        const value = String(mapping[slot] || "").trim();
-        if (value) models[slot] = value;
+    // 团队钥匙统一由 App 本地代管：切之前先跟控制台对齐一次
+    await syncTeamKeys();
+    await poll();
+
+    // 钥匙能不能连上、认不认我们要写的模型——不通过就不动任何东西
+    const check = await checkModelsForIdentity(identity);
+    if (!check.ok) return { ok: false, error: check.error };
+    if (check.conflicts.length) {
+        return {
+            ok: false,
+            error: "这把身份钥匙不允许调用以下模型，切换会让客户端报错："
+                + check.conflicts
+                    .map((item) => `${item.name}（${item.missing.join("、")}）`)
+                    .join("；")
+                + "。请先在这些客户端的详情页改选它支持的模型。",
+            conflicts: check.conflicts,
+        };
     }
+
+    const base = (config.consoleUrl || BUILTIN_CONSOLE_URL).replace(/\/+$/, "");
+    const saved = await postJson(`${base}/api/agent/identity`, {
+        token: config.applyToken, identity,
+    });
+    const body = saved.body || {};
+    if (!saved.ok) {
+        return { ok: false, error: body.error || saved.error || `控制台返回 ${saved.status}` };
+    }
+    await poll();
+
+    // OV 用户钥匙是按归属给的（团队归属给团队记忆用户的钥匙），先刷新再重写客户端，
+    // 否则 WorkBuddy 的 MCP 会继续用个人钥匙把记忆写进个人空间
+    await syncOvUserKey();
+    await poll();
+
+    // 悬浮球的特权：先把还没接管的客户端一起接管，再统一改写成新身份
+    const enabled = ensureAll
+        ? await desired.enableAllClients({
+            store, clients: lastState.clients || [], consoleUrl: config.consoleUrl || BUILTIN_CONSOLE_URL,
+            postJson,
+        })
+        : [];
+    const applied = reapplyEnabledClients();
+    await poll();
+    return { ok: true, identity, config_version: body.config_version ?? null, applied, enabled };
+}
+
+/* ---------- 桌面悬浮球 ---------- */
+
+let ball = null;
+
+/** 悬浮球与面板要的数据：当前是谁、能切到哪。 */
+function ballData() {
+    const bundle = lastState.bundle || null;
+    const options = (bundle && bundle.identity_options) || [];
+    const creds = store.readCredentials();
     return {
-        baseUrl: String(bundle.gateway_url),
-        authToken,
-        upstreamKey: creds.vendorKey,
-        models,
-        missing: [
-            authToken ? "" : "个人身份钥匙 ovgw_（控制台不持有，需要你本机填一次）",
-            creds.vendorKey ? "" : "厂商钥匙 sk-",
-        ].filter(Boolean),
+        connected: Boolean(lastState.connected),
+        userId: (bundle && bundle.user_id) || "",
+        active: (bundle && bundle.identity) || "personal",
+        activeLabel: (bundle && (bundle.active_label || bundle.identity_label)) || "个人",
+        teams: options.filter((item) => item.team_id).length,
+        isTeam: String((bundle && bundle.identity) || "").startsWith("team:"),
+        clients: (lastState.clients || []).length,
+        options: options.map((item) => ({
+            identity: item.identity,
+            label: item.label,
+            team_id: item.team_id || "",
+            key_available: Boolean(item.team_id
+                ? (creds.teamKeys[item.team_id] || item.key_available)
+                : true),
+        })),
     };
 }
 
-/** 只看不改：本机各客户端现在是什么状态。 */
-function inspectClients(bundle) {
-    const desired = buildDesired(bundle);
-    const rows = [];
-    if (!desired) {
-        rows.push({ id: "claude-code", name: "Claude Code", state: "unconfigured",
-                    detail: "还没连上控制台" });
-        return rows;
-    }
-    try {
-        if (!claudeCode.detectInstalled()) {
-            rows.push({ id: "claude-code", name: "Claude Code", state: "unconfigured",
-                        detail: "这台电脑上没找到 Claude Code 的配置目录" });
-            return rows;
-        }
-        const info = claudeCode.inspect(desired);
-        if (!info.ok) {
-            rows.push({ id: "claude-code", name: "Claude Code", state: "error", detail: info.error });
-        } else if (desired.missing.length) {
-            rows.push({ id: "claude-code", name: "Claude Code", state: "unconfigured",
-                        detail: "缺：" + desired.missing.join("、") });
-        } else if (info.matches) {
-            rows.push({ id: "claude-code", name: "Claude Code", state: "configured",
-                        detail: "已按控制台配置", file: info.file });
-        } else {
-            rows.push({ id: "claude-code", name: "Claude Code", state: "drift",
-                        detail: `有 ${info.changes.length} 处需要更新`, file: info.file,
-                        changes: info.changes });
-        }
-    } catch (error) {
-        rows.push({ id: "claude-code", name: "Claude Code", state: "error", detail: error.message });
-    }
-    return rows;
+/** 绑定过身份才显示悬浮球；没绑定时它是一个没有意义的球。 */
+function syncFloatVisibility() {
+    if (!ball) return;
+    const config = readConfig();
+    const shouldShow = Boolean(config.applyToken && config.floatVisible);
+    if (shouldShow && !ball.isVisible()) ball.show();
+    if (!shouldShow && ball.isVisible()) ball.hide();
 }
 
+/** 拉 OV 用户钥匙（WorkBuddy 的 MCP 用，实现见 ovkey.js）。 */
+function syncOvUserKey() {
+    return ovkey.syncOvUserKey({
+        readConfig, postJson, store, maskKey, builtinConsoleUrl: BUILTIN_CONSOLE_URL,
+    });
+}
+
+/* ---------- 期望态（实现在 desired.js） ---------- */
+
+function buildDesired(clientId, bundle) {
+    return desired.buildDesired(store, clientId, bundle,
+        { ovUserKey: store.readCredentials().ovUserKey });
+}
+
+function reapplyEnabledClients() {
+    return desired.reapplyEnabledClients({
+        store, clientModule, lastState, userDataDir: () => app.getPath("userData"),
+    });
+}
+
+function inspectClients(bundle) {
+    return desired.inspectClients({
+        store, clients: CLIENTS, bundle,
+        options: { ovUserKey: store.readCredentials().ovUserKey },
+    });
+}
+
+/* ---------- 上游模型探测 ---------- */
+
+/**
+ * 问网关「你支持哪些模型」，再逐个客户端核对「你配的模型在不在这张表里」。
+ *
+ * 为什么要做：模型名写错了在客户端只表现为"连不上"或"模型不存在"，
+ * 报错现场在同事机器上极难排查。这里主动查一次，把问题提前暴露。
+ *
+ * 用哪把钥匙：优先控制台下发的身份钥匙（团队归属时），否则用本机存的个人钥匙。
+ * 网关 /v1/models 只认 ovgw_ 这种网关钥匙（OV 的 root/user key 都会 401，实测）。
+ */
+/**
+ * 一次性迁移：老版本没有"开关"这个概念，配置写过但 enabled 还是 0。
+ * 启动时若发现"配置已经符合期望"但开关是关的，就在控制台补认领，
+ * 避免界面显示"未接管"而实际配置已经写了。
+ */
+let adoptedLegacy = false;
+async function adoptLegacyClients(clients) {
+    if (adoptedLegacy) return;
+    adoptedLegacy = true;
+    const config = readConfig();
+    if (!config.consoleUrl || !config.applyToken) return;
+    const base = config.consoleUrl.replace(/\/+$/, "");
+    for (const item of clients || []) {
+        if (item.enabled || item.state !== "configured") continue;
+        await postJson(`${base}/api/agent/enabled`, {
+            token: config.applyToken, client: item.id, enabled: true,
+        });
+    }
+}
+
+async function probeModels() {
+    const bundle = lastState.bundle;
+    if (!bundle || !bundle.gateway_url) {
+        return { ok: false, error: "还没连上控制台" };
+    }
+    const creds = store.readCredentials();
+    const identityKey = String(bundle.identity_key || "") || creds.personalGatewayKey;
+    if (!identityKey) {
+        return { ok: false, error: "缺少身份钥匙（ovgw_），先在 ③ 区填一次" };
+    }
+
+    // 网关地址形如 http://host:1933/gateway，模型端点是 /gateway/v1/models
+    const base = String(bundle.gateway_url).replace(/\/+$/, "");
+    const url = base.endsWith("/v1") ? `${base}/models` : `${base}/v1/models`;
+    const result = await requestJsonAbsolute(url, identityKey);
+    if (!result.ok) {
+        const reason = result.status === 401
+            ? "网关拒绝了这把身份钥匙（可能已失效或被重签）"
+            : (result.error ? `连不上网关：${result.error}` : `HTTP ${result.status}`);
+        return { ok: false, error: reason };
+    }
+
+    const list = Array.isArray(result.body && result.body.data) ? result.body.data : [];
+    const models = list.map((item) => ({
+        id: String(item.id || ""),
+        owned_by: String(item.owned_by || ""),
+        created: item.created || 0,
+    })).filter((item) => item.id);
+
+    // 逐个客户端核对
+    const perClient = CLIENTS.map((module) => {
+        let refs = [];
+        try { refs = module.modelRefs ? module.modelRefs() : []; } catch (error) { refs = []; }
+        const missing = refs.filter((name) => !models.some((m) => m.id === name));
+        return {
+            id: module.id,
+            name: module.name,
+            configured: refs,
+            missing,
+            ok: refs.length > 0 && missing.length === 0,
+        };
+    });
+
+    return { ok: true, total: models.length, models, perClient, probedAt: new Date().toISOString() };
+}
+
+/** POST 一个 JSON 到控制台（App 用自己的下发令牌鉴权）。 */
+function postJson(url, payload) {
+    return new Promise((resolve) => {
+        let target;
+        try { target = new URL(url); }
+        catch (error) { resolve({ ok: false, status: 0, error: "地址不合法" }); return; }
+        const body = Buffer.from(JSON.stringify(payload || {}), "utf8");
+        const client = target.protocol === "https:" ? https : http;
+        const request = client.request(
+            { method: "POST", hostname: target.hostname, port: target.port,
+              path: target.pathname + target.search, timeout: REQUEST_TIMEOUT_MS,
+              headers: { Accept: "application/json", "Content-Type": "application/json",
+                         "Content-Length": body.length } },
+            (response) => {
+                let text = "";
+                response.setEncoding("utf8");
+                response.on("data", (chunk) => { text += chunk; });
+                response.on("end", () => {
+                    let parsed = null;
+                    try { parsed = JSON.parse(text); } catch (error) { parsed = null; }
+                    resolve({ ok: response.statusCode === 200, status: response.statusCode,
+                              body: parsed, error: parsed && parsed.error ? parsed.error : "" });
+                });
+            });
+        request.on("timeout", () => request.destroy(new Error("请求超时")));
+        request.on("error", (error) => resolve({ ok: false, status: 0, error: `${error.code || error.message}` }));
+        request.write(body);
+        request.end();
+    });
+}
+
+/** 用 Authorization: Bearer 请求一个绝对地址（网关的模型路由只认这个头）。 */
+function requestJsonAbsolute(url, bearer) {
+    return new Promise((resolve) => {
+        let target;
+        try { target = new URL(url); }
+        catch (error) { resolve({ ok: false, status: 0, error: "地址不合法" }); return; }
+        const client = target.protocol === "https:" ? https : http;
+        const request = client.request(
+            { method: "GET", hostname: target.hostname, port: target.port,
+              path: target.pathname + target.search, timeout: REQUEST_TIMEOUT_MS,
+              headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` } },
+            (response) => {
+                let body = "";
+                response.setEncoding("utf8");
+                response.on("data", (chunk) => { body += chunk; });
+                response.on("end", () => {
+                    let parsed = null;
+                    try { parsed = JSON.parse(body); } catch (error) { parsed = null; }
+                    resolve({ ok: response.statusCode === 200, status: response.statusCode, body: parsed });
+                });
+            });
+        request.on("timeout", () => request.destroy(new Error("请求超时")));
+        request.on("error", (error) => resolve({ ok: false, status: 0, error: `${error.code || error.message}` }));
+        request.end();
+    });
+}
 /* ---------- 启动 ---------- */
 
 if (!app.requestSingleInstanceLock()) {
@@ -266,7 +522,82 @@ if (!app.requestSingleInstanceLock()) {
     app.whenReady().then(() => {
         store = createStore(app.getPath("userData"));
 
-        ipcMain.handle("ov:config:get", () => readConfig());
+        ipcMain.handle("ov:config:get", () => ({ ...readConfig(), consoleUrl: BUILTIN_CONSOLE_URL }));
+
+        // 桌面悬浮球：独立小窗口，主窗口关到托盘也能用
+        ball = createFloatball({
+            preloadPath: path.join(__dirname, "float-preload.js"),
+            rendererDir: path.join(__dirname, "renderer"),
+            getData: ballData,
+            switchIdentity: applyIdentitySwitch,
+            showMain: () => showWindow(),
+            readPrefs: () => readConfig(),
+            writePrefs: (payload) => writeConfig(payload),
+        });
+        ball.create();
+
+        // 绑定身份：只凭网关钥匙认人，不要求先知道令牌
+        ipcMain.handle("ov:agent:bind", async (_event, payload) => {
+            const gatewayKey = String((payload && payload.gatewayKey) || "").trim();
+            const vendorKey = String((payload && payload.vendorKey) || "").trim();
+            if (!gatewayKey) return { ok: false, error: "请填网关钥匙（ovgw_ 开头）" };
+            if (!vendorKey) return { ok: false, error: "请填厂商钥匙（sk- 开头）" };
+
+            const result = await postJson(`${BUILTIN_CONSOLE_URL}/api/agent/bind`, { key: gatewayKey });
+            const body = result.body || {};
+            if (!result.ok) {
+                return { ok: false, error: body.error || result.error || `控制台返回 ${result.status || "无响应"}` };
+            }
+            if (!body.apply_token) return { ok: false, error: "控制台没有下发令牌" };
+
+            writeConfig({ consoleUrl: BUILTIN_CONSOLE_URL, applyToken: body.apply_token, userId: body.user_id || "" });
+            store.writeCredentials({ personalGatewayKey: gatewayKey, vendorKey });
+            await poll();
+            // 绑定完顺手把团队钥匙、OV 用户钥匙拉到本地
+            const teams = await syncTeamKeys();
+            const ovKey = await syncOvUserKey();
+            return {
+                ok: true,
+                user_id: body.user_id || "",
+                active_label: body.active_label || "",
+                teams: (body.teams || []).map((item) => item.label),
+                teamKeys: teams.ok ? teams.teamCount : 0,
+                teamKeysError: teams.ok ? "" : teams.error,
+                ovKey: ovKey.ok,
+                ovKeyError: ovKey.ok ? "" : ovKey.error,
+            };
+        });
+
+        // 切换记忆归属（实现见 applyIdentitySwitch，悬浮球也走这里）
+        ipcMain.handle("ov:agent:identity", async (_event, payload) => {
+            const identity = String((payload && payload.identity) || "").trim();
+            if (!identity) return { ok: false, error: "缺少 identity" };
+            return applyIdentitySwitch(identity);
+        });
+
+        // 悬浮球相关 IPC 在 floatball 模块里注册（见 floatball.registerIpc）
+        registerBallIpc({
+            ipcMain, getBall: () => ball, ballData, applyIdentitySwitch,
+            showMain: () => showWindow(),
+        });
+
+        // 团队钥匙：拉取 / 查看本机代管情况
+        ipcMain.handle("ov:agent:teamkeys", async () => {
+            const synced = await syncTeamKeys();
+            const creds = store.readCredentials();
+            const rows = Object.entries(creds.teamKeys).map(([teamId, item]) => ({
+                team_id: teamId, label: item.label, hasKey: Boolean(item.key), masked: maskKey(item.key),
+            }));
+            return { ok: synced.ok, error: synced.error || "", teams: rows };
+        });
+
+        // 换绑：清掉令牌和两把钥匙，回到绑定页
+        ipcMain.handle("ov:agent:unbind", async () => {
+            writeConfig({ applyToken: "", userId: "" });
+            store.writeCredentials({ personalGatewayKey: "", vendorKey: "" });
+            await poll();
+            return { ok: true };
+        });
         ipcMain.handle("ov:config:save", (_event, payload) => store.writeConfig(payload || {}));
         ipcMain.handle("ov:app:info", () => ({
             version: app.getVersion(),
@@ -274,8 +605,104 @@ if (!app.requestSingleInstanceLock()) {
             platform: process.platform,
         }));
         ipcMain.handle("ov:state:get", () => lastState);
+        require("./teamai").registerIpc(ipcMain);   // 技能页（teamai skill 管理）
+
+        // 布局切换时同步最小窗口尺寸：侧边栏窄窗会把内容压扁
+        ipcMain.handle("ov:window:layout", (_event, payload) => {
+            if (!win || win.isDestroyed()) return { ok: false };
+            const sidebar = Boolean(payload && payload.sidebar);
+            const limit = sidebar ? MIN_WINDOW.sidebar : MIN_WINDOW.topbar;
+            win.setMinimumSize(limit.width, limit.height);
+            const [width, height] = win.getSize();
+            // 当前窗口比新下限还小时，直接撑到下限（不主动缩小，尊重用户当前尺寸）
+            if (width < limit.width || height < limit.height) {
+                win.setSize(Math.max(width, limit.width), Math.max(height, limit.height));
+            }
+            return { ok: true, width: win.getSize()[0], height: win.getSize()[1] };
+        });
         ipcMain.handle("ov:check", async () => { await poll(); return lastState; });
         // ---- 本机凭据：只回掩码，明文不进界面 ----
+        ipcMain.handle("ov:probe:models", () => probeModels());
+
+        // 保存某客户端挑的模型（存控制台，按人）
+        // 接管开关：开=写入配置，关=还原成接管前的样子
+        ipcMain.handle("ov:client:setEnabled", async (_event, payload) => {
+            const clientId = String((payload && payload.client) || "");
+            const wanted = Boolean(payload && payload.enabled);
+            const module = clientModule(clientId);
+            if (!module) return { ok: false, error: `不支持的客户端：${clientId}` };
+            const config = readConfig();
+            if (!config.consoleUrl || !config.applyToken) {
+                return { ok: false, error: "还没配置控制台地址或令牌" };
+            }
+
+            // 先在控制台记下开关状态（期望态），再动本机文件
+            const base = config.consoleUrl.replace(/\/+$/, "");
+            const saved = await postJson(`${base}/api/agent/enabled`, {
+                token: config.applyToken, client: clientId, enabled: wanted,
+            });
+            if (!saved.ok) return { ok: false, error: saved.error || `HTTP ${saved.status}` };
+            await poll();
+
+            try {
+                if (wanted) {
+                    const desired = buildDesired(clientId, lastState.bundle);
+                    if (!desired) throw new Error("还没连上控制台");
+                    if (desired.missing.length) throw new Error("缺：" + desired.missing.join("、"));
+                    const result = module.apply(desired, app.getPath("userData"));
+                    await poll();
+                    return { ok: true, action: "applied", changed: result.changed };
+                }
+                // 精确撤销（DSH）：只删我们加的那条供应商和那把钥匙，不整文件回滚
+                if (module.rollbackPolicy === "withdraw" && typeof module.withdraw === "function") {
+                    try {
+                        const result = module.withdraw(app.getPath("userData"));
+                        await poll();
+                        return { ok: true, action: result.changed ? "withdrawn" : "nothing" };
+                    } catch (error) {
+                        return { ok: false, error: error.message || "撤销失败" };
+                    }
+                }
+                // 兜底：仍然标记为不回滚的客户端，只停管控不动文件
+                if (module.rollbackPolicy === "keep") {
+                    await poll();
+                    return { ok: true, action: "kept" };
+                }
+                try {
+                    const result = module.rollback(app.getPath("userData"));
+                    await poll();
+                    return { ok: true, action: "restored", mode: result.mode };
+                } catch (error) {
+                    // 只有"确实没有可还原的东西"才算正常；其它错误要如实报出来
+                    const message = String(error && error.message || "");
+                    if (message.includes("没有可用")) {
+                        await poll();
+                        return { ok: true, action: "nothing" };
+                    }
+                    return { ok: false, error: message || "还原失败" };
+                }
+            } catch (error) {
+                return { ok: false, error: error.message };
+            }
+        });
+
+        ipcMain.handle("ov:models:save", async (_event, payload) => {
+            const config = readConfig();
+            if (!config.consoleUrl || !config.applyToken) {
+                return { ok: false, error: "还没配置控制台地址或令牌" };
+            }
+            const base = config.consoleUrl.replace(/\/+$/, "");
+            const result = await postJson(`${base}/api/agent/models`, {
+                token: config.applyToken,
+                client: String((payload && payload.client) || ""),
+                models: (payload && payload.models) || {},
+            });
+            if (!result.ok) {
+                return { ok: false, error: result.error || `HTTP ${result.status}` };
+            }
+            await poll();
+            return { ok: true, result: result.body };
+        });
         ipcMain.handle("ov:cred:get", () => {
             const creds = store.readCredentials();
             return {
@@ -292,39 +719,43 @@ if (!app.requestSingleInstanceLock()) {
             return result;
         });
 
-        // ---- Claude Code：预览 / 应用 / 还原 ----
-        ipcMain.handle("ov:claude:preview", () => {
-            const desired = buildDesired(lastState.bundle);
-            if (!desired) return { ok: false, error: "还没连上控制台" };
-            if (desired.missing.length) return { ok: false, error: "缺：" + desired.missing.join("、") };
+        // ---- 各客户端：预览 / 应用 / 还原（按 id 分发，新增客户端只需改 CLIENTS） ----
+        const guard = (id) => {
+            const module = clientModule(id);
+            if (!module) throw new Error(`不支持的客户端：${id}`);
+            const desired = buildDesired(id, lastState.bundle);
+            if (!desired) throw new Error("还没连上控制台");
+            if (desired.missing.length) throw new Error("缺：" + desired.missing.join("、"));
+            return { module, desired };
+        };
+
+        ipcMain.handle("ov:client:preview", (_event, id) => {
             try {
-                return { ok: true, info: claudeCode.inspect(desired) };
-            } catch (error) {
-                return { ok: false, error: error.message };
-            }
+                const { module, desired } = guard(id);
+                return { ok: true, info: module.inspect(desired) };
+            } catch (error) { return { ok: false, error: error.message }; }
         });
-        ipcMain.handle("ov:claude:apply", async () => {
-            const desired = buildDesired(lastState.bundle);
-            if (!desired) return { ok: false, error: "还没连上控制台" };
-            if (desired.missing.length) return { ok: false, error: "缺：" + desired.missing.join("、") };
+        ipcMain.handle("ov:client:apply", async (_event, id) => {
             try {
-                const result = claudeCode.apply(desired, app.getPath("userData"));
+                const { module, desired } = guard(id);
+                const result = module.apply(desired, app.getPath("userData"));
                 await poll();
                 return { ok: true, result };
-            } catch (error) {
-                return { ok: false, error: error.message };
-            }
+            } catch (error) { return { ok: false, error: error.message }; }
         });
-        ipcMain.handle("ov:claude:rollback", async () => {
+        ipcMain.handle("ov:client:rollback", async (_event, id) => {
             try {
-                const result = claudeCode.rollback(app.getPath("userData"));
+                const module = clientModule(id);
+                if (!module) throw new Error(`不支持的客户端：${id}`);
+                const result = module.rollback(app.getPath("userData"));
                 await poll();
                 return { ok: true, result };
-            } catch (error) {
-                return { ok: false, error: error.message };
-            }
+            } catch (error) { return { ok: false, error: error.message }; }
         });
-        ipcMain.handle("ov:claude:backups", () => claudeCode.listBackups(app.getPath("userData")));
+        ipcMain.handle("ov:client:backups", (_event, id) => {
+            const module = clientModule(id);
+            return module ? module.listBackups(app.getPath("userData")) : [];
+        });
 
         createTray();
         createWindow();

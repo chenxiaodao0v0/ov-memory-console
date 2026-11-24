@@ -24,6 +24,14 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 
 const PROVIDER_ID = "openviking";
+// 自建模型目录：只列网关支持的模型。字段是实测出来的"最小必填集"（少一个 Codex 就拒绝）。
+const CATALOG_DIR = "model-catalogs";
+const CATALOG_PREFIX = "openviking-";
+const REASONING_LEVELS = [
+    { effort: "low", description: "Fast responses with lighter reasoning" },
+    { effort: "medium", description: "Balances speed and reasoning depth" },
+    { effort: "high", description: "Greater reasoning depth for complex problems" },
+];
 const PROVIDER_SECTION = `model_providers.${PROVIDER_ID}`;
 const HEADER_NAME = "X-OpenViking-Upstream-Key";
 const KEEP_BACKUPS = 10;
@@ -41,7 +49,49 @@ function settingsPath() {
     return path.join(os.homedir(), ".codex", "config.toml");
 }
 
-function backupsDir(baseDir) { return path.join(baseDir, "backups"); }
+function backupsDir(baseDir) { return path.join(baseDir, "snapshots"); }
+
+/** 接管前的原始快照：每个客户端固定一份，首次接管时写，之后不再新增。 */
+function snapshotPath(baseDir) { return path.join(backupsDir(baseDir), "codex-config.toml"); }
+
+function looksOurs(text) {
+    return String(text || "").includes(`[${PROVIDER_SECTION}]`);
+}
+
+/**
+ * 快照必须是"我们改之前"的干净原件：
+ * 已有就复用；文件已含我们的痕迹则从旧 backups/ 里找最早的干净一份；都找不到就返回空串。
+ */
+function ensureSnapshot(baseDir, text) {
+    const file = snapshotPath(baseDir);
+    if (fs.existsSync(file)) return file;
+
+    let source = text;
+    let dirty = false;
+    if (looksOurs(text)) {
+        const legacy = findLegacyOriginal(baseDir);
+        if (legacy) source = legacy;
+        else dirty = true;
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, source, "utf8");
+    if (dirty) fs.writeFileSync(file + ".dirty", "dirty\n", "utf8");
+    return file;
+}
+
+function findLegacyOriginal(baseDir) {
+    const dir = path.join(baseDir, "backups");
+    try {
+        const candidates = fs.readdirSync(dir)
+            .filter((name) => name.startsWith("codex-config-") && name.endsWith(".toml"))
+            .sort();
+        for (const name of candidates) {
+            const text = fs.readFileSync(path.join(dir, name), "utf8");
+            if (!looksOurs(text)) return text;
+        }
+    } catch (error) { /* 没有旧备份 */ }
+    return "";
+}
 function statePath(baseDir) { return path.join(baseDir, "state", "codex.json"); }
 
 function nowStamp() {
@@ -190,6 +240,54 @@ function codexBaseUrl(gatewayUrl) {
     return base.endsWith("/v1") ? base : base + "/v1";
 }
 
+/** 把选中的模型渲染成 Codex 认的 catalog 条目。 */
+function catalogEntry(modelId) {
+    return {
+        slug: modelId,
+        display_name: modelId,
+        description: `OpenViking gateway model ${modelId}`,
+        supported_reasoning_levels: REASONING_LEVELS,
+        shell_type: "shell_command",
+        visibility: "list",
+        supported_in_api: true,
+        priority: 1000,
+        support_verbosity: false,
+        truncation_policy: { mode: "tokens", limit: 10000 },
+        experimental_supported_tools: [],
+        base_instructions: "You are a coding agent. You and the user share one workspace.",
+    };
+}
+
+function catalogPath() {
+    return path.join(path.dirname(settingsPath()), CATALOG_DIR);
+}
+
+function listCatalogs() {
+    try {
+        return fs.readdirSync(catalogPath())
+            .filter((name) => name.startsWith(CATALOG_PREFIX) && name.endsWith(".json"))
+            .sort().reverse()
+            .map((name) => path.join(catalogPath(), name));
+    } catch (error) { return []; }
+}
+
+/**
+ * 写一份只含"选中模型"的 catalog，返回相对 config.toml 的路径。
+ * 旧的 OV catalog 顺手清掉，避免越攒越多。
+ */
+function writeCatalog(modelIds) {
+    if (!Array.isArray(modelIds) || !modelIds.length) return "";
+    const dir = catalogPath();
+    fs.mkdirSync(dir, { recursive: true });
+    const name = `${CATALOG_PREFIX}${Date.now().toString(36)}.json`;
+    fs.writeFileSync(path.join(dir, name),
+        JSON.stringify({ models: modelIds.map(catalogEntry) }, null, 2) + "\n", "utf8");
+    for (const old of listCatalogs().filter((item) => path.basename(item) !== name)) {
+        try { fs.unlinkSync(old); } catch (error) { /* 忽略 */ }
+    }
+    return `${CATALOG_DIR}/${name}`;
+}
+
 function desiredValues(desired) {
     const model = (desired.models && desired.models.default) || "";
     return {
@@ -267,6 +365,29 @@ function inspect(desired) {
         if (!current.upstreamKey) push("厂商钥匙", "http_headers", "（未设置）", mask(desired.upstreamKey));
     }
 
+    // 模型目录：控制台选中了模型就要有一份对应的 catalog
+    const wantModels = desired.models && desired.models.models;
+    if (Array.isArray(wantModels) && wantModels.length) {
+        let haveSlugs = [];
+        try {
+            const rel = (function () {
+                const line = parsed.top.find((l) => /^\s*model_catalog_json\s*=/.test(l)) || "";
+                return readValue(line);
+            })();
+            if (rel) {
+                const file = path.join(path.dirname(settingsPath()), rel);
+                const parsedCat = JSON.parse(fs.readFileSync(file, "utf8"));
+                haveSlugs = (parsedCat.models || []).map((m) => m.slug);
+            }
+        } catch (error) { haveSlugs = []; }
+        const same = haveSlugs.length === wantModels.length
+            && wantModels.every((id) => haveSlugs.includes(id));
+        if (!same) {
+            push("模型目录", "model_catalog_json",
+                 haveSlugs.length ? `${haveSlugs.length} 个` : "（无）", `${wantModels.length} 个`);
+        }
+    }
+
     return { ...CLIENT, file, ok: true, exists: loaded.exists, current, changes,
              matches: changes.length === 0 };
 }
@@ -324,6 +445,18 @@ function apply(desired, baseDir, options) {
         section.lines = setKeyInLines(section.lines, key, raw);
     }
 
+    // 选中了模型 → 生成 OV 专属 catalog，并让顶层 model_catalog_json 指向它
+    const selected = desired.models && desired.models.models;
+    let catalogRel = "";
+    if (Array.isArray(selected) && selected.length) {
+        catalogRel = writeCatalog(selected);
+        if (catalogRel) {
+            const idx = parsed.top.findIndex((line) => /^\s*model_catalog_json\s*=/.test(line));
+            if (idx >= 0) parsed.top[idx] = `model_catalog_json = ${tomlString(catalogRel)}`;
+            else parsed.top.push(`model_catalog_json = ${tomlString(catalogRel)}`);
+        }
+    }
+
     const nextText = render(parsed);
     if (nextText === beforeText) {
         return { changed: false, file, backupPath: "" };
@@ -337,14 +470,8 @@ function apply(desired, baseDir, options) {
         throw new Error("配置文件在你确认之后被改动过，为安全起见已放弃写入，请重新预览");
     }
 
-    let backupPath = "";
-    if (loaded.exists) {
-        const dir = backupsDir(baseDir);
-        fs.mkdirSync(dir, { recursive: true });
-        backupPath = path.join(dir, `codex-config-${nowStamp()}.toml`);
-        fs.writeFileSync(backupPath, beforeText, "utf8");
-        pruneBackups(baseDir);
-    }
+    // 只在首次接管时存一份原始快照，之后不再产生新备份
+    const backupPath = loaded.exists ? ensureSnapshot(baseDir, beforeText) : "";
 
     const temp = file + ".ovagent-tmp";
     fs.writeFileSync(temp, nextText, "utf8");
@@ -433,6 +560,16 @@ function rollback(baseDir, backupPath) {
         }
     }
 
+    // 没有可回填的记录时：整文件回到最初那份干净快照
+    const snap = snapshotPath(baseDir);
+    if (!backupPath && fs.existsSync(snap)) {
+        const temp = file + ".ovagent-tmp";
+        fs.writeFileSync(temp, fs.readFileSync(snap, "utf8"), "utf8");
+        fs.renameSync(temp, file);
+        writeState(baseDir, {});
+        return { restored: true, file, mode: "snapshot", from: snap };
+    }
+
     let target = backupPath;
     if (!target) {
         const list = listBackups(baseDir);
@@ -440,17 +577,11 @@ function rollback(baseDir, backupPath) {
         target = list[0].path;
     }
     if (!fs.existsSync(target)) throw new Error(`备份不存在：${target}`);
-    if (fs.existsSync(file)) {
-        const dir = backupsDir(baseDir);
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, `codex-config-before-rollback-${nowStamp()}.toml`),
-            fs.readFileSync(file, "utf8"), "utf8");
-    }
     const temp = file + ".ovagent-tmp";
     fs.writeFileSync(temp, fs.readFileSync(target, "utf8"), "utf8");
     fs.renameSync(temp, file);
     writeState(baseDir, {});
-    return { restored: true, file, mode: "file", from: target };
+        return { restored: true, file, mode: "file", from: target };
 }
 
 function detectInstalled() {
@@ -460,7 +591,18 @@ function detectInstalled() {
     catch (error) { return false; }
 }
 
+/** 读出当前配置里的默认模型名（Codex 只有一个 model 键）。 */
+function modelRefs() {
+    let loaded;
+    try { loaded = readFile(settingsPath()); } catch (error) { return []; }
+    const parsed = parse(loaded.text.split(/\r?\n/));
+    const line = parsed.top.find((l) => /^\s*model\s*=/.test(l)) || "";
+    const value = readValue(line);
+    return value ? [value] : [];
+}
+
 module.exports = {
-    id: CLIENT.id, name: CLIENT.name, settingsPath,
+    id: CLIENT.id, name: CLIENT.name, restart: CLIENT.restart, hint: CLIENT.hint, settingsPath,
+    modelRefs,
     detectInstalled, inspect, apply, rollback, listBackups, codexBaseUrl,
 };

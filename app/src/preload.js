@@ -12,6 +12,13 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("ovAgent", {
     // 控制台连接
     getConfig: () => ipcRenderer.invoke("ov:config:get"),
+    // 绑定身份（用网关钥匙认人）与换绑
+    bindAgent: (payload) => ipcRenderer.invoke("ov:agent:bind", payload),
+    unbindAgent: () => ipcRenderer.invoke("ov:agent:unbind"),
+    // 切换记忆归属（个人 ↔ 团队），会自动重写已开启的客户端
+    setIdentity: (payload) => ipcRenderer.invoke("ov:agent:identity", payload),
+    // 团队钥匙：由 App 本地代管，可从控制台同步
+    getTeamKeys: () => ipcRenderer.invoke("ov:agent:teamkeys"),
     saveConfig: (payload) => ipcRenderer.invoke("ov:config:save", payload),
     checkNow: () => ipcRenderer.invoke("ov:check"),
     getState: () => ipcRenderer.invoke("ov:state:get"),
@@ -23,14 +30,30 @@ contextBridge.exposeInMainWorld("ovAgent", {
 
     // 本机应用信息
     getInfo: () => ipcRenderer.invoke("ov:app:info"),
+    // 布局变化时同步最小窗口尺寸
+    setLayoutMode: (payload) => ipcRenderer.invoke("ov:window:layout", payload),
+    // 桌面悬浮球
+    getFloat: () => ipcRenderer.invoke("ov:float:get"),
+    setFloatVisible: (payload) => ipcRenderer.invoke("ov:float:setVisible", payload),
 
     // 本机凭据（只回掩码）
     getCredentials: () => ipcRenderer.invoke("ov:cred:get"),
     saveCredentials: (payload) => ipcRenderer.invoke("ov:cred:set", payload),
 
-    // Claude Code：预览 / 应用 / 还原
-    claudePreview: () => ipcRenderer.invoke("ov:claude:preview"),
-    claudeApply: () => ipcRenderer.invoke("ov:claude:apply"),
-    claudeRollback: () => ipcRenderer.invoke("ov:claude:rollback"),
-    claudeBackups: () => ipcRenderer.invoke("ov:claude:backups"),
+    // 上游模型探测：问网关支持哪些模型，并核对各客户端配的模型是否可用
+    probeModels: () => ipcRenderer.invoke("ov:probe:models"),
+    saveModels: (payload) => ipcRenderer.invoke("ov:models:save", payload),
+    setClientEnabled: (payload) => ipcRenderer.invoke("ov:client:setEnabled", payload),
+
+    // 各客户端：预览 / 应用 / 还原（传 client id，如 "claude-code" / "codex"）
+    clientPreview: (id) => ipcRenderer.invoke("ov:client:preview", id),
+    clientApply: (id) => ipcRenderer.invoke("ov:client:apply", id),
+    clientRollback: (id) => ipcRenderer.invoke("ov:client:rollback", id),
+    clientBackups: (id) => ipcRenderer.invoke("ov:client:backups", id),
+
+    // 技能页：teamai 的 skill 列表 / 内容 / 载入开关 / 完整同步
+    listSkills: () => ipcRenderer.invoke("ov:skills:list"),
+    readSkill: (name) => ipcRenderer.invoke("ov:skills:read", { name }),
+    setSkillEnabled: (payload) => ipcRenderer.invoke("ov:skills:setEnabled", payload),
+    applySkills: () => ipcRenderer.invoke("ov:skills:apply"),
 });

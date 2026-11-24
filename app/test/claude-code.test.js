@@ -169,7 +169,7 @@ test("备份最多保留 10 份，老的自动清理", () => {
     cleanup(box);
 });
 
-test("精确还原：只回填我们动过的键，用户后来的其它修改保留", () => {
+test("精确回填：只还原我们动过的键，用户后来的其它修改保留", () => {
     const box = sandbox();
     fs.mkdirSync(path.dirname(box.settings), { recursive: true });
     fs.writeFileSync(box.settings, JSON.stringify({
@@ -192,6 +192,21 @@ test("精确还原：只回填我们动过的键，用户后来的其它修改�
     assert.equal(restored.env.USER_AFTER_APPLY, "2", "用户后来的修改要保留");
     assert.deepEqual(restored.hooks, { Stop: [] }, "用户后来的修改要保留");
     assert.equal(restored.env.KEEP_ME, "1");
+    cleanup(box);
+});
+
+test("没有回填记录时：整文件回到最开始那份快照", () => {
+    const box = sandbox();
+    fs.mkdirSync(path.dirname(box.settings), { recursive: true });
+    const originalText = JSON.stringify({ env: { KEEP: "1" } }, null, 2);
+    fs.writeFileSync(box.settings, originalText, "utf8");
+
+    claude.apply(DESIRED, box.baseDir);
+    fs.rmSync(path.join(box.baseDir, "state"), { recursive: true, force: true });
+
+    const result = claude.rollback(box.baseDir);
+    assert.equal(result.mode, "snapshot", "没记录就整文件回快照");
+    assert.equal(fs.readFileSync(box.settings, "utf8"), originalText);
     cleanup(box);
 });
 

@@ -60,7 +60,61 @@ function settingsPath() {
 }
 
 function backupsDir(baseDir) {
-    return path.join(baseDir, "backups");
+    return path.join(baseDir, "snapshots");
+}
+
+/** 接管前的原始快照：每个客户端固定一份，首次接管时写，之后不再新增。 */
+function snapshotPath(baseDir) {
+    return path.join(backupsDir(baseDir), "claude-settings.json");
+}
+
+/** 这份内容里有没有我们写入过的痕迹？ */
+function looksOurs(text) {
+    return String(text || "").includes(HEADER_NAME) || String(text || "").includes("ANTHROPIC_CUSTOM_HEADERS");
+}
+
+/**
+ * 确保快照存在（只建一次），且快照必须是"我们改之前"的干净原件。
+ *
+ * 三种情况：
+ *   1. 已有快照 → 直接用（原件永不被覆盖）
+ *   2. 文件干净（没有我们的痕迹）→ 存一份
+ *   3. 文件已含我们的改动、又没快照 → 从旧版 backups/ 里找最早的一份当原件；
+ *      找不到就返回空串，表示"这个客户端已经无法还原到原始状态"
+ */
+function ensureSnapshot(baseDir, text) {
+    const file = snapshotPath(baseDir);
+    if (fs.existsSync(file)) return file;
+
+    let source = text;
+    let dirty = false;
+    if (looksOurs(text)) {
+        const legacy = findLegacyOriginal(baseDir);
+        if (legacy) source = legacy;      // 旧备份里有干净原件，优先用
+        else dirty = true;                // 找不到就只能存当前内容，并诚实标记
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, source, "utf8");
+    if (dirty) {
+        // 标记：这份快照可能已含我们的改动，还原后未必等于最初状态
+        fs.writeFileSync(file + ".dirty", "此快照在建立时已包含本 App 的改动，可能不是最初配置\n", "utf8");
+    }
+    return file;
+}
+
+/** 旧版备份目录里最早的一份 = 最接近原始配置。 */
+function findLegacyOriginal(baseDir) {
+    const dir = path.join(baseDir, "backups");
+    try {
+        const candidates = fs.readdirSync(dir)
+            .filter((name) => name.startsWith("claude-settings-") && name.endsWith(".json"))
+            .sort();                                  // 文件名带时间戳，升序=最早
+        for (const name of candidates) {
+            const text = fs.readFileSync(path.join(dir, name), "utf8");
+            if (!looksOurs(text)) return text;         // 只接受干净的
+        }
+    } catch (error) { /* 没有旧备份 */ }
+    return "";
 }
 
 function statePath(baseDir) {
@@ -280,14 +334,8 @@ function apply(desired, baseDir, options) {
         throw new Error("配置文件在你确认之后被改动过，为安全起见已放弃写入，请重新预览");
     }
 
-    let backupPath = "";
-    if (loaded.exists) {
-        const dir = backupsDir(baseDir);
-        fs.mkdirSync(dir, { recursive: true });
-        backupPath = path.join(dir, `claude-settings-${nowStamp()}.json`);
-        fs.writeFileSync(backupPath, loaded.text, "utf8");
-        pruneBackups(baseDir);
-    }
+    // 只在首次接管时存一份原始快照，之后不再产生新备份
+    const backupPath = loaded.exists ? ensureSnapshot(baseDir, loaded.text) : "";
 
     const temp = file + ".ovagent-tmp";
     fs.writeFileSync(temp, JSON.stringify(root, null, 2) + "\n", "utf8");
@@ -358,7 +406,17 @@ function rollback(baseDir, backupPath) {
         }
     }
 
-    // 兜底：整文件回滚到某份备份
+    // 没有可回填的记录时：整文件回到最初那份干净快照（快照只在接管前拍一次，永不覆盖）
+    const snap = snapshotPath(baseDir);
+    if (!backupPath && fs.existsSync(snap)) {
+        const temp = file + ".ovagent-tmp";
+        fs.writeFileSync(temp, fs.readFileSync(snap, "utf8"), "utf8");
+        fs.renameSync(temp, file);
+        writeState(baseDir, {});
+        return { restored: true, file, mode: "snapshot", from: snap };
+    }
+
+    // 再兜底：整文件回滚到某份备份
     let target = backupPath;
     if (!target) {
         const list = listBackups(baseDir);
@@ -367,12 +425,6 @@ function rollback(baseDir, backupPath) {
     }
     if (!fs.existsSync(target)) throw new Error(`备份不存在：${target}`);
 
-    if (fs.existsSync(file)) {
-        const dir = backupsDir(baseDir);
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, `claude-settings-before-rollback-${nowStamp()}.json`),
-            fs.readFileSync(file, "utf8"), "utf8");
-    }
     const temp = file + ".ovagent-tmp";
     fs.writeFileSync(temp, fs.readFileSync(target, "utf8"), "utf8");
     fs.renameSync(temp, file);
@@ -387,7 +439,21 @@ function detectInstalled() {
     catch (error) { return false; }
 }
 
+/** 读出当前配置里用了哪些模型名（用于和网关模型表对照）。 */
+function modelRefs() {
+    let loaded;
+    try { loaded = readRawOrThrow(settingsPath()); } catch (error) { return []; }
+    const env = (loaded.root.env && typeof loaded.root.env === "object") ? loaded.root.env : {};
+    const names = new Set();
+    for (const key of Object.values(SLOT_TO_ENV)) {
+        const value = String(env[key] || "").trim();
+        if (value) names.add(value);
+    }
+    return [...names];
+}
+
 module.exports = {
-    id: CLIENT.id, name: CLIENT.name, settingsPath,
+    id: CLIENT.id, name: CLIENT.name, restart: CLIENT.restart, hint: CLIENT.hint, settingsPath,
+    modelRefs,
     detectInstalled, inspect, apply, rollback, listBackups,
 };

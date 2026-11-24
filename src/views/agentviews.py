@@ -39,11 +39,23 @@ def route_agent_profile(client: OVClient, query: dict[str, list[str]],
 
 def route_agent_identity(client: OVClient, query: dict[str, list[str]],
                          body: dict[str, Any] | None) -> dict[str, Any]:
-    """切换记忆归属。body: {user, identity}，identity 形如 personal / team:<team_id>。"""
+    """切换记忆归属。body: {identity} + {user} 或 {token}。
+
+    App 在成员机器上跑，拿不到控制台 token，所以也接受下发令牌：
+    令牌只对应一个人，切不了别人的归属。identity 形如 personal / team:<team_id>。
+    """
     payload = body or {}
-    user = _require(str(payload.get("user") or "").strip(), "user")
     identity = _require(str(payload.get("identity") or "").strip(), "identity")
-    return _service(client).set_identity(user, identity)
+    service = _service(client)
+    token = str(payload.get("token") or "").strip()
+    if token:
+        member = service.store.member_by_token(token)
+        if member is None:
+            raise OVError(401, "下发令牌无效或已重签，请在 App 里重新绑定")
+        user = str(member["user_id"])
+    else:
+        user = _require(str(payload.get("user") or "").strip(), "user")
+    return service.set_identity(user, identity)
 
 
 def route_agent_token(client: OVClient, query: dict[str, list[str]],
@@ -54,6 +66,45 @@ def route_agent_token(client: OVClient, query: dict[str, list[str]],
     token = _service(client).issue_token(user)
     # 令牌不写审计正文，只记"谁重签过"
     return {"token": token}
+
+
+def route_agent_bind(client: OVClient, query: dict[str, list[str]],
+                     body: dict[str, Any] | None) -> dict[str, Any]:
+    """用网关钥匙绑定身份（App 首次启动时调用，不需要控制台登录态）。"""
+    service = _service(client)
+    key = str((body or {}).get("key") or "").strip()
+    return service.bind(_require(key, "key"))
+
+
+def route_agent_teamkeys(client: OVClient, query: dict[str, list[str]],
+                         body: dict[str, Any] | None) -> dict[str, Any]:
+    """把本人所在团队的网关钥匙交给 App 本地管理。body: {token}。
+
+    用下发令牌鉴权（App 拿不到控制台 token），令牌只对应一个人，
+    所以只会给出他自己所在团队的钥匙。
+    """
+    payload = body or {}
+    token = _require(str(payload.get("token") or "").strip(), "token")
+    service = _service(client)
+    member = service.store.member_by_token(token)
+    if member is None:
+        raise OVError(401, "下发令牌无效或已重签，请在 App 里重新绑定")
+    return {"teams": service.team_keys(str(member["user_id"]))}
+
+
+def route_agent_ovkey(client: OVClient, query: dict[str, list[str]],
+                      body: dict[str, Any] | None) -> dict[str, Any]:
+    """换 OpenViking 用户钥匙（WorkBuddy 的 MCP 用这把，不是 ovgw_）。
+
+    body: {token}。令牌只对应一个人，所以只会给出他自己的钥匙。
+    """
+    payload = body or {}
+    token = _require(str(payload.get("token") or "").strip(), "token")
+    service = _service(client)
+    member = service.store.member_by_token(token)
+    if member is None:
+        raise OVError(401, "下发令牌无效或已重签，请在 App 里重新绑定")
+    return service.ov_user_key(str(member["user_id"]))
 
 
 def route_agent_bundle(client: OVClient, query: dict[str, list[str]],
@@ -82,6 +133,44 @@ def route_agent_report(client: OVClient, query: dict[str, list[str]],
     token = _require(str(payload.get("token") or "").strip(), "token")
     clients = parse_clients(payload.get("clients"))
     return _service(client).report(token, clients)
+
+
+def route_agent_enabled(client: OVClient, query: dict[str, list[str]],
+                        body: dict[str, Any] | None) -> dict[str, Any]:
+    """切换某客户端的接管开关。body: {token, client, enabled}"""
+    payload = body or {}
+    token = _require(str(payload.get("token") or "").strip(), "token")
+    client_id = _require(str(payload.get("client") or "").strip(), "client")
+    if "enabled" not in payload:
+        raise OVError(400, "缺少 enabled")
+
+    service = _service(client)
+    member = service.store.member_by_token(token)
+    if member is None:
+        raise OVError(401, "下发令牌无效或已重签，请在页面上重新生成")
+    return service.set_client_enabled(str(member["user_id"]), client_id, bool(payload.get("enabled")))
+
+
+def route_agent_models(client: OVClient, query: dict[str, list[str]],
+                       body: dict[str, Any] | None) -> dict[str, Any]:
+    """保存某人为某个客户端挑的可用模型。
+
+    body: {token, client, models}
+    用「下发令牌」鉴权而不是控制台 token：App 在成员机器上跑，拿不到也不该拿控制台 token。
+    令牌只对应一个人，所以只能改自己的选择。
+    """
+    payload = body or {}
+    token = _require(str(payload.get("token") or "").strip(), "token")
+    client_id = _require(str(payload.get("client") or "").strip(), "client")
+    models = payload.get("models")
+    if not isinstance(models, dict):
+        raise OVError(400, "models 必须是对象")
+
+    service = _service(client)
+    member = service.store.member_by_token(token)
+    if member is None:
+        raise OVError(401, "下发令牌无效或已重签，请在页面上重新生成")
+    return service.set_client_models(str(member["user_id"]), client_id, models)
 
 
 def route_agent_members(client: OVClient, query: dict[str, list[str]],
