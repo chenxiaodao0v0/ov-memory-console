@@ -303,6 +303,9 @@ function apply(desired, baseDir, options) {
     const file = resolveTarget(settingsPath());
     if (!desired || !desired.baseUrl) throw new Error("缺少网关地址，无法写入");
     if (!desired.authToken) throw new Error("缺少身份钥匙（ovgw_），无法写入");
+    // 同事机器上若从没装过 Claude Code，~/.claude 可能不存在；
+    // 不建父目录会抛裸 ENOENT，看不出是"目录没有"还是"没权限"。
+    fs.mkdirSync(path.dirname(file), { recursive: true });
 
     const loaded = readRawOrThrow(file);
     const root = JSON.parse(JSON.stringify(loaded.root));

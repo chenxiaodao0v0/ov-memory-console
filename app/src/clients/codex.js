@@ -399,6 +399,8 @@ function apply(desired, baseDir, options) {
     const file = settingsPath();
     if (!desired || !desired.baseUrl) throw new Error("缺少网关地址，无法写入");
     if (!desired.authToken) throw new Error("缺少身份钥匙（ovgw_），无法写入");
+    // 没装过 Codex 的机器上 ~/.codex 可能不存在，先建出来再写
+    fs.mkdirSync(path.dirname(file), { recursive: true });
 
     const loaded = readFile(file);
     const beforeText = loaded.text;
