@@ -37,10 +37,19 @@ function clientModule(id) {
 }
 const https = require("node:https");
 
-/* 内置控制台地址：先指向本机（方便自己测），以后换成公司地址只改这一行。
- * 默认指向公司控制台；需要临时指回本机时设环境变量 OV_AGENT_CONSOLE_URL 覆盖，不用改代码。 */
+/* 内置控制台地址：默认指向公司环境，本地联调用 OV_AGENT_CONSOLE_URL 覆盖。 */
 const BUILTIN_CONSOLE_URL = (process.env.OV_AGENT_CONSOLE_URL || "https://intra-t-ov-memory-console.exexm.com")
     .replace(/\/+$/, "");
+
+/* 历史版本把默认地址写进了 userData/config.json 并长期保留。
+ * 公司环境迁到平台域名后，这些机器升级上来仍会去连本机 8765，界面只显示"连接异常"，
+ * 看不出是地址过期。启动时命中这张表就迁移，并清掉属于旧控制台的令牌。 */
+const LEGACY_CONSOLE_URLS = new Set([
+    "http://127.0.0.1:8765",
+    "http://localhost:8765",
+    "http://192.168.10.4:8765",
+    "http://192.168.10.4:8766",
+]);
 
 /* 两种导航布局各自的最小窗口尺寸。
  * 侧边栏要占 212px，再给内容留够宽度，否则供应商行会被挤扁。 */
@@ -71,6 +80,20 @@ function readConfig() {
     // 地址是内置的：老配置里即使空着，也回退到内置地址
     if (!config.consoleUrl) config.consoleUrl = BUILTIN_CONSOLE_URL;
     return config;
+}
+
+/**
+ * 把指向旧控制台的配置迁到内置地址。
+ *
+ * 只在启动时跑一次。令牌是旧控制台签的，留着只会让新地址报 401，所以一并清掉，
+ * 让用户重新绑定——比"连上了但认不出身份"更容易理解。
+ */
+function migrateLegacyConsoleUrl() {
+    const config = store.readConfig();
+    const url = String(config.consoleUrl || "").replace(/\/+$/, "");
+    if (!LEGACY_CONSOLE_URLS.has(url)) return false;
+    store.writeConfig({ consoleUrl: BUILTIN_CONSOLE_URL, applyToken: "", userId: "" });
+    return true;
 }
 
 function writeConfig(payload) {
@@ -521,6 +544,10 @@ if (!app.requestSingleInstanceLock()) {
 
     app.whenReady().then(() => {
         store = createStore(app.getPath("userData"));
+        // 老机器上可能还存着本机 8765 / 内网 IP 的旧地址，迁到内置的公司控制台
+        if (migrateLegacyConsoleUrl()) {
+            console.log("[启动] 旧版控制台地址已迁移到", BUILTIN_CONSOLE_URL, "，需要重新绑定身份");
+        }
 
         ipcMain.handle("ov:config:get", () => ({ ...readConfig(), consoleUrl: BUILTIN_CONSOLE_URL }));
 
