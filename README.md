@@ -125,7 +125,7 @@ OpenViking 的 commit 只能写进调用者自己的空间。
 
 默认回流方式（v0.23+，`team_backflow_mode="products"`）：**复制 commit 产物，不重放原材料。**
 团队会话每轮 commit 后，OV 会在会话归档里写出 `memory_diff.json`（提炼好的结论），
-控制台直接把这些结论写进每个成员的标准记忆目录（`memories/experiences/`、`memories/entities/`，文件名带团队标识前缀），带来源标注；
+控制台直接把这些结论写进每个成员的标准记忆目录（`memories/cases/`、`memories/experiences/`、`memories/entities/`，文件名带团队标识前缀），带来源标注；
 只写文件 + 建索引，**零模型调用**，实测 12 个会话 23 份记忆 1.4 秒（旧模式同样内容要 48.9 秒起）。
 
 - 只搬结论型记忆：`cases / experiences / entities`（`team_memcopy_types` 可配），`cases` 保持 `cases/`（官方定位是「遇到类似问题时参考」的案例库，不占自动注入配额，按需检索）；
@@ -141,7 +141,7 @@ OpenViking 的 commit 只能写进调用者自己的空间。
 
 功能点与待办的状态表见 **[docs/BACKFLOW-CHECKLIST.md](docs/BACKFLOW-CHECKLIST.md)**（每轮讨论后更新）。
 
-实现文件 `src/domain/teamsync.py`，口径与踩坑见 `docs/TEAM-MEMORY-SCHEME.md` 第三章；
+实现文件 `src/domain/memcopy.py`（成品复制）与 `src/domain/teamsync.py`（调度与旧模式），**当前实现的完整口径、增量语义、已知边界与踩坑见 [docs/DESIGN-team-backflow.md](docs/DESIGN-team-backflow.md)**；早期方案见 `docs/TEAM-MEMORY-SCHEME.md` 第三章；
 团队级并发与公司服务器部署见 `docs/BACKFLOW-TEAM-ROLLOUT-PLAN.md`；
 并发场景、实测耗时与 20 人规模推演见 `docs/并发与容量梳理.md`。
 

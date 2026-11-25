@@ -70,11 +70,11 @@ ov-memory-console/
 | 流 | 入口 | 关键文件 | 落点 |
 | --- | --- | --- | --- |
 | 共享（人与人） | 共享清单 | `domain/share.py` + `core/aclops.py` | `viking://resources/share/<user>/…` |
-| 团队回流（团队 → 个人） | 定时器 / 面板按钮 | `domain/teamsync.py` + `domain/transfer.py` | 每个成员自己的空间 |
+| 团队回流（团队 → 个人） | 定时器 / 面板按钮 | `domain/memcopy.py`（products 成品复制）+ `domain/teamsync.py` | 每个成员自己的空间 `memories/<类别>/<团队代号>-<文件名>.md` |
 | 提炼（会话 → 记忆） | 提炼页 | `domain/distill.py` + `distill_store.py` | 用户空间 `memories/` |
 | 搬运（人 → 人） | 会话搬运页 | `domain/transfer.py` | 目标用户空间 |
 
-回流那条最绕，图在 [`BACKFLOW-SEQUENCE.svg`](BACKFLOW-SEQUENCE.svg)，方案在 [`TEAM-MEMORY-SCHEME.md`](TEAM-MEMORY-SCHEME.md) 第三章。
+回流那条最绕：**当前实现**（`products` 成品复制，含增量语义、已知边界与 2026-11-25 踩过的坑）见 [`DESIGN-team-backflow.md`](DESIGN-team-backflow.md)；早期方案（`messages` 重放模式）见 [`TEAM-MEMORY-SCHEME.md`](TEAM-MEMORY-SCHEME.md) 第三章，时序图在 [`BACKFLOW-SEQUENCE.svg`](BACKFLOW-SEQUENCE.svg)。
 
 ## 4. 建议的阅读顺序（6 步，每步 20-40 分钟）
 
