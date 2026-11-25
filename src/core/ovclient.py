@@ -22,7 +22,7 @@ from src.core.aclops import AclOpsMixin
 from src.core import aclops as _aclops
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -681,6 +681,17 @@ def with_provenance(content: str, user_id: str, src_uri: str, digest: str) -> st
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+# 写进文件正文的时间戳统一用北京时间。
+# 容器多半跑在 UTC，上面 `astimezone()` 会给出 +00:00，落到成员记忆文件里
+# 就变成「由控制台复制于 2026-11-25T03:12:08+00:00」——人一看就是错的（差 8 小时）。
+DISPLAY_TZ = timezone(timedelta(hours=8))
+
+
+def display_now() -> str:
+    """给人看的时间：北京时间，带 +08:00 偏移。"""
+    return datetime.now(DISPLAY_TZ).isoformat(timespec="seconds")
 
 PROVENANCE_END = "<!-- MEMORY_FIELDS"
 

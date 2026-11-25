@@ -186,7 +186,7 @@ function teamDetailHtml() {
             <button class="btn btn-sm" id="syncNowBtn">立即回流一次</button>
             <button class="btn btn-sm" id="syncResetBtn">重置失败记录</button>
         </div>
-        <div class="hint">自动把团队代号空间里的会话，按成员各自的水位增量重放进成员自己的记忆空间。</div>
+        <div class="hint" id="syncHint">—</div>
     </div>`;
 }
 
@@ -448,6 +448,13 @@ async function refreshSyncBox() {
     const box = el("syncBox");
     if (!box || !teamState.detail) return;
     const data = await api("/api/team/sync");
+    // 说明文案按模式切换：products 复制成品、messages 重放消息，两者动作完全不同
+    const hint = el("syncHint");
+    if (hint) {
+        hint.textContent = data.mode === "products"
+            ? "自动把团队空间里的 cases / experiences / entities 复制到每个成员的个人记忆，不重放消息、零模型调用。"
+            : "自动把团队代号空间里的会话，按成员各自的水位增量重放进成员自己的记忆空间。";
+    }
     const teamId = teamState.detail.team.team_id;
     const mine = (data.teams || []).find((t) => t.team_id === teamId);
     if (!mine) {

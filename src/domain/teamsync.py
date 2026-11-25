@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from src.core import db
-from src.core.ovclient import OVClient, OVError, utc_now
+from src.core.ovclient import OVClient, OVError, display_now, utc_now
 from src.domain.memcopy import DEFAULT_COPY_TYPES, MemoryCopyService, MemoryCopyStore
 from src.domain.transfer import BATCH_LIMIT, MAX_MESSAGES, specs_from_messages, wait_task
 
@@ -392,7 +392,7 @@ class TeamSyncService:
             target = self._target_session(team, session_id, member)
             self._delete_target(member_key, member, target)
             specs.insert(0, {"role": "user", "parts": [{"type": "text", "text": ORIGIN_NOTE.format(
-                name=team.name, session=session_id, at=_now()[:19])}]})
+                name=team.name, session=session_id, at=display_now()[:19].replace("T", " "))}]})
             for start in range(0, len(specs), BATCH_LIMIT):
                 self.client._request("POST", f"/api/v1/sessions/{target}/messages/batch",
                                      member_key, body={"messages": specs[start:start + BATCH_LIMIT]})

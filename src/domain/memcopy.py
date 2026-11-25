@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from src.core import db
-from src.core.ovclient import OVClient, OVError, utc_now
+from src.core.ovclient import OVClient, OVError, display_now, utc_now
 
 # 默认只复制「结论型」记忆，过程类（trajectories / events）噪音大，默认不搬
 DEFAULT_COPY_TYPES = ("cases", "experiences", "entities")
@@ -372,7 +372,7 @@ class MemoryCopyService:
             return "skip", None            # 已是当前版本
         if row.get("source_ts") and op["ts"] and row["source_ts"] > op["ts"]:
             return "skip", None            # 库里更新，不能拿旧的覆盖
-        body = PROVENANCE.format(team=team.name, source_uri=op["uri"], at=utc_now()) + content
+        body = PROVENANCE.format(team=team.name, source_uri=op["uri"], at=display_now()) + content
         dest = self._dest(member, code, op["memory_type"], relative)
         try:
             self.client.write_text(self.client.user_key(member), dest, body)
@@ -542,7 +542,7 @@ class MemoryCopyService:
                 digest = _digest(f"{team.name}\n{uri}\n{content}")
                 dest = self._dest(member, code, kind, relative)
                 if not dry_run:
-                    body = PROVENANCE.format(team=team.name, source_uri=uri, at=utc_now()) + content
+                    body = PROVENANCE.format(team=team.name, source_uri=uri, at=display_now()) + content
                     try:
                         self.client.write_text(self.client.user_key(member), dest, body)
                     except OVError:
