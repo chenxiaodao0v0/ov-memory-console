@@ -8,6 +8,18 @@
 
 ---
 
+## 0.25.7 — 2026-11-25
+
+- **团队钥匙补齐 responses / anthropic 上游**（`config.company.json` 的 `team_key_upstreams`）。
+  之前只授权 `company-gateway`，导致切到团队身份后 Claude Code（anthropic 协议）与
+  Codex（responses 协议）**每个请求都 404** `No allowed upstream matches this protocol and model`；
+  团队钥匙也只看得到 14 个模型（个人钥匙 24 个，差的是 anthropic 上游那 10 个 `claude-*` 别名）。
+- **DSH 也下发默认模型**：`DEFAULT_CLIENT_MODELS["dsh"]` 从空字典改为
+  `{"default": "deepseek-v4.1-flash-1017"}`。App 只把缺的补进模型列表，不删用户自选的。
+- 注意：团队钥匙在建团队时签发，改配置后需要重建团队（或日后补一个轮换接口）才生效。
+
+---
+
 ## 0.25.6 — 2026-11-24
 
 - 新增 `OV_DB_AUTO_INIT=1`：启动发现库里没有 `schema_version` 时自动跑一次建表
