@@ -64,6 +64,18 @@ window.OVDetail.init({
     models: () => state.models,
     saveAndToggle: (want) => saveAndToggle(want),
     closeDetail: () => closeDetail(),
+    // 详情页里的「刷新目录」：刷完把用户刚才勾选的模型恢复上（只恢复刷新后仍存在的）
+    refreshModels: async (options) => {
+        const keep = (options && options.keepPicked) || [];
+        const result = await refreshModels({ quiet: true });
+        if (result && result.ok && keep.length && state.detailId) {
+            document.querySelectorAll("#modelList .model-row").forEach((row) => {
+                const id = row.dataset.model;
+                if (keep.includes(id) && !row.classList.contains("on")) row.click();
+            });
+        }
+        return result;
+    },
 });
 
 /** 记忆归属列表与切换（实现在 identity.js）。 */

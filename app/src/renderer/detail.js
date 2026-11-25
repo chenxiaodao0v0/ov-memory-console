@@ -72,6 +72,9 @@
             const hay = `${model.id} ${model.name || ""}`.toLowerCase();
             return wanted.split(/\s+/).every((word) => hay.includes(word));
         });
+        if (!models.length) {
+            return `<div class="model-empty">还没有拉到模型目录，点上方「刷新目录」试一次。</div>`;
+        }
         if (!shown.length) {
             return `<div class="model-empty">没有匹配「${esc(keyword)}」的模型</div>`;
         }
@@ -132,6 +135,7 @@
                     </span>
                     <span class="model-count" id="modelCount">${picked.size} / ${models.length}</span>
                     <span class="model-links">
+                        <a href="#" id="modelRefresh">刷新目录</a>
                         <a href="#" id="pickAll">全选</a>
                         <a href="#" id="pickNone">清空</a>
                     </span>
@@ -156,6 +160,26 @@
                 if (row.classList.contains("on") !== on) row.click();
             });
         };
+        if ($("modelRefresh")) {
+            $("modelRefresh").addEventListener("click", async (event) => {
+                event.preventDefault();
+                const link = $("modelRefresh");
+                if (!link || link.dataset.busy === "1") return;
+                link.dataset.busy = "1";
+                link.textContent = "刷新中…";
+                // 刷新会重渲染整页，先把用户当前的勾选记下来，刷新后恢复
+                const before = [...collectPicked()];
+                try {
+                    await deps.refreshModels({ keepPicked: before });
+                } finally {
+                    const again = $("modelRefresh");
+                    if (again) {
+                        again.dataset.busy = "";
+                        again.textContent = "刷新目录";
+                    }
+                }
+            });
+        }
         if ($("pickAll")) $("pickAll").addEventListener("click", (event) => { event.preventDefault(); setAll(true); });
         if ($("pickNone")) $("pickNone").addEventListener("click", (event) => { event.preventDefault(); setAll(false); });
         bindModelRows(onChange);
