@@ -108,7 +108,7 @@ function transferRow(s) {
             <span class="transfer-item-main">
                 <span class="transfer-item-id">${esc(s.session_id)}</span>
                 <span class="transfer-item-meta">
-                    ${s.message_count} 条消息 · 已提交 ${s.commit_count} 次 · ${esc((s.updated_at || "").slice(0, 16))}
+                    ${s.message_count} 条消息 · 已提交 ${s.commit_count} 次 · ${esc(fmtTime(s.updated_at))}
                 </span>
             </span>
         </label>
@@ -171,7 +171,7 @@ function transferHistoryHtml() {
                 <tbody>
                 ${rows.map((r) => `
                     <tr>
-                        <td>${esc((r.created_at || "").replace("T", " "))}</td>
+                        <td>${esc(fmtTime(r.created_at))}</td>
                         <td>${esc(r.from_user)} → ${esc(r.to_user)}</td>
                         <td class="transfer-mono">${esc((r.session_id || "").slice(0, 28))}</td>
                         <td>${r.messages}</td>

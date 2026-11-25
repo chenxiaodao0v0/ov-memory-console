@@ -59,7 +59,7 @@ function arbitrationCardHtml(item) {
             <span class="arb-user">来自 ${esc(item.user || "")}</span>
             <span class="grow"></span>
             <span class="arb-status ${cls}">${statusText}</span>
-            <span class="arb-time">${esc(String(item.time || "").slice(0, 16).replace("T", " "))}</span>
+            <span class="arb-time">${esc(fmtTime(item.time))}</span>
         </div>
         <div class="arb-targets">
             ${kindsSummary(item)}

@@ -247,7 +247,7 @@ function composeBundlesHtml() {
                 <div class="compose-bundle">
                     <div class="compose-bundle-head">
                         <span class="compose-bundle-name">${esc(bundle.title || "（未命名）")}</span>
-                        <span class="hint">${esc((bundle.created_at || "").slice(0, 16))}
+                        <span class="hint">${esc(fmtTime(bundle.created_at))}
                             · 发到 ${bundle.targets.length} 处</span>
                     </div>
                     <ul class="compose-bundle-targets">

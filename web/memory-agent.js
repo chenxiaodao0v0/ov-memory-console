@@ -267,7 +267,7 @@ function agentCommandText(token) {
 function shortTime(value) {
     if (!value) return "";
     const text = String(value);
-    return text.length >= 16 ? text.slice(0, 16).replace("T", " ") : text;
+    return fmtTime(text);
 }
 
 PAGES["memory-agent"] = renderMemoryAgentPage;

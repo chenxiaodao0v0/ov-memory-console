@@ -1,0 +1,240 @@
+/* 规则卡片页
+ *
+ * 只用 app.css 里真实存在的变量：
+ *   --bg-panel / --bg-subtle / --bg-hover / --border / --border-strong
+ *   --text-1 / --text-2 / --text-3 / --success / --warning / --danger / --info
+ * 写错变量名时 CSS 会静默丢弃整条声明，页面看起来「没样式」但控制台不报错。
+ */
+
+.rule-card {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    margin-bottom: 10px;
+    overflow: hidden;
+}
+
+.rule-card summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    cursor: pointer;
+    list-style: none;
+}
+
+.rule-card summary::-webkit-details-marker { display: none; }
+
+.rule-card summary:hover { background: var(--bg-hover); }
+
+.rule-name {
+    font-size: var(--fs-md);
+    font-weight: 600;
+    color: var(--text-1);
+}
+
+.rule-meta {
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    font-family: var(--font-mono);
+}
+
+.rule-body {
+    padding: 0 14px 14px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-subtle);
+}
+
+.rule-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+    padding: 12px 0;
+}
+
+.rule-field { min-width: 0; }
+
+.rule-label {
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    margin-bottom: 5px;
+    text-transform: none;
+}
+
+.rule-value {
+    font-size: var(--fs-sm);
+    color: var(--text-1);
+    line-height: var(--lh-base);
+    word-break: break-word;
+}
+
+.rule-value b { font-weight: 600; }
+
+.rule-member {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    margin: 0 4px 4px 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--bg-panel);
+    font-size: var(--fs-xs);
+    color: var(--text-1);
+}
+
+.rule-member i {
+    font-style: normal;
+    color: var(--text-3);
+    font-size: 11px;
+}
+
+.rule-tenant {
+    display: inline-block;
+    padding: 1px 7px;
+    margin: 0 4px 4px 0;
+    border-radius: 999px;
+    background: var(--info-light);
+    color: var(--info);
+    font-size: var(--fs-xs);
+}
+
+.rule-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding-top: 4px;
+}
+
+.rule-detail {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--border-strong);
+}
+
+.rule-section + .rule-section { margin-top: 14px; }
+
+.rule-section .rule-label { margin-bottom: 8px; }
+
+/* ---------- ACL 快照 ---------- */
+
+.acl-list { display: grid; gap: 6px; }
+
+.acl-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--bg-panel);
+    font-size: var(--fs-sm);
+}
+
+.acl-uri {
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.acl-entries {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-left: auto;
+}
+
+/* ---------- 记忆表 ---------- */
+
+.rule-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--fs-sm);
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    overflow: hidden;
+}
+
+.rule-table th {
+    text-align: left;
+    font-weight: 500;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-subtle);
+}
+
+.rule-table td {
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-2);
+}
+
+.rule-table tr:last-child td { border-bottom: none; }
+
+.rule-cell-title {
+    color: var(--text-1);
+    max-width: 420px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ---------- 规则表单 ---------- */
+
+.rule-form { margin-top: 12px; }
+
+.rule-form-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 12px 16px;
+    padding: 14px 0 4px;
+}
+
+.rule-form-grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+}
+
+.rule-form-grid input {
+    padding: 7px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: var(--bg-panel);
+    color: var(--text-1);
+    font-size: var(--fs-sm);
+    font-family: inherit;
+}
+
+.rule-form-grid input:focus {
+    outline: none;
+    border-color: var(--brand);
+}
+
+.rule-form-grid input[readonly] {
+    background: var(--bg-subtle);
+    color: var(--text-3);
+}
+
+.rule-form-grid .rule-form-wide { grid-column: 1 / -1; }
+
+.rule-form-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0 2px;
+}
+
+@media (max-width: 720px) {
+    .rule-card summary { flex-wrap: wrap; }
+    .rule-cell-title { max-width: 180px; }
+}

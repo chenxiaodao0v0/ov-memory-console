@@ -225,7 +225,7 @@ async function loadDistillPreview(me) {
         distillSegments = segments;
         if (box) {
             const extra = data.baseline
-                ? `<div class="hint">上次提炼：${esc(String(data.baseline.at).slice(0, 16).replace("T", " "))}`
+                ? `<div class="hint">上次提炼：${esc(fmtTime(data.baseline.at))}`
                   + `（产出 ${data.baseline.outputs} 篇，本次已排除）</div>`
                 : "";
             // 首次提炼没有增量基线：自动退回「不限」，避免按钮死锁

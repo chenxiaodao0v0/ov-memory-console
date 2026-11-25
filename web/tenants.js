@@ -78,7 +78,7 @@ function tenantItemsHtml(detail, projects) {
             <td class="t-match">${item.matched_in === "text"
                 ? '<span class="badge warn" title="正文命中，建议复核">正文</span>'
                 : '<span class="badge">标题</span>'}</td>
-            <td class="t-time">${esc((item.collected_at || "").slice(0, 10))}</td>
+            <td class="t-time">${esc(fmtDate(item.collected_at))}</td>
             <td class="t-actions">
                 <button class="btn btn-sm" data-view="${esc(item.uri)}">查看</button>
                 ${item.source ? `<a class="btn btn-sm" href="#" data-copy="${esc(item.source)}">源</a>` : ""}
@@ -315,9 +315,9 @@ function scheduleHtml(sched) {
                 <select id="schedInterval" class="select-sm">${options}</select>
             </label>
             <span class="tenant-sched-state" id="schedState">
-                ${on ? `已开启 · 下次 ${esc(sched.next_run_at ? sched.next_run_at.replace("T", " ").slice(5, 16) : "待定")}`
+                ${on ? `已开启 · 下次 ${esc(sched.next_run_at ? fmtTime(sched.next_run_at, { short: 1 }) : "待定")}`
                      : "已关闭"}
-                ${sched.last_run_at ? ` · 上次 ${esc(sched.last_run_at.replace("T", " ").slice(5, 16))}` : ""}
+                ${sched.last_run_at ? ` · 上次 ${esc(fmtTime(sched.last_run_at, { short: 1 }))}` : ""}
             </span>
             <span class="grow"></span>
             <button class="btn btn-sm" id="schedRunBtn"${sched.running ? " disabled" : ""}>
@@ -340,7 +340,7 @@ async function saveSchedule() {
         });
         state.textContent = sched.enabled
             ? `已开启 · 间隔 ${sched.interval_hours} 小时 · 下次 ${
-                sched.next_run_at ? sched.next_run_at.replace("T", " ").slice(5, 16) : "待定"}`
+                sched.next_run_at ? fmtTime(sched.next_run_at, { short: 1 }) : "待定"}`
             : "已关闭";
     } catch (error) {
         state.textContent = `保存失败：${error.message}`;
@@ -384,7 +384,7 @@ function batchRowsHtml(batches) {
         const can = b.can_rollback;
         return `<tr>
             <td class="mono">#${b.id}</td>
-            <td>${esc((b.started_at || "").replace("T", " ").slice(0, 16))}</td>
+            <td>${esc(fmtTime(b.started_at))}</td>
             <td>${esc(b.user_id)}</td>
             <td>复制 ${s.copied || 0} · 跳过 ${s.skipped || 0}</td>
             <td><span class="badge ${b.status === "done" ? "ok" : ""}">${statusText[b.status] || b.status}</span></td>
