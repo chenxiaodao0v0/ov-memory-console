@@ -295,7 +295,10 @@ function ensureModelInList(lines, providerLine, entryEnd, modelId) {
     const range = childRange(lines, modelsLine, entryEnd);
     const pattern = new RegExp(`^\\s*-\\s*id:\\s*${modelId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`);
     if (lines.slice(range.start, range.end).some((line) => pattern.test(line))) return;
-    lines.splice(range.end, 0, ...entry);
+    // 插在最后一条模型之后，不要插到列表尾部的空行后面（会留一个突兀的空行）
+    let tail = range.end;
+    while (tail > range.start && !lines[tail - 1].trim()) tail -= 1;
+    lines.splice(tail, 0, ...entry);
 }
 
 /**
