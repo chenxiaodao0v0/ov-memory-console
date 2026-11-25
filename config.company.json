@@ -31,7 +31,9 @@
   "team_sync_lease_seconds": 600,
   "team_key_policy": "memory-on",
   "team_key_upstreams": [
-    "company-gateway"
+    "company-gateway",
+    "company-gateway-responses",
+    "company-gateway-anthropic"
   ],
   "team_backflow_mode": "products",
   "team_memcopy_types": [
