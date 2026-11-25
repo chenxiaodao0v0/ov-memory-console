@@ -106,6 +106,75 @@ npm run build:win
 
 本地联调指回本机控制台：`$env:OV_AGENT_CONSOLE_URL = "http://127.0.0.1:8765"`。
 
+---
+
+## 发版与更新
+
+### 一、自动更新怎么工作
+
+走 `electron-builder` 的 **generic provider**：把一个静态目录当成更新源。App 启动 15 秒后
+拉该目录下的 `latest.yml`，版本号比当前新就在后台下载，下完弹「立即重启 / 稍后」。
+托盘菜单里也有「检查更新」，随时可手动触发。
+
+更新源地址写在 `electron-builder.yml` 的 `publish.url`，构建时会打进包里的
+`resources/app-update.yml`：
+
+```yaml
+publish:
+  provider: generic
+  url: https://intra-t-ov-memory-console.exexm.com/ov-agent
+```
+
+> 换地址时改这一行重新构建；联调不想重建时可用 `$env:OV_AGENT_UPDATE_URL` 临时覆盖。
+
+### 二、一次发版的完整步骤
+
+```powershell
+cd app
+# 1. 改版本号（必须递增，否则不会被识别成新版本）
+#    package.json → "version": "0.1.2"
+
+# 2. 构建
+npm run build:win
+
+# 3. 把这三样上传到更新目录（同一个目录下）
+#    dist/latest.yml
+#    dist/ov-memory-agent-0.1.2-x64.exe
+#    dist/ov-memory-agent-0.1.2-x64.exe.blockmap
+```
+
+**只上传 `latest.yml` + exe 不够**——缺 `.blockmap` 会退化成全量下载，同事要等整个 116MB。
+
+上传完成后，已装旧版的同事下次启动（或点托盘「检查更新」）就会收到提示。
+
+### 三、两种分发包的差别
+
+| | 安装版 `-x64.exe` | 免安装版 `-portable.exe` |
+| --- | --- | --- |
+| 自动更新 | ✅ 支持 | ❌ **不支持**（`electron-updater` 只认 NSIS 安装版） |
+| 共享同一份配置 | 是（都在 `%APPDATA%`） | 是 |
+| 适用 | 长期使用、希望自动升级 | 临时试用、拷 U 盘 |
+
+想让同事都能自动更新，就统一发**安装版**；发免安装版等于放弃自动更新。
+
+### 四、更新后要按一下「重新应用」
+
+App 自身更新（改了写配置的逻辑）**不会**自动重写同事机器上的 Claude Code / Codex / DSH /
+WorkBuddy 配置——唯一的自动入口是「切换记忆归属」，而只有个人身份时切到个人会被跳过（代码里
+`identity === bundle.identity` 直接 return）。
+
+所以身份页加了「客户端配置 → 重新应用」按钮：把已开启的客户端按当前期望态重写一遍，
+结果会显示“已更新 N 个”或具体失败原因。
+
+**发版时记得在通知里带上这一句**：升级后进「身份」页点一次「重新应用」。
+
+### 五、已知限制
+
+- **免签名**：自动更新能跑，但新版本 exe 首次启动仍可能触发 SmartScreen。企业内部分发建议
+  申请一张内网代码签名证书，或在通知里说明「点更多信息 → 仍要运行」。
+- **版本号单调递增**：`electron-updater` 只比版本号大小，回退版本不会触发更新。
+- **更新源必须可匿名读**：`latest.yml` 与 exe 走同一份 HTTP 静态目录，不需要鉴权。
+
 ## 安全约定
 
 - 渲染进程：`contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`，并带 CSP（只允许本地脚本与样式）。

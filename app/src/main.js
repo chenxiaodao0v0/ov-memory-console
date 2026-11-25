@@ -241,11 +241,119 @@ function createTray() {
     const menu = Menu.buildFromTemplate([
         { label: "打开面板", click: () => showWindow() },
         { label: "立即检查配置", click: () => { poll(); showWindow(); } },
+        { label: "检查更新", click: () => { checkForUpdates({ manual: true }); } },
         { type: "separator" },
         { label: "退出", click: () => { app.isQuitting = true; app.quit(); } },
     ]);
     tray.setContextMenu(menu);
     tray.on("click", () => showWindow());
+}
+
+/* ---------- 自动更新 ----------
+ *
+ * 发布通道是内网静态目录（electron-builder 的 generic provider）：把 latest.yml 与
+ * 安装包一起放到同一个 URL 下，App 启动时比对版本、后台下载、提示重启。
+ *
+ * 两个约束：
+ *   1. 只有 NSIS 安装版能自动更新。portable 版（PORTABLE_EXECUTABLE_DIR 非空）跳过，
+ *      否则会在临时解包目录里尝试替换自己。
+ *   2. 版本号必须递增（package.json 的 version），否则不会被识别成新版本。
+ *
+ * 内网地址在构建时写进 app-update.yml；运行时可用 OV_AGENT_UPDATE_URL 覆盖，方便联调。
+ */
+let updater = null;
+let updateState = { status: "idle", text: "" };
+
+function isPortable() {
+    return Boolean(process.env.PORTABLE_EXECUTABLE_DIR);
+}
+
+function updaterModule() {
+    if (updater !== null) return updater;
+    try {
+        updater = require("electron-updater");
+    } catch (error) {
+        updater = false;   // 未安装或被打包裁剪：静默降级，不影响主流程
+    }
+    return updater;
+}
+
+function setUpdateState(status, text) {
+    updateState = { status, text };
+    if (status === "downloaded" || status === "error") {
+        applyState({});
+    }
+}
+
+/** 检查更新。manual=true 时把结果直接弹给用户，否则只在拿到新版本时提示。 */
+async function checkForUpdates(options) {
+    const manual = Boolean(options && options.manual);
+    if (isPortable()) {
+        if (manual) showWindow(), notifyUpdate("当前是免安装版，无法自动更新。请下载新的 exe 覆盖。");
+        return { ok: false, reason: "portable" };
+    }
+    const mod = updaterModule();
+    if (!mod) {
+        if (manual) notifyUpdate("这个版本没有内置更新能力。");
+        return { ok: false, reason: "no-updater" };
+    }
+    const { autoUpdater } = mod;
+    try {
+        const overrideUrl = String(process.env.OV_AGENT_UPDATE_URL || "").trim();
+        if (overrideUrl) autoUpdater.setFeedURL({ provider: "generic", url: overrideUrl });
+        autoUpdater.autoDownload = true;
+        autoUpdater.autoInstallOnAppQuit = true;
+        const result = await autoUpdater.checkForUpdates();
+        const latest = result && result.updateInfo ? result.updateInfo.version : "";
+        const current = app.getVersion();
+        if (latest && latest !== current) {
+            setUpdateState("downloading", `正在下载 ${latest}…`);
+            return { ok: true, update: latest, current };
+        }
+        setUpdateState("idle", "已是最新版本");
+        if (manual) notifyUpdate(`已是最新版本（v${current}）。`);
+        return { ok: true, update: "", current };
+    } catch (error) {
+        setUpdateState("error", `更新检查失败：${error.message}`);
+        if (manual) notifyUpdate(`更新检查失败：${error.message}`);
+        return { ok: false, error: error.message };
+    }
+}
+
+function notifyUpdate(text) {
+    try {
+        const { dialog } = require("electron");
+        dialog.showMessageBox({ type: "info", title: "记忆代理", message: text, buttons: ["好"] });
+    } catch (error) { /* 无界面环境忽略 */ }
+}
+
+function startUpdater() {
+    const mod = updaterModule();
+    if (!mod || isPortable()) return;
+    const { autoUpdater } = mod;
+    autoUpdater.on("update-available", (info) => setUpdateState("available", `发现新版本 ${info.version}`));
+    autoUpdater.on("update-not-available", () => setUpdateState("idle", "已是最新版本"));
+    autoUpdater.on("download-progress", (progress) => {
+        setUpdateState("downloading", `下载中 ${Math.round(progress.percent || 0)}%`);
+    });
+    autoUpdater.on("update-downloaded", (info) => {
+        setUpdateState("downloaded", `v${info.version} 已下载`);
+        const { dialog } = require("electron");
+        dialog.showMessageBox({
+            type: "info", title: "记忆代理", buttons: ["立即重启", "稍后"],
+            defaultId: 0, cancelId: 1,
+            message: `新版本 v${info.version} 已下载完成。`,
+            detail: "重启后会换上新版本。配置、钥匙与已接管的客户端不会受影响。",
+        }).then((choice) => {
+            if (choice.response === 0) {
+                app.isQuitting = true;
+                autoUpdater.quitAndInstall();
+            }
+        }).catch(() => { /* 用户关掉对话框就下次再说 */ });
+    });
+    autoUpdater.on("error", (error) => setUpdateState("error", `更新失败：${error.message}`));
+    // 启动后缓一会儿再查，先让控制台轮询与界面就绪
+    setTimeout(() => { checkForUpdates({ manual: false }).catch(() => {}); }, 15000);
 }
 
 /* ---------- 轮询：只问"配置该变了没" ---------- */
@@ -632,7 +740,10 @@ if (!app.requestSingleInstanceLock()) {
             platform: process.platform,
         }));
         ipcMain.handle("ov:state:get", () => lastState);
+        ipcMain.handle("ov:update:check", () => checkForUpdates({ manual: true }));
+        ipcMain.handle("ov:update:state", () => updateState);
         require("./teamai").registerIpc(ipcMain);   // 技能页（teamai skill 管理）
+        startUpdater();                              // 自动更新（安装版才有）
 
         // 布局切换时同步最小窗口尺寸：侧边栏窄窗会把内容压扁
         ipcMain.handle("ov:window:layout", (_event, payload) => {
@@ -650,6 +761,18 @@ if (!app.requestSingleInstanceLock()) {
         ipcMain.handle("ov:check", async () => { await poll(); return lastState; });
         // ---- 本机凭据：只回掩码，明文不进界面 ----
         ipcMain.handle("ov:probe:models", () => probeModels());
+
+        // 把已开启的客户端按当前期望态重写一遍。
+        // App 自身更新后（写配置的逻辑变了），这是唯一能让客户端跟上来的显式入口——
+        // 自动入口只有"切换记忆归属"，而只有个人身份时切到个人会被直接跳过。
+        ipcMain.handle("ov:clients:reapply", async () => {
+            const config = readConfig();
+            if (!config.applyToken) return { ok: false, error: "还没绑定身份" };
+            if (!lastState.bundle) await poll();
+            const results = reapplyEnabledClients();
+            await poll();
+            return { ok: true, results };
+        });
 
         // 保存某客户端挑的模型（存控制台，按人）
         // 接管开关：开=写入配置，关=还原成接管前的样子

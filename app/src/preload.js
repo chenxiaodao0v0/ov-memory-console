@@ -45,6 +45,11 @@ contextBridge.exposeInMainWorld("ovAgent", {
     saveModels: (payload) => ipcRenderer.invoke("ov:models:save", payload),
     setClientEnabled: (payload) => ipcRenderer.invoke("ov:client:setEnabled", payload),
 
+    // 把所有已开启的客户端按当前期望态重写一遍（App 更新后用）
+    reapplyClients: () => ipcRenderer.invoke("ov:clients:reapply"),
+    // 手动检查更新（自动更新走后台，这里给用户一个入口）
+    checkUpdate: () => ipcRenderer.invoke("ov:update:check"),
+    getUpdateState: () => ipcRenderer.invoke("ov:update:state"),
     // 各客户端：预览 / 应用 / 还原（传 client id，如 "claude-code" / "codex"）
     clientPreview: (id) => ipcRenderer.invoke("ov:client:preview", id),
     clientApply: (id) => ipcRenderer.invoke("ov:client:apply", id),

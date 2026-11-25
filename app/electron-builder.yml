@@ -24,6 +24,14 @@ files:
 
 asar: true
 
+# 自动更新通道：内网静态目录（generic provider）。
+# 把 dist/ 下的 latest.yml、exe、.blockmap 一起放到这个 URL 指向的目录即可，
+# App 启动后比对 latest.yml 里的版本号决定是否下载。
+# 构建时可用 `-c.publish.url=...` 覆盖；运行时可用 OV_AGENT_UPDATE_URL 覆盖（联调用）。
+publish:
+  provider: generic
+  url: https://intra-t-ov-memory-console.exexm.com/ov-agent
+
 win:
   target:
     - target: nsis

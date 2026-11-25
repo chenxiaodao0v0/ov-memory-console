@@ -580,6 +580,40 @@ async function saveAndToggle(wantEnabled) {
     }
 }
 
+/* ---------- 重新应用全部客户端 ----------
+ *
+ * App 自身更新（写配置的逻辑变了）之后，同事机器上的客户端配置不会自动跟着改：
+ * 唯一的自动入口是"切换记忆归属"，而只有个人身份时切到个人会被直接 return。
+ * 所以给一个显式按钮，把已开启的客户端按当前期望态重写一遍。
+ */
+async function reapplyClients() {
+    const btn = $("reapplyClientsBtn");
+    const hint = $("reapplyHint");
+    btn.disabled = true;
+    const original = btn.textContent;
+    btn.textContent = "应用中…";
+    try {
+        const result = await window.ovAgent.reapplyClients();
+        const ok = (result.results || []).filter((item) => item.ok).length;
+        const bad = (result.results || []).filter((item) => !item.ok);
+        if (result.ok === false) {
+            hint.textContent = "无法重写：" + (result.error || "未知原因");
+        } else if (!result.results || !result.results.length) {
+            hint.textContent = "还没有开启任何客户端，先去「供应商」页开启。";
+        } else if (bad.length) {
+            hint.textContent = `已更新 ${ok} 个，${bad.length} 个失败：` + bad.map((item) => `${item.id}（${item.error}）`).join("；");
+        } else {
+            hint.textContent = `已按当前期望态重写 ${ok} 个客户端。改完开新会话即可生效。`;
+        }
+        if (typeof refresh === "function") await refresh();
+    } catch (error) {
+        hint.textContent = "重写失败：" + (error && error.message ? error.message : error);
+    } finally {
+        btn.disabled = false;
+        btn.textContent = original;
+    }
+}
+
 /* ---------- 模型目录 ---------- */
 
 async function probe() {
@@ -660,6 +694,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     $("bindBtn").addEventListener("click", doBind);
     $("unbindBtn").addEventListener("click", doUnbind);
     $("probeBtn").addEventListener("click", probe);
+    $("reapplyClientsBtn").addEventListener("click", reapplyClients);
     $("backBtn").addEventListener("click", closeDetail);
     $("viewIdentityBtn").addEventListener("click", () => switchView("identity"));
     $("bindVendorKey").addEventListener("keydown", (event) => {
