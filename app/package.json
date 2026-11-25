@@ -1,6 +1,6 @@
 {
   "name": "ov-memory-agent-app",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "description": "记忆代理桌面端：照着控制台的指示，把本机 AI 客户端接到 OpenViking 网关",
   "main": "src/main.js",

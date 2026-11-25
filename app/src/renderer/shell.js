@@ -361,14 +361,24 @@ function subText(item) {
     return count ? `已选 ${count} 个模型` : "还没选模型";
 }
 
+/**
+ * 「已选 N 个模型」里的 N。
+ *
+ * 必须按**去重后的模型 id** 数，不能按槽位数：
+ * DSH 的 mapping 同时有 `default: X` 和 `models: ["X"]`，槽位法会数成 2，
+ * 于是 DSH 里明明只有 1 个模型，App 列表上却显示"已选 2 个模型"（实测反馈）。
+ */
 function selectedModelCount(clientId) {
     const mapping = (state.bundle && state.bundle.client_models || {})[clientId] || {};
-    let count = 0;
+    const seen = new Set();
     for (const [slot, value] of Object.entries(mapping)) {
         if (slot === "_missing") continue;
-        count += Array.isArray(value) ? value.length : (String(value || "").trim() ? 1 : 0);
+        for (const entry of (Array.isArray(value) ? value : [value])) {
+            const id = String(entry || "").trim();
+            if (id) seen.add(id);
+        }
     }
-    return count;
+    return seen.size;
 }
 
 function providerRowHtml(item, index) {

@@ -38,8 +38,10 @@ const KEEP_BACKUPS = 10;
 const CLIENT = {
     id: "dsh",
     name: "DSH",
-    restart: "none",
-    hint: "下一次请求即生效（DSH 会重写配置，需要时点一次「应用」补回）",
+    // 实测：改完 patch 后 DSH 里看不到新供应商，重启一次才出现。
+    // 之前写 none 会误导用户以为不用重启。
+    restart: "required",
+    hint: "改完必须重启 DSH 才会加载新供应商；DSH 重写配置后再点一次「应用」补回",
 };
 
 /* ---------- 路径 ---------- */
