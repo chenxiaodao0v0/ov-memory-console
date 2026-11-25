@@ -4,6 +4,9 @@
 
 每次发版：改 `VERSION` → 写 `CHANGELOG` → 打标签 → 跑一次 `src/tools/version_index.py`。
 
+> 本文只管**控制台服务端**。桌面端「记忆代理 App」是独立的产物与版本号，
+> 发版步骤（改 `app/package.json` → 构建 → 上传更新源）见 [`RELEASE-app.md`](RELEASE-app.md)。
+
 ## 发版四步
 
 ### 1. 更新 VERSION

@@ -110,6 +110,9 @@ npm run build:win
 
 ## 发版与更新
 
+> 完整发版操作清单（版本号、构建、上传、验证、回滚、常见错误）见
+> [`../docs/RELEASE-app.md`](../docs/RELEASE-app.md)。本节只讲原理与要点。
+
 ### 一、自动更新怎么工作
 
 走 `electron-builder` 的 **generic provider**：把一个静态目录当成更新源。App 启动 15 秒后
