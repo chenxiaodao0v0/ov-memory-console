@@ -210,8 +210,15 @@ function desiredValues(desired) {
     const api = currentApi === "anthropic-messages" ? "anthropic-messages" : "openai-completions";
     const base = String(desired.baseUrl || "").replace(/\/+$/, "");
     const baseURL = api === "anthropic-messages" ? base : (base.endsWith("/v1") ? base : base + "/v1");
-    const model = (desired.models && desired.models.default) || "";
-    return { api, baseURL, model };
+    const single = String((desired.models && desired.models.default) || "").trim();
+    const explicit = Array.isArray(desired.models && desired.models.models)
+        ? desired.models.models.map((item) => String(item).trim()).filter(Boolean) : [];
+    // 新建供应商时的初始模型列表：控制台钉死的列表 > 网关模型目录 > 单个默认模型。
+    // 只用单个默认模型会让选择器里只有一个选项，而 DSH 记住的旧选择不在里面，
+    // 于是出现"显示已选一个模型、但选择器里没有勾选"。
+    const catalog = Array.isArray(desired.catalog) ? desired.catalog.filter(Boolean) : [];
+    const seedModels = explicit.length ? explicit : (catalog.length ? catalog : (single ? [single] : []));
+    return { api, baseURL, model: single, seedModels };
 }
 
 /* ---------- 从零搭建（新人第一次接入） ----------
@@ -226,7 +233,7 @@ function desiredValues(desired) {
  */
 
 /** 生成 openviking provider 块（缩进由调用方给）。 */
-function providerBlockLines(indent, api, baseURL, upstreamKey, model) {
+function providerBlockLines(indent, api, baseURL, upstreamKey, models) {
     const i0 = " ".repeat(indent);
     const i1 = " ".repeat(indent + 2);
     const i2 = " ".repeat(indent + 4);
@@ -239,20 +246,22 @@ function providerBlockLines(indent, api, baseURL, upstreamKey, model) {
         `${i1}headers:`,
         `${i2}${HEADER_NAME}: ${upstreamKey}`,
     ];
-    if (model) {
-        lines.push(`${i1}models:`, `${i2}- id: ${model}`, `${i2}  name: ${model}`);
+    const list = Array.isArray(models) ? models.filter(Boolean) : (models ? [models] : []);
+    if (list.length) {
+        lines.push(`${i1}models:`);
+        for (const id of list) lines.push(`${i2}- id: ${id}`, `${i2}  name: ${id}`);
     }
     return lines;
 }
 
 /** 生成整条 patch 条目（含 providers 与 openviking 块）。 */
-function entryLines(api, baseURL, upstreamKey, model) {
+function entryLines(api, baseURL, upstreamKey, models) {
     return [
         `- id: ${PLUGIN_ID}`,
         `  name: "${PLUGIN_NAME}"`,
         `  config:`,
         `    providers:`,
-        ...providerBlockLines(6, api, baseURL, upstreamKey, model),
+        ...providerBlockLines(6, api, baseURL, upstreamKey, models),
     ];
 }
 
@@ -313,14 +322,14 @@ function ensureEntryLines(lines, want, upstreamKey) {
         // 找 config: 插 providers
         const configLine = findKeyLineIn(lines, existing.start, existing.end, "config", 2);
         const out = lines.slice();
-        const block = [`    providers:`, ...providerBlockLines(6, want.api, want.baseURL, upstreamKey, want.model)];
+        const block = [`    providers:`, ...providerBlockLines(6, want.api, want.baseURL, upstreamKey, want.seedModels)];
         if (configLine >= 0) out.splice(configLine + 1, 0, ...block);
         else out.splice(existing.end, 0, `  config:`, ...block);
         return out;
     }
 
     const out = lines.slice();
-    const block = entryLines(want.api, want.baseURL, upstreamKey, want.model);
+    const block = entryLines(want.api, want.baseURL, upstreamKey, want.seedModels);
 
     // 空数组 `[]`：直接替换
     const emptyIdx = out.findIndex((l) => l.trim() === "[]");
@@ -465,7 +474,7 @@ function applyPatch(desired, baseDir, options) {
     if (parsed.providerLine < 0) {
         // 有 providers 段但没有 openviking：整块插进去
         lines.splice(parsed.providersLine + 1, 0,
-            ...providerBlockLines(6, want.api, want.baseURL, desired.upstreamKey, want.model));
+            ...providerBlockLines(6, want.api, want.baseURL, desired.upstreamKey, want.seedModels));
     } else {
         const block = childRange(lines, parsed.providerLine, parsed.entry.end);
         // 只改这几个键；models 等其它键原样保留

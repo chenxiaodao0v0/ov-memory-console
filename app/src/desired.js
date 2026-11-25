@@ -43,6 +43,8 @@ function buildDesired(store, clientId, bundle, options) {
         authToken,
         upstreamKey: creds.vendorKey,
         models,
+        // 网关支持的模型 id：DSH 新建供应商时用它填初始列表（不覆盖已有列表）
+        catalog: (options && Array.isArray(options.catalog)) ? options.catalog : [],
         missing: [
             authToken ? "" : "个人身份钥匙 ovgw_（控制台不持有，需要你本机填一次）",
             creds.vendorKey ? "" : "厂商钥匙 sk-",

@@ -298,6 +298,15 @@ async function checkForUpdates(options) {
         return { ok: false, reason: "no-updater" };
     }
     const { autoUpdater } = mod;
+    // 没配置更新源（既没有 app-update.yml，也没有 OV_AGENT_UPDATE_URL）时不要真去请求：
+    // 会得到一个 404 或者 ERR_UPDATER_CHANNEL_FILE_NOT_FOUND，界面上却只能看到一句"更新失败"。
+    if (!hasUpdateFeed()) {
+        setUpdateState("disabled", "未配置更新源");
+        if (manual) {
+            notifyUpdate("当前版本没有配置更新源，更新方式为「下载新的安装包覆盖安装」。");
+        }
+        return { ok: false, reason: "no-feed" };
+    }
     try {
         const overrideUrl = String(process.env.OV_AGENT_UPDATE_URL || "").trim();
         if (overrideUrl) autoUpdater.setFeedURL({ provider: "generic", url: overrideUrl });
@@ -317,6 +326,18 @@ async function checkForUpdates(options) {
         setUpdateState("error", `更新检查失败：${error.message}`);
         if (manual) notifyUpdate(`更新检查失败：${error.message}`);
         return { ok: false, error: error.message };
+    }
+}
+
+/** 是否配置了更新源：构建时打进 app-update.yml，或运行时用环境变量覆盖。 */
+function hasUpdateFeed() {
+    if (String(process.env.OV_AGENT_UPDATE_URL || "").trim()) return true;
+    try {
+        const path = require("node:path");
+        const fs = require("node:fs");
+        return fs.existsSync(path.join(process.resourcesPath || "", "app-update.yml"));
+    } catch (error) {
+        return false;
     }
 }
 
@@ -492,8 +513,11 @@ function syncOvUserKey() {
 /* ---------- 期望态（实现在 desired.js） ---------- */
 
 function buildDesired(clientId, bundle) {
-    return desired.buildDesired(store, clientId, bundle,
-        { ovUserKey: store.readCredentials().ovUserKey });
+    return desired.buildDesired(store, clientId, bundle, {
+        ovUserKey: store.readCredentials().ovUserKey,
+        // 探测到的网关模型目录：只在"新建供应商"时用来填初始列表，不覆盖用户已有的选择
+        catalog: lastState.models || [],
+    });
 }
 
 function reapplyEnabledClients() {
@@ -583,6 +607,9 @@ async function probeModels() {
         };
     });
 
+    // 存一份到 lastState：DSH 这类客户端在"新建供应商"时需要一份可选模型列表，
+    // 否则新机器上供应商建出来是空的，选择器里没东西可选。
+    lastState = { ...lastState, models: models.map((item) => item.id), probedAt: new Date().toISOString() };
     return { ok: true, total: models.length, models, perClient, probedAt: new Date().toISOString() };
 }
 

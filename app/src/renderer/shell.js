@@ -72,7 +72,12 @@ const identityView = window.OVIdentity.make({
     getBundle: () => state.bundle,
     getTeamKeys: () => state.teamKeys,
     refresh: () => refresh(),
-    setIdentity: (identity) => window.ovAgent.setIdentity({ identity }),
+    setIdentity: async (identity) => {
+        const result = await window.ovAgent.setIdentity({ identity });
+        // 换个归属就是换把钥匙，可用模型可能变了（团队钥匙通常更少）
+        refreshModels({ quiet: true }).catch(() => {});
+        return result;
+    },
     getClients: () => state.clients,
 });
 
@@ -616,19 +621,44 @@ async function reapplyClients() {
 
 /* ---------- 模型目录 ---------- */
 
+/**
+ * 拉一次网关模型目录。
+ *
+ * 每次打开 App 都会调用（不再只在"目录为空"时拉）：
+ *   - 网关模型会随上游配置变化，昨天能用的模型今天可能没了；
+ *   - 切到团队归属后可用模型更少（团队钥匙只授权部分上游），必须重拉。
+ * 首次启动时 bundle 可能还没就绪，所以失败会重试两次再放弃，避免"进详情页发现没模型可选"。
+ */
+async function refreshModels(options) {
+    const quiet = Boolean(options && options.quiet);
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+        let result;
+        try {
+            result = await window.ovAgent.probeModels();
+        } catch (error) {
+            result = { ok: false, error: error && error.message ? error.message : String(error) };
+        }
+        if (result && result.ok) {
+            state.models = result.models || [];
+            if (state.detailId) renderDetail();
+            else renderProviders(state.clients);
+            return result;
+        }
+        if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    if (!quiet) alert("拿不到模型目录，点「刷新模型目录」重试。");
+    return { ok: false };
+}
+
 async function probe() {
     const btn = $("probeBtn");
     btn.disabled = true;
     btn.textContent = "刷新中…";
     try {
-        const result = await window.ovAgent.probeModels();
+        const result = await refreshModels({ quiet: true });
         if (!result.ok) {
             state.models = [];
-            alert("拿不到模型目录：" + result.error);
-        } else {
-            state.models = result.models || [];
-            if (state.detailId) renderDetail();
-            else renderProviders(state.clients);
+            alert("拿不到模型目录：" + (result.error || "网关无响应"));
         }
     } finally {
         btn.disabled = false;
@@ -729,13 +759,6 @@ window.addEventListener("DOMContentLoaded", async () => {
     switchView(state.view, false);
     await refresh();
 
-    // 首次进来如果还没有模型目录，自动拉一次（失败会提示，不阻塞）
-    if (!state.models.length) {
-        const result = await window.ovAgent.probeModels();
-        if (result.ok) {
-            state.models = result.models || [];
-            if (state.detailId) renderDetail();
-            else renderProviders(state.clients);
-        }
-    }
+    // 每次打开都刷新一次模型目录（不阻塞主流程，失败会重试）
+    await refreshModels({ quiet: true });
 });
