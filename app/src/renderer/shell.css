@@ -34,13 +34,31 @@
 
 * { box-sizing: border-box; }
 
+/* 页面背景：不再是平铺的 #f6f8fa 一块灰。
+ *
+ * 三层叠出来的"纸面感"：顶部微亮 → 中部中性 → 底部压暗一点点，再在底部打一束
+ * 品牌色的极淡光。固定定位（fixed）所以滚动时底色不动，卡片浮在上面。
+ * 全部低对比，不影响正文可读性。
+ */
+/* 页面背景：不再是平铺的 #f6f8fa 一块灰。
+ *
+ * 三层叠出来的"纸面感"：顶部微亮 → 中部中性 → 底部略压暗，再在底部打一束
+ * 品牌色的极淡光。background-attachment: fixed 让底色不随内容滚动，
+ * 卡片浮在上面。全部低对比，不影响正文可读性。
+ */
 body {
     margin: 0;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
     font-size: var(--fs-md);
     color: var(--text-1);
-    background: var(--bg-2);
     user-select: none;
+    background-color: #f4f7fb;
+    background-image:
+        radial-gradient(120% 70% at 50% 118%, rgba(43, 108, 246, 0.10) 0%, rgba(43, 108, 246, 0) 62%),
+        radial-gradient(90% 55% at 12% 0%, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0) 60%),
+        linear-gradient(180deg, #fcfdff 0%, #f6f8fb 46%, #eef2f8 100%);
+    background-attachment: fixed;
+    background-repeat: no-repeat;
 }
 
 /* 顶栏 */
