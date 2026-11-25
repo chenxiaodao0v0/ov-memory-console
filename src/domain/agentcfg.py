@@ -56,9 +56,13 @@ DEFAULT_CLIENT_MODELS: dict[str, dict[str, str]] = {
     "codex": {
         "default": "deepseek-v4.1-flash-1017",
     },
-    # DSH 的模型是"列表"（选择器里能选哪些），默认留空表示"不动用户现有的列表"。
-    # 空字典很重要：写了 models 就会整块替换，可能把同事自己挑的 68 个模型冲掉。
-    "dsh": {},
+    # DSH 的模型是"列表"（选择器里能选哪些）。这里只下发"至少要有的那个模型"：
+    # App 会把缺的补进列表，但**不删同事自己加过的**——整块替换容易把人家
+    # 手工挑的几十个模型冲掉。要强行钉死列表，在 config.json 的
+    # agent_models.dsh 里写 {"models": [...]}。
+    "dsh": {
+        "default": "deepseek-v4.1-flash-1017",
+    },
 }
 
 IDENTITY_PERSONAL = "personal"
