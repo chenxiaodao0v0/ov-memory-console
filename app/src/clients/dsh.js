@@ -512,8 +512,15 @@ function applyPatch(desired, baseDir, options) {
         if (Array.isArray(selected) && selected.length) {
             replaceModelsList(lines, parsed.providerLine, parsed.entry.end, selected);
         } else if (wantModel) {
-            // 只给了"默认模型"时，补进列表即可，绝不删用户自己加的
-            ensureModelInList(lines, parsed.providerLine, parsed.entry.end, wantModel);
+            // 只在**还没有 models 段**时补一个，避免把用户已有的列表撑成两个。
+            // 曾经的写法是无条件追加默认模型：用户在 DSH 里明明只勾了一个，
+            // 重写后文件里却变成两个（实测反馈）。默认模型本来也不靠这里生效——
+            // agent-default-model 由用户在 DSH 里自己选，我们不写。
+            const block = childRange(lines, parsed.providerLine, parsed.entry.end);
+            const hasModels = findKeyLineIn(lines, block.start, block.end, "models", 8) >= 0;
+            if (!hasModels) {
+                ensureModelInList(lines, parsed.providerLine, parsed.entry.end, wantModel);
+            }
         }
     }
 
