@@ -22,7 +22,7 @@
             .replace(/"/g, "&quot;");
     }
 
-    /** 技能行：名字 + 描述 + 安装情况 + 开关 */
+    /** 技能条目：折叠行 + 紧跟其后的展开区（详情就地展开，不再跑到页面最下方） */
     function rowHtml(skill) {
         const installed = skill.installedCount;
         const total = (cached && cached.targets ? cached.targets.length : 8);
@@ -31,22 +31,25 @@
             : (installed === total
                 ? '<span class="badge ok">全部已装</span>'
                 : `<span class="badge">${installed}/${total} 已装</span>`);
-        return `<div class="skill-row${skill.excluded ? " is-off" : ""}" data-skill="${esc(skill.name)}">
-            <div class="skill-main">
-                <div class="skill-line">
-                    <span class="skill-name">${esc(skill.name)}</span>
-                    ${badge}
+        return `<div class="skill-item${skill.excluded ? " is-off" : ""}" data-item="${esc(skill.name)}">
+            <div class="skill-row">
+                <div class="skill-main">
+                    <div class="skill-line">
+                        <span class="skill-name">${esc(skill.name)}</span>
+                        ${badge}
+                    </div>
+                    <div class="skill-desc">${esc(skill.description || "（无描述）")}</div>
                 </div>
-                <div class="skill-desc">${esc(skill.description || "（无描述）")}</div>
+                <div class="skill-actions">
+                    <button class="btn btn-sm skill-open" data-skill-open="${esc(skill.name)}" aria-expanded="false">详情</button>
+                    <button class="switch${skill.excluded ? "" : " on"}" data-toggle="${esc(skill.name)}"
+                            role="switch" aria-checked="${skill.excluded ? "false" : "true"}"
+                            title="${skill.excluded ? "当前不载入，点一下恢复" : "当前载入中，点一下取消"}">
+                        <span class="switch-knob"></span>
+                    </button>
+                </div>
             </div>
-            <div class="skill-actions">
-                <button class="btn btn-sm" data-skill-open="${esc(skill.name)}">详情</button>
-                <button class="switch${skill.excluded ? "" : " on"}" data-toggle="${esc(skill.name)}"
-                        role="switch" aria-checked="${skill.excluded ? "false" : "true"}"
-                        title="${skill.excluded ? "当前不载入，点一下恢复" : "当前载入中，点一下取消"}">
-                    <span class="switch-knob"></span>
-                </button>
-            </div>
+            <div class="skill-detail" hidden></div>
         </div>`;
     }
 
@@ -68,6 +71,7 @@
         }
         box.innerHTML = list.map(rowHtml).join("");
         bindRows();
+        restoreOpen();
     }
 
     function bindRows() {
@@ -81,7 +85,7 @@
         });
         // 属性名带 skill 前缀：供应商列表也用了 data-open，混用会互相点错
         box.querySelectorAll("[data-skill-open]").forEach((btn) => {
-            btn.addEventListener("click", () => showDetail(btn.dataset.skillOpen));
+            btn.addEventListener("click", () => toggleDetail(btn.dataset.skillOpen));
         });
     }
 
@@ -93,8 +97,9 @@
         const clients = (cached.targets || []).length;
         const summary = $("skillSummary");
         if (summary) {
-            summary.innerHTML = `<b>${total}</b> 个技能 · <b>${clients}</b> 个客户端`
-                + ` · 已取消 <b>${off}</b> 个`;
+            summary.innerHTML = `<span class="stat"><b>${total}</b> 个技能</span>`
+                + `<span class="stat"><b>${clients}</b> 个客户端</span>`
+                + (off ? `<span class="stat is-off">已取消 <b>${off}</b> 个</span>` : "");
         }
     }
 
@@ -188,31 +193,87 @@
         }
     }
 
-    /** 详情：展开 SKILL.md 与文件清单 */
-    async function showDetail(name) {
-        const viewer = $("skillViewer");
-        if (!viewer) return;
-        viewer.hidden = false;
-        viewer.innerHTML = '<div class="empty">加载中…</div>';
+    /** 同一时间只展开一条，回到顶部时不会看到一堆错位的面板 */
+    let openName = "";
+    /** 详情 HTML 缓存：列表重渲染后恢复展开时不用重新读文件 */
+    const detailCache = new Map();
+
+    /** 列表重渲染后把之前展开的那条恢复成展开态 */
+    function restoreOpen() {
+        if (!openName) return;
+        const item = itemOf(openName);
+        if (!item) { openName = ""; return; }
+        const panel = item.querySelector(".skill-detail");
+        const btn = item.querySelector("[data-skill-open]");
+        item.classList.add("is-open");
+        if (btn) { btn.textContent = "收起"; btn.setAttribute("aria-expanded", "true"); }
+        panel.hidden = false;
+        const html = detailCache.get(openName);
+        if (html) { panel.innerHTML = html; panel.dataset.loaded = "1"; }
+        else { loadDetail(openName, panel); }
+    }
+
+    function itemOf(name) {
+        const box = $("skillList");
+        return box ? box.querySelector(`[data-item="${CSS.escape(name)}"]`) : null;
+    }
+
+    /** 就地展开/收起某条技能的详情 */
+    function toggleDetail(name) {
+        const item = itemOf(name);
+        if (!item) return;
+        const panel = item.querySelector(".skill-detail");
+        const btn = item.querySelector("[data-skill-open]");
+        const expanded = !panel.hidden;
+        if (expanded) {
+            panel.hidden = true;
+            item.classList.remove("is-open");
+            if (btn) { btn.textContent = "详情"; btn.setAttribute("aria-expanded", "false"); }
+            openName = "";
+            return;
+        }
+        // 收起其它已展开的
+        if (openName && openName !== name) {
+            const prev = itemOf(openName);
+            if (prev) {
+                const p = prev.querySelector(".skill-detail");
+                if (p) p.hidden = true;
+                prev.classList.remove("is-open");
+                const b = prev.querySelector("[data-skill-open]");
+                if (b) { b.textContent = "详情"; b.setAttribute("aria-expanded", "false"); }
+            }
+        }
+        openName = name;
+        item.classList.add("is-open");
+        if (btn) { btn.textContent = "收起"; btn.setAttribute("aria-expanded", "true"); }
+        panel.hidden = false;
+        if (!panel.dataset.loaded) loadDetail(name, panel);
+    }
+
+    /** 读 SKILL.md 并渲染成 HTML（不用原文 <pre>，按 Markdown 排版） */
+    async function loadDetail(name, panel) {
+        panel.innerHTML = '<div class="skill-detail-loading">加载中…</div>';
         try {
             const data = await window.ovAgent.readSkill(name);
             if (!data.ok) {
-                viewer.innerHTML = `<div class="notice err">${esc(data.error)}</div>`;
+                panel.innerHTML = `<div class="notice err">${esc(data.error)}</div>`;
                 return;
             }
             const files = (data.files || []).map((f) => `<span class="skill-file">${esc(f)}</span>`).join("");
-            viewer.innerHTML = `
-                <div class="viewer-head">
-                    <span class="mono">${esc(data.name)}/SKILL.md</span>
-                    <span class="skill-file-count">${(data.files || []).length} 项</span>
-                    <button class="btn btn-sm" id="skillViewerClose">关闭</button>
+            const rendered = (window.OVMarkdown && window.OVMarkdown.render)
+                ? window.OVMarkdown.render(data.content || "")
+                : `<pre class="md-pre"><code>${esc(data.content || "")}</code></pre>`;
+            panel.innerHTML = `
+                <div class="skill-detail-head">
+                    <span class="skill-detail-path">${esc(data.name)}/SKILL.md</span>
+                    <span class="skill-detail-count">${(data.files || []).length} 个文件</span>
                 </div>
-                <div class="skill-files">${files}</div>
-                <pre class="viewer-body">${esc(data.content)}</pre>`;
-            $("skillViewerClose").addEventListener("click", () => { viewer.hidden = true; });
-            viewer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                ${files ? `<div class="skill-files">${files}</div>` : ""}
+                <div class="md-body">${rendered}</div>`;
+            panel.dataset.loaded = "1";
+            detailCache.set(name, panel.innerHTML);
         } catch (error) {
-            viewer.innerHTML = `<div class="notice err">读取失败：${esc(error.message)}</div>`;
+            panel.innerHTML = `<div class="notice err">读取失败：${esc(error.message)}</div>`;
         }
     }
 

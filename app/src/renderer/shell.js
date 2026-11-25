@@ -329,7 +329,6 @@ function renderIdentity(bundle) {
         : "点「换绑身份」重新输入钥匙";
     $("identityMeta").innerHTML = hasUser ? `
         <div class="kv"><span>网关地址</span><b class="mono">${esc(bundle.gateway_url || "—")}</b></div>
-        <div class="kv"><span>配置版本</span><b>v${esc(bundle.config_version ?? "—")}</b></div>
         <div class="kv kv-wide"><span>所属团队</span><b>${teamChips(bundle, true)}</b></div>` : "";
 
     // 身份页的完整资料
@@ -338,7 +337,6 @@ function renderIdentity(bundle) {
     $("profileSub").textContent = hasUser ? `记忆归属：${label}` : "请先绑定身份";
     $("profileBody").innerHTML = hasUser ? `
         <div class="kv"><span>网关地址</span><b class="mono">${esc(bundle.gateway_url || "—")}</b></div>
-        <div class="kv"><span>配置版本</span><b>v${esc(bundle.config_version ?? "—")}</b></div>
         <div class="kv"><span>身份钥匙</span><b>${esc(keySourceText(bundle.identity_key_source))}</b></div>
         <div class="kv kv-wide"><span>所属团队</span><b>${teamChips(bundle, true)}</b></div>` : "";
 

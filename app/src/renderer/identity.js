@@ -32,7 +32,7 @@
             }
             const active = (bundle && bundle.identity) || "personal";
             const teamKeys = getTeamKeys() || {};
-            $("identityVersion").textContent = `v${esc(bundle.config_version ?? "—")}`;
+            // 不显示配置版本：对使用者是噪音，排障时看日志更直接
 
             box.innerHTML = options.map((item) => {
                 const on = item.identity === active;
