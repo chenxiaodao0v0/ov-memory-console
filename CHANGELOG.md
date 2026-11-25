@@ -8,6 +8,19 @@
 
 ---
 
+## 0.25.8 — 2026-11-25
+
+- **修复：团队回流永远选不到会话**（表现为 `sessions=0`，像是没数据）。
+  OV 的 `GET /api/v1/sessions` 对每个会话都返回「当前时刻」当 `mod_time`——连三周前的
+  老会话也一样，于是 30 分钟空闲判断恒为「刚活跃过」，全部被过滤掉。改为逐条查会话详情
+  的 `updated_at`（线程池并发，上限 30 个）。
+- **修复：会话刚提交后 live 的 `messages.jsonl` 为空**，对象存储按范围读会抛
+  `Requested Range Not Satisfiable`（接口透出成 500），而 `_read_jsonl` 只吞 403/404，
+  导致回流在「刚好提交完」的会话上直接失败。现在把「500 + range」按空处理，
+  继续读 `history/archive_*`。
+
+---
+
 ## 0.25.7 — 2026-11-25
 
 - **团队钥匙补齐 responses / anthropic 上游**（`config.company.json` 的 `team_key_upstreams`）。
