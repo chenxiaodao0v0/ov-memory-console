@@ -82,6 +82,12 @@ def _read_jsonl(client: OVClient, key: str, uri: str) -> list[dict[str, Any]]:
     except OVError as exc:
         if getattr(exc, "status", None) in (403, 404):
             return []
+        # 会话刚提交过时 live 的 messages.jsonl 是空的，对象存储对空文件的按范围读会报
+        # `Requested Range Not Satisfiable`，接口原样透出成 500。这不是错误状态：
+        # 消息已经归档到 history/archive_*，由 read_session_messages 继续读。
+        # 不吞掉它，回流会在「刚好提交完」的会话上直接失败——2026-11-25 实测踩到。
+        if getattr(exc, "status", None) == 500 and "range" in str(getattr(exc, "message", "")).lower():
+            return []
         raise
     rows: list[dict[str, Any]] = []
     for line in (text or "").splitlines():
