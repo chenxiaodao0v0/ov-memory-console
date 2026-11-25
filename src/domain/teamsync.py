@@ -306,21 +306,43 @@ class TeamSyncService:
                        if row.get("user_id") and row["user_id"] != team.memory_user})
 
     def sessions_of(self, team: Any) -> list[dict[str, Any]]:
-        """返回可搬的会话（跳过内部会话与仍在进行中的会话）。"""
+        """返回可搬的会话（跳过内部会话与仍在进行中的会话）。
+
+        **列表接口的 `mod_time` 不能用**：实测对每个会话都返回「当前时刻」，
+        连三周前的老会话也一样，于是空闲判断恒为「刚活跃过」，回流永远选不到会话
+        （表现为 sessions=0，看起来像没数据）。真实时间要去会话详情里拿 `updated_at`，
+        所以这里按会话逐条补查——上限 30 个，线程池并发，代价可以接受。
+        """
         key = self.client.user_key(team.memory_user)
         result = self.client._request("GET", "/api/v1/sessions", key,
                                       params={"limit": self.max_sessions})
         items = result.get("sessions") if isinstance(result, dict) else result
-        picked: list[dict[str, Any]] = []
+        candidates = [item for item in (items or [])
+                      if str(item.get("session_id") or "")
+                      and not str(item.get("session_id") or "").startswith(SKIP_SESSION_PREFIXES)]
+        if not candidates:
+            return []
+
+        def updated_at(item: dict[str, Any]) -> datetime | None:
+            try:
+                detail = self.client._request(
+                    "GET", f"/api/v1/sessions/{item['session_id']}", key)
+            except OVError:
+                return None
+            if isinstance(detail, dict):
+                return _parse_iso(str(detail.get("updated_at") or detail.get("created_at") or ""))
+            return None
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            stamps = list(pool.map(updated_at, candidates))
+
         deadline = time.time() - self.min_idle_seconds
-        for item in items or []:
-            sid = str(item.get("session_id") or "")
-            if not sid or sid.startswith(SKIP_SESSION_PREFIXES):
+        picked: list[dict[str, Any]] = []
+        for item, stamp in zip(candidates, stamps):
+            if stamp and stamp.timestamp() > deadline:
                 continue
-            mod = _parse_iso(item.get("mod_time") or "")
-            if mod and mod.timestamp() > deadline:
-                continue
-            picked.append({"session_id": sid, "mod_time": item.get("mod_time")})
+            picked.append({"session_id": str(item["session_id"]),
+                           "mod_time": stamp.isoformat() if stamp else ""})
         return picked[: self.max_sessions]
 
     # ---------- 单任务 ----------
