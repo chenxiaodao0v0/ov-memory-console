@@ -16,7 +16,6 @@ async function openProjectForm(id) {
     const source = id ? (PROJECT_STATE.projects.find((p) => p.project_id === id) || {}) : {};
     const customers = (source.customers || []).join(", ");
     const products = (source.products || []).join(", ");
-    const keywords = (source.keywords || []).join(", ");
     PROJECT_STATE.formMembers = new Map(
         (source.members || []).map((m) => [m.user, (m.level || "read").toLowerCase()]));
     PROJECT_STATE.formAdmin = source.admin || "";
@@ -40,14 +39,6 @@ async function openProjectForm(id) {
                 <input id="pGoal" value="${esc(source.goal || "")}" placeholder="12月前完成陪练功能上线，覆盖销售话术训练场景"></label>
             <label>客户标签（逗号分隔，≤3）<input id="pCustomers" value="${esc(customers)}" placeholder="安踏, 福耀"></label>
             <label>产品标签（逗号分隔，≤2）<input id="pProducts" value="${esc(products)}" placeholder="AI陪练"></label>
-                <label>判定关键词（逗号分隔，≤10）
-                    <input id="pKeywords" value="${esc(keywords)}" placeholder="peil, 陪练, 陪练时长">
-                </label>
-                <div class="hint proj-form-hint">
-                    配了关键词就<b>只按关键词+名称+产品</b>挑候选记忆，不再用客户名——
-                    客户是标签，按客户筛会把该客户名下不相干的工作全捞进来。
-                    库里记忆文件名多用英文/代码名（如 <code>peil</code>），关键词要写它们才捞得到。
-                </div>
             <div class="proj-wide proj-customers">
                 <div class="proj-members-head">
                     <span class="proj-label">客户标签（从租户白名单选，最多 3 个）</span>
@@ -264,7 +255,6 @@ async function saveProjectForm() {
         ended_at: previous ? (previous.ended_at || "") : "",
         customers: (PROJECT_STATE.formCustomers || []).slice(0, PROJ_MAX_CUSTOMERS),
         products: projSplitWords(el("pProducts").value).slice(0, 2),
-        keywords: projSplitWords(el("pKeywords").value).slice(0, 10),
         members,
         admin,
     };

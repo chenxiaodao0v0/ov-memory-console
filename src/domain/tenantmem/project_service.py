@@ -46,15 +46,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 from src.paths import ROOT
 
-# 单次判定最多扫多少条记忆元数据、送多少条给模型。
-# 扫描上限曾是 800，在公司池（8700+ 条、22 个用户）上直接把 86% 的记忆挡在门外，
-# 判定只看到前 800 条里的命中（实测全池命中 7 条，800 内只剩 1 条）。
-# 元数据扫描很便宜（只读列表不读正文），所以放到足够大，只对**命中项读正文**并限量。
-MAX_SCAN = 20000
-# 扫描元数据时的并发度：公司 22 个用户串行要 50 多秒，并发后十几秒
-SCAN_WORKERS = 6
-SCAN_LIMIT = MAX_SCAN          # 兼容旧引用
+# 送模型判定的条数上限。这是延迟/成本的取舍，**不是召回闸门**：
+# 候选池由语义检索全量产出，不设扫描上限，只是列不完就分批判。
 JUDGE_LIMIT = 20
+# 语义检索的并发度（公司 22 个用户串行约 50 秒，并发后十几秒）
+SEARCH_WORKERS = 6
+# 每个用户检索取多少条。取大一点保证召回，去重排序后再截到 JUDGE_LIMIT。
+SEARCH_PER_USER = 50
 MAX_PROJECTS = 25
 # 送给 Jev 的选项下限：只剩 1 个候选时补对照项（实测二元判断更容易判错）
 MIN_OPTIONS = 3
@@ -151,9 +149,8 @@ def jev_settings() -> dict[str, Any]:
         "auto_threshold": float(section.get("auto_threshold") or 0.90),
         "review_threshold": float(section.get("review_threshold") or 0.70),
         "judge_limit": int(section.get("judge_limit") or JUDGE_LIMIT),
-        # 元数据扫描上限。公司池 8700+ 条，默认放到足够大；
-        # 正文只对命中项读且受 judge_limit 限制，所以这里放宽很便宜。
-        "scan_limit": int(section.get("scan_limit") or MAX_SCAN),
+        # 每个用户语义检索取多少条（保证召回；最终送判定受 judge_limit 限制）
+        "search_per_user": int(section.get("search_per_user") or SEARCH_PER_USER),
         # 项目开始前多少天内的记忆仍算候选（0=严格）。立项前调研多就调大。
         # 默认一年 = 实际不过滤。实测「早于项目开始」不是可靠信号：
         # 真成员可能比记录的 started_at 早两个月。要启用请显式配小值。
@@ -191,115 +188,91 @@ def _tenant_aliases() -> dict[str, list[str]]:
             for k, v in table.items() if str(k).strip()}
 
 
-def _needles(project: dict[str, Any]) -> list[str]:
-    """廉价预筛关键词：项目名、客户（含英文别名）、产品。
+def _search_query(project: dict[str, Any]) -> str:
+    """语义检索的查询串：项目名称 + 目标。
 
-    **别名必须带上**：真实记忆的文件名多为英文 slug（`starbucks_xxx`），
-    只按中文「星巴克」预筛会一条都匹配不到，判定按钮直接空转。
+    **目标必须进来**：只拿名称（如「AI陪练」）搜，库里真正相关的记忆写的是
+    「陪练时长接入」「人均陪练次数」，名称一个词都撞不上；目标里的
+    「完善AI陪练功能」才是语义锚点。
     """
-    aliases = _tenant_aliases()
-
-    def as_list(value: Any) -> list[str]:
-        """列表字段可能是真列表，也可能是卡里的逗号串。
-
-        `list("乐高, 喜茶")` 会拆成单字，needles 变成 `乐`/`高`/`,` 这种，
-        几乎任何记忆都命中，预筛直接失效 —— 必须归一化。
-        """
-        if isinstance(value, str):
-            return [piece.strip() for piece in value.split(",") if piece.strip()]
-        return [str(piece).strip() for piece in (value or []) if str(piece).strip()]
-
-    out: list[str] = []
-    # 配了关键词就只用「名称 + 关键词 + 产品」预筛，**不再用客户**。
-    # 客户在 v2 里是标签不是筛选键：一个客户名下可能有多个完全不同的交付，
-    # 拿客户筛会把它们全捞进来（实测公司池项目 aitr：按客户筛出的 6 条候选
-    # 全是报名/证书/接口分工等无关工作，而真正相关的 94 条陪练记忆一条没进）。
-    keywords = as_list(project.get("keywords"))
-    scope = ([project.get("name")] + keywords + as_list(project.get("products"))
-             if keywords
-             else [project.get("name")] + as_list(project.get("customers"))
-             + as_list(project.get("products")))
-    for value in scope:
-        text = str(value or "").strip()
-        if not text:
-            continue
-        for candidate in [text] + aliases.get(text, []):
-            if candidate and candidate not in out:
-                out.append(candidate)
-    return out
+    parts = [str(project.get("name") or "").strip(),
+             str(project.get("goal") or "").strip()]
+    return " ".join(part for part in parts if part) or str(project.get("project_id") or "")
 
 
-def _safe_memories(client: OVClient, user: str) -> list[dict[str, Any]]:
-    """单个用户的记忆列表；读失败当空列表，不让一个用户拖垮整次判定。"""
+def _safe_search(client: OVClient, user: str, query: str,
+                 per_user: int) -> list[dict[str, Any]]:
+    """单个用户的语义检索；失败当空结果，不让一个用户拖垮整次判定。
+
+    检索是**按 key 的用户维度**走的：用 A 的 key 搜不到 B 的记忆，
+    所以必须逐用户检索再合并（管理员 key 全局搜只覆盖他自己的记忆，
+    实测与关键词命中集交集仅 1/89）。
+    """
     try:
-        return list(client.list_memories(user))
+        key = client.user_key(user)
+        result = client.search(key, query, limit=per_user)
     except OVError:
         return []
+    hits = []
+    for hit in result.get("hits") or []:
+        if str(hit.get("kind") or "") != "memories":
+            continue
+        uri = str(hit.get("uri") or "")
+        if not uri:
+            continue
+        hits.append({"user": user, "uri": uri,
+                     "score": float(hit.get("score") or 0),
+                     "entry": {"uri": uri, "category": hit.get("category") or "",
+                               "mod_time": hit.get("mod_time") or ""}})
+    return hits
 
 
 def collect_candidates(client: OVClient, key: str, project: dict[str, Any],
                        limit: int = JUDGE_LIMIT,
-                       scan_limit: int = MAX_SCAN) -> list[dict[str, Any]]:
-    """扫池挑出「可能相关」的记忆。
+                       per_user: int = SEARCH_PER_USER) -> list[dict[str, Any]]:
+    """语义检索挑候选：逐用户检索 → 合并去重 → 取 top-N 读正文。
 
-    分两段做，避免「扫到上限就停」把后半池子的命中全漏掉：
+    **不用关键词筛**。字面关键词是硬闸门：没命中就永远进不了 L2，
+    而填词靠人工，填错一次就是一批记忆永久沉默（实测同一张卡片，
+    按客户名筛出 7 条噪声、按主题词才有 94 条，差 13 倍）。
 
-        1. 只读**元数据**（list_memories）扫完所有用户，收集命中项 —— 很便宜
-        2. 对命中项按修改时间倒序取前 `limit` 条，**只给这些读正文**
-
-    正文读取贵、元数据便宜，所以上限要加在第 2 段而不是第 1 段。
-    以前在扫描循环里 `scanned > 800` 直接 return，公司池 8780 条里
-    真实命中 7 条，只有排在 800 以内的 1 条被判定，其余 6 条全丢。
+    语义检索不设扫描上限：每个用户都搜，搜到多少收多少，只在
+    「送模型判定的条数」上受 `limit` 限制（那是延迟/成本的取舍，不是召回闸门）。
     """
-    needles = _needles(project)
+    query = _search_query(project)
     existing = _existing_sources(client, key, project["project_id"])
     try:
         users = [str(u.get("user_id") or u.get("id") or "").strip()
                  for u in client.users()]
     except OVError:
         return []
+    users = [user for user in users if user]
 
-    matches: list[tuple[str, dict[str, Any]]] = []
-    scan_users = [u for u in users if u]
-    # 22 个用户串行扫要 50 多秒（公司 OV 在远端），并发后降到十几秒。
-    # 扫完再排序，所以并发不影响「按修改时间取最近」的语义。
-    with ThreadPoolExecutor(max_workers=SCAN_WORKERS) as pool_exec:
-        fetched = list(pool_exec.map(_safe_memories, [client] * len(scan_users), scan_users))
+    with ThreadPoolExecutor(max_workers=SEARCH_WORKERS) as pool_exec:
+        batches = list(pool_exec.map(
+            lambda user: _safe_search(client, user, query, per_user), users))
 
-    scanned = 0
-    for user, entries in zip(scan_users, fetched):
-        for entry in entries:
-            scanned += 1
-            if scanned > scan_limit:
-                break
-            uri = str(entry.get("uri") or "")
-            if not uri:
+    # 去重：同一份记忆可能在多个用户下各有一份副本，按 URI 只留最高分
+    best: dict[str, dict[str, Any]] = {}
+    for batch in batches:
+        for hit in batch:
+            uri = hit["uri"]
+            if any(pattern.match(uri) for pattern in existing):
                 continue
-            # 预筛文本要带上 URI：真实记忆的文件名是英文 slug，只查中文名会漏光
-            head = " ".join([
-                str(entry.get("title") or ""),
-                str(entry.get("name") or ""),
-                str(entry.get("summary") or ""),
-                uri,
-            ]).lower()
-            if needles and not any(n.lower() in head for n in needles):
-                continue
-            if any(p.match(uri or "") for p in existing):
-                continue
-            matches.append((user, entry))
-        if scanned > scan_limit:
-            break
+            current = best.get(uri)
+            if current is None or hit["score"] > current["score"]:
+                best[uri] = hit
 
-    # 最近改过的更可能是当前在做的项目内容，优先读它们的正文
-    matches.sort(key=lambda pair: str(pair[1].get("mod_time") or ""), reverse=True)
+    ranked = sorted(best.values(), key=lambda hit: hit["score"], reverse=True)
 
     out: list[dict[str, Any]] = []
-    for user, entry in matches[:limit]:
+    for hit in ranked[:limit]:
         try:
-            body = client.read_content(user, str(entry.get("uri") or ""))
+            body = client.read_content(hit["user"], hit["uri"])
         except OVError:
             continue
-        out.append({"user": user, "entry": entry, "body": body})
+        out.append({"user": hit["user"], "entry": hit["entry"], "body": body,
+                    "score": hit["score"]})
     return out
 
 
@@ -532,7 +505,7 @@ def judge_project(client: OVClient, key: str, project_id: str, *,
 
     tenants = _tenant_aliases()
     candidates = collect_candidates(client, key, target, limit=limit,
-                                scan_limit=int(settings.get("scan_limit") or MAX_SCAN))
+                                per_user=int(settings.get("search_per_user") or SEARCH_PER_USER))
     for item in candidates:
         feature = build_feature(item["entry"], item["body"])
         try:

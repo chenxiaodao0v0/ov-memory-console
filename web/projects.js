@@ -375,11 +375,7 @@ function projectDetailHtml(project) {
     const products = (project.products || [])
         .map((p) => `<span class="proj-tag prod">${esc(p)}</span>`).join("")
         || '<span class="hint">—</span>';
-    const keywords = (project.keywords || [])
-        .map((k) => `<span class="proj-tag kw">${esc(k)}</span>`).join("");
-    const keywordLine = keywords
-        || '<span class="hint">未配关键词 —— 现在按「名称+客户+产品」挑候选，'
-           + '容易把客户名下不相干的工作捞进来</span>';
+
     const members = (project.members || [])
         .map((m) => `<span class="proj-member">${esc(m.user)}<i>${esc(m.level)}</i></span>`).join("")
         || '<span class="hint">未配成员</span>';
@@ -412,10 +408,6 @@ function projectDetailHtml(project) {
             <div class="proj-field">
                 <div class="proj-label">产品标签</div>
                 <div class="proj-value">${products}</div>
-            </div>
-            <div class="proj-field">
-                <div class="proj-label">判定关键词（预筛用，命中才送模型）</div>
-                <div class="proj-value">${keywordLine}</div>
             </div>
             <div class="proj-field">
                 <div class="proj-label">周期</div>

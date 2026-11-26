@@ -45,14 +45,13 @@ PROJECT_ID_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])$")
 STATUSES = ("active", "done", "archived")
 MAX_CUSTOMERS = 3
 MAX_PRODUCTS = 2
-MAX_KEYWORDS = 10
 
 # 新建目录的 ACL 重试：索引是异步建的，no context record 会在几秒内自愈
 _ACL_ATTEMPTS = 3
 _ACL_RETRY_SECONDS = 4.0
 
 # 项目卡 frontmatter 里用逗号分隔的列表字段
-_LIST_FIELDS = ("customers", "products", "keywords", "members")
+_LIST_FIELDS = ("customers", "products", "members")
 
 
 @dataclass
@@ -67,10 +66,6 @@ class Project:
     ended_at: str = ""
     customers: tuple[str, ...] = ()
     products: tuple[str, ...] = ()
-    # 判定预筛用的主题关键词（如 peil / 陪练 / 陪练时长）。
-    # 配了它就不再拿客户名当筛选词 —— 客户是标签，按客户筛会把该客户名下
-    # 完全不相干的工作全捞进来（实测 6 条候选全是噪声，而真正的 94 条一条没进）。
-    keywords: tuple[str, ...] = ()
     members: tuple[tuple[str, str], ...] = ()   # (user, level)
     admin: str = ""
 
@@ -90,7 +85,6 @@ class Project:
             "project_id": self.project_id, "name": self.name, "status": self.status,
             "goal": self.goal, "started_at": self.started_at, "ended_at": self.ended_at,
             "customers": list(self.customers), "products": list(self.products),
-            "keywords": list(self.keywords),
             "members": [{"user": u, "level": lv} for u, lv in self.members],
             "admin": self.admin,
         }
@@ -145,12 +139,6 @@ def validate_project(record: dict[str, Any]) -> list[str]:
     products = _as_list(record.get("products"))
     if len(products) > MAX_PRODUCTS:
         errors.append(f"产品标签最多 {MAX_PRODUCTS} 个（当前 {len(products)}）")
-    keywords = _as_list(record.get("keywords"))
-    if len(keywords) > MAX_KEYWORDS:
-        errors.append(f"关键词最多 {MAX_KEYWORDS} 个（当前 {len(keywords)}）")
-    for word in keywords:
-        if len(word) < 2:
-            errors.append(f"关键词「{word}」太短，至少 2 个字符（单字会匹配到几乎所有记忆）")
 
     admin = str(record.get("admin") or "").strip()
     if not admin:
@@ -187,7 +175,6 @@ def compile_project(record: dict[str, Any]) -> Project:
         ended_at=str(record.get("ended_at") or "").strip(),
         customers=tuple(_as_list(record.get("customers"))),
         products=tuple(_as_list(record.get("products"))),
-        keywords=tuple(_as_list(record.get("keywords"))),
         members=tuple(_as_pairs(record.get("members"))),
         admin=str(record.get("admin") or "").strip(),
     )
@@ -209,7 +196,6 @@ def build_card(project: Project) -> str:
         f"ended_at: {project.ended_at}",
         f"customers: {', '.join(project.customers)}",
         f"products: {', '.join(project.products)}",
-        f"keywords: {', '.join(project.keywords)}",
         f"members: {', '.join(f'{u}:{lv}' for u, lv in project.members)}",
         f"admin: {project.admin}",
         "---",
@@ -268,7 +254,6 @@ def card_to_project(record: dict[str, Any]) -> Project:
         ended_at=str(record.get("ended_at") or "").strip(),
         customers=tuple(split("customers")),
         products=tuple(split("products")),
-        keywords=tuple(split("keywords")),
         members=tuple(members),
         admin=str(record.get("admin") or "").strip(),
     )

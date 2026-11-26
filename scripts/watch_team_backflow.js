@@ -1,12 +1,9 @@
-/* 等团队回流窗口过去后，验证「团队记忆是否真的扇出到成员的团队目录」。
+/* 轮询式观察团队回流：每 5 分钟触发一轮，直到有会话被选中（sessions>0）或超时。
  *
- * 背景：team_sync 只搬「空闲 >= min_idle_seconds（默认 30 分钟）」的会话，
- * 刚写入的会话会被空闲门槛过滤，所以这里等窗口过去再触发一轮，看三处证据：
- *   1. 团队用户空间提炼出了哪些记忆
- *   2. 回流任务的 sessions / copied / 错误
- *   3. 每个成员的团队目录下有没有文件
+ * 为什么不是"睡够 30 分钟再跑一次"：空闲门槛刚好卡在边界上，早一分钟还是
+ * sessions=0。轮询能把「被选中」的那一刻连同结果一起抓住。
  *
- * 环境变量：CONSOLE_TOKEN / LISEN_KEY / TEAM_ID / TEAM_SLUG / WAIT_MS
+ * 环境变量：CONSOLE_TOKEN / LISEN_KEY / TEAM_ID / TEAM_SLUG / MEMBERS / MAX_ROUNDS
  */
 
 const https = require("node:https");
@@ -17,8 +14,9 @@ const TEAM_ID = process.env.TEAM_ID || "";
 const TEAM_SLUG = process.env.TEAM_SLUG || "";
 const CONSOLE_TOKEN = process.env.CONSOLE_TOKEN || "";
 const ADMIN_OV_KEY = process.env.LISEN_KEY || "";
-const WAIT_MS = Number(process.env.WAIT_MS || 32 * 60 * 1000);
-const MEMBERS = (process.env.MEMBERS || "Jiashuai_Chen,Jingyu_Luo").split(",");
+const MEMBERS = (process.env.MEMBERS || "Jiashuai_Chen,Jingyu_Luo").split(",").filter(Boolean);
+const MAX_ROUNDS = Number(process.env.MAX_ROUNDS || 10);
+const ROUND_MS = Number(process.env.ROUND_MS || 5 * 60 * 1000);
 
 function req(host, method, p, body, key) {
     return new Promise((resolve) => {
@@ -56,36 +54,50 @@ async function tree(uri) {
     return Array.isArray(body.result) ? body.result : [];
 }
 
+async function state() {
+    return json(await req(CONSOLE, "GET", "/api/team/sync", null, CONSOLE_TOKEN));
+}
+
 (async () => {
     if (!TEAM_ID) throw new Error("缺少 TEAM_ID");
-    console.log(`[backflow] 等待空闲窗口过去，${Math.round(WAIT_MS / 60000)} 分钟后触发`);
-    await sleep(WAIT_MS);
 
-    await req(CONSOLE, "POST", "/api/team/sync", { action: "run", team_id: TEAM_ID }, CONSOLE_TOKEN);
-
-    let report = {};
-    for (let i = 0; i < 60; i += 1) {
-        await sleep(10000);
-        const state = json(await req(CONSOLE, "GET", "/api/team/sync", null, CONSOLE_TOKEN));
-        if (!state.running) {
-            report = state.last_report || {};
+    let hit = false;
+    for (let round = 1; round <= MAX_ROUNDS; round += 1) {
+        await req(CONSOLE, "POST", "/api/team/sync", { action: "run", team_id: TEAM_ID }, CONSOLE_TOKEN);
+        let report = {};
+        for (let i = 0; i < 24; i += 1) {
+            await sleep(10000);
+            const s = await state();
+            if (!s.running) {
+                report = s.last_report || {};
+                break;
+            }
+        }
+        const sessions = Number(report.sessions || 0);
+        console.log(
+            `[backflow] 第 ${round} 轮 sessions=${sessions} copied=${report.copied} ` +
+                `skipped=${report.skipped} failed=${report.failed} errors=${(report.errors || []).join(";")}`,
+        );
+        if (sessions > 0) {
+            hit = true;
             break;
         }
+        if (round < MAX_ROUNDS) await sleep(ROUND_MS);
     }
-    console.log(
-        `[backflow] sessions=${report.sessions} files=${report.files} copied=${report.copied} ` +
-            `skipped=${report.skipped} failed=${report.failed} errors=${(report.errors || []).join(";")}`,
-    );
 
-    const teams = json(await req(CONSOLE, "GET", "/api/team/sync", null, CONSOLE_TOKEN)).teams || [];
-    for (const t of teams) {
+    if (!hit) {
+        console.log("[backflow] 窗口内没有会话被选中，放弃");
+        return;
+    }
+
+    const s = await state();
+    for (const t of s.teams || []) {
         console.log(`[backflow] 团队 ${t.name}: sessions=${t.sessions} done=${t.done} failed=${t.failed}`);
     }
-
     const memories = json(await req(CONSOLE, "GET", "/api/memories?user=team-console-verify&category=all", null, CONSOLE_TOKEN));
     const list = memories.memories || [];
     console.log(`[backflow] 团队用户记忆 ${list.length} 条`);
-    for (const m of list.slice(0, 5)) console.log("   ", m.uri);
+    for (const m of list.slice(0, 8)) console.log("   ", m.uri);
 
     for (const member of MEMBERS) {
         const nodes = await tree(`viking://resources/team-memory/${TEAM_SLUG}/${member}`);
