@@ -11,8 +11,9 @@ function buildDesired(store, clientId, bundle, options) {
     if (!bundle || !bundle.gateway_url) return null;
     const creds = store.readCredentials();
 
-    // WorkBuddy 走 MCP：写的是 mcp.json，用的是 OpenViking 用户钥匙（不是 ovgw_）
-    if (clientId === "workbuddy") {
+    // MCP 类客户端（WorkBuddy / Trae …）：写 mcp.json，用 OV 用户钥匙（不是 ovgw_）。
+    // 判断依据必须是模块的 kind，不能写死 clientId —— 加新 MCP 客户端时会漏。
+    if (options && options.kind === "mcp") {
         // 归属对应的 OV 钥匙：个人用个人的，团队用团队的（主进程切换时已刷新到 creds）
         const ovKey = String((options && options.ovUserKey) || creds.ovUserKey || "");
         const gateway = String(bundle.gateway_url || "");
@@ -80,8 +81,10 @@ function reapplyEnabledClients({ store, clientModule, lastState, userDataDir }) 
             continue;
         }
 
-        const desired = buildDesired(store, client.id, lastState.bundle,
-            { ovUserKey: store.readCredentials().ovUserKey });
+        const desired = buildDesired(store, client.id, lastState.bundle, {
+            ovUserKey: store.readCredentials().ovUserKey,
+            kind: module.kind,
+        });
         if (!desired) { results.push({ id: client.id, ok: false, error: "还没连上控制台" }); continue; }
         if (desired.missing && desired.missing.length) {
             results.push({ id: client.id, ok: false, error: "缺：" + desired.missing.join("、") });
@@ -99,6 +102,7 @@ function reapplyEnabledClients({ store, clientModule, lastState, userDataDir }) 
 
 /** 只看不改：本机各客户端现在是什么状态。 */
 function inspectClients({ store, clients, bundle, options }) {
+    // 每个模块都把自己的 kind 传给 buildDesired，MCP 类才能拿到 mcpUrl
     // 控制台下发的开关状态（bundle.clients 里带 enabled），要合进每一行
     const flags = {};
     if (bundle && Array.isArray(bundle.clients)) {
@@ -115,7 +119,7 @@ function inspectClients({ store, clients, bundle, options }) {
         if (!bundle) {
             return { ...base, state: "unconfigured", detail: "还没连上控制台" };
         }
-        const desired = buildDesired(store, module.id, bundle, options);
+        const desired = buildDesired(store, module.id, bundle, { ...(options || {}), kind: module.kind });
         if (desired.missing.length) {
             return { ...base, state: "unconfigured", detail: "缺：" + desired.missing.join("、") };
         }
@@ -129,7 +133,7 @@ function inspectClients({ store, clients, bundle, options }) {
             const info = { ...base, state: "unconfigured", detail: "未接管", file };
             // MCP 客户端把地址也带上，详情页要显示
             if (module.kind === "mcp") {
-                const desired = buildDesired(store, module.id, bundle, options);
+                const desired = buildDesired(store, module.id, bundle, { ...(options || {}), kind: module.kind });
                 if (desired && desired.mcpUrl) {
                     info.mcp = { url: desired.mcpUrl, server: "OpenViking", hasFile: false, currentUrl: "" };
                 }

@@ -28,8 +28,9 @@ const codexClient = require("./clients/codex");
 const dshClient = require("./clients/dsh");
 
 const workbuddyClient = require("./clients/workbuddy");
+const traeClient = require("./clients/trae");
 
-const CLIENTS = [claudeCode, codexClient, dshClient, workbuddyClient];
+const CLIENTS = [claudeCode, codexClient, dshClient, workbuddyClient, traeClient];
 
 
 function clientModule(id) {
@@ -511,10 +512,13 @@ function syncOvUserKey() {
 /* ---------- 期望态（实现在 desired.js） ---------- */
 
 function buildDesired(clientId, bundle) {
+    const module = clientModule(clientId);
     return desired.buildDesired(store, clientId, bundle, {
         ovUserKey: store.readCredentials().ovUserKey,
         // 探测到的网关模型目录：只在"新建供应商"时用来填初始列表，不覆盖用户已有的选择
         catalog: lastState.models || [],
+        // MCP 类客户端（WorkBuddy / Trae）要用 mcpUrl + OV 用户钥匙
+        kind: module ? module.kind : "",
     });
 }
 

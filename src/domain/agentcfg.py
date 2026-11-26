@@ -35,6 +35,10 @@ SUPPORTED_CLIENTS: tuple[dict[str, str], ...] = (
     # 自定义请求头，而网关 passthrough 必须带上游钥匙，所以只能用 MCP 接记忆。
     {"id": "workbuddy", "name": "WorkBuddy", "restart": "required",
      "hint": "改完需要重开 WorkBuddy；首次还要在它的 MCP 设置里点一下信任"},
+    # Trae CN 同样走 MCP（%APPDATA%\Trae CN\User\mcp.json），
+    # 条目只有 url + headers；切归属时也要换 OV 用户钥匙。
+    {"id": "trae", "name": "Trae", "restart": "required",
+     "hint": "改完需要重开 Trae；首次还要在它的 MCP 设置里点一下信任"},
 )
 
 # 各客户端该用哪些模型。**这是团队策略，由控制台决定，App 只负责写进去。**

@@ -250,22 +250,23 @@
         return mapping;
     }
 
-    /* ---------- 引导页（WorkBuddy）---------- */
+    /* ---------- 引导页（MCP 类客户端：WorkBuddy / Trae）---------- */
 
     function guideHtml(client) {
         const enabled = Boolean(client.enabled);
         const mcp = (client.mcp && typeof client.mcp === "object") ? client.mcp : {};
+        const appName = esc(client.name || "客户端");
         const steps = enabled
             ? `<ol class="guide-steps">
-                   <li>打开 WorkBuddy，进入 <b>设置 → MCP</b></li>
+                   <li>打开 ${appName}，进入 <b>设置 → MCP</b></li>
                    <li>找到 <b>OpenViking</b>，点一下开关把它<b>信任</b>（只需一次）</li>
-                   <li>重开 WorkBuddy，记忆就能用了</li>
+                   <li>重开 ${appName}，记忆就能用了</li>
                </ol>`
             : `<ol class="guide-steps">
                    <li>点下面的 <b>开启 MCP 接入</b>，App 会写好配置（没有配置文件就自动创建）</li>
-                   <li>打开 WorkBuddy，进入 <b>设置 → MCP</b></li>
+                   <li>打开 ${appName}，进入 <b>设置 → MCP</b></li>
                    <li>找到 <b>OpenViking</b>，点一下开关把它<b>信任</b>（只需一次）</li>
-                   <li>重开 WorkBuddy，记忆就能用了</li>
+                   <li>重开 ${appName}，记忆就能用了</li>
                </ol>`;
 
         return `
@@ -282,11 +283,11 @@
             <div class="guide">
                 <div class="guide-head">
                     <span class="guide-step-dot">1</span>
-                    <span>首次还要在 WorkBuddy 里点一下信任</span>
+                    <span>首次还要在 ${appName} 里点一下信任</span>
                 </div>
                 <div class="guide-body">
                     ${steps}
-                    <img class="guide-shot" src="assets/workbuddy-trust.png" alt="WorkBuddy 首次信任 OpenViking MCP 的指引">
+                    ${appName === "WorkBuddy" ? `<img class="guide-shot" src="assets/workbuddy-trust.png" alt="WorkBuddy 首次信任 OpenViking MCP 的指引">` : ""}
                     <div class="guide-tip">
                         WorkBuddy 只在你看过一次之后才连这个 MCP，审批记在它自己的
                         mcp-approvals.json 里，按 MCP 地址判定。所以地址换了要重新点一次信任。
