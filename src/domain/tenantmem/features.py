@@ -181,13 +181,19 @@ def extract_summary(category: str, body: str) -> str:
     return extract_summary_detail(category, body)[0]
 
 
-def extract_title(body: str, uri: str = "") -> str:
-    """标题：正文第一个 `# ` 行，否则用文件名。
+# 这些一级标题是模板产物，不带信息量。events 的正文一律以 `# Summary` 开头，
+# 于是 ALL events 的标题都会变成 "Summary" —— 界面上满屏 Summary、文件名互相覆盖、
+# 判定时也拿不到有意义的标题。命中这些词就回退到文件名（文件名才是真名字）。
+GENERIC_TITLES = {
+    "summary", "摘要", "总结", "概览", "概述", "overview",
+    "untitled", "无标题", "readme", "index", "文档",
+}
 
-    文件名（slug）通常是标题的变形，一期归集实测用它做匹配够准。
-    """
-    title = _first_h1(body)
-    if title:
+
+def extract_title(body: str, uri: str = "") -> str:
+    """标题：正文第一个 `# ` 行；通用模板标题（Summary 等）或没有标题时用文件名。"""
+    title = (_first_h1(body) or "").strip()
+    if title and title.lower() not in GENERIC_TITLES:
         return title
     stem = (uri or "").rsplit("/", 1)[-1]
     return stem[:-3] if stem.endswith(".md") else stem

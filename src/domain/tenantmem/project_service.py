@@ -39,7 +39,8 @@ from src.domain.tenantmem.projects import (
     MEMORY_SUBDIR, ensure_owned_space, list_projects, project_uri, slug_for_memory,
 )
 from src.domain.tenantmem.semantic import (
-    HttpJevProvider, JevError, ProjectOption, decide, labels_from_keywords,
+    AUTO_THRESHOLD, REVIEW_THRESHOLD, HttpJevProvider, JevError,
+    ProjectOption, decide, labels_from_keywords,
     landing_uri, match_by_keyword, narrow_projects,
 )
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -83,7 +84,8 @@ class MemoryDecision:
     uri: str
     stage: str = "none"              # l1 | l2 | label | none
     project_id: str = ""
-    probability: float = 0.0
+    probability: float = 0.0         # probabilities[选中项]
+    confidence: float = 0.0          # 分布集中度，界面与分档都用这个
     decision: str = "inbox"          # auto | review
     customers: tuple[str, ...] = ()
     products: tuple[str, ...] = ()
@@ -100,7 +102,8 @@ class MemoryDecision:
         return {
             "title": self.title, "owner": self.owner, "uri": self.uri,
             "stage": self.stage, "project_id": self.project_id,
-            "probability": round(self.probability, 3), "decision": self.decision,
+            "probability": round(self.probability, 3),
+            "confidence": round(self.confidence, 3), "decision": self.decision,
             "customers": list(self.customers), "products": list(self.products),
             "labels": list(self.labels),
             "landing_kind": self.landing_kind, "landing_uri": self.landing_uri,
@@ -167,13 +170,21 @@ def jev_settings() -> dict[str, Any]:
                         or os.environ.get("JEV_BASE_URL") or "http://127.0.0.1:8788"),
         "api_key": str(section.get("api_key") or os.environ.get("JEV_API_KEY") or ""),
         "timeout": float(section.get("timeout") or 60),
-        "auto_threshold": float(section.get("auto_threshold") or 0.90),
-        "review_threshold": float(section.get("review_threshold") or 0.70),
+        # 默认值引用 attribution 里的常量，避免两处各写一套漂移
+        "auto_threshold": float(section.get("auto_threshold") or AUTO_THRESHOLD),
+        "review_threshold": float(section.get("review_threshold") or REVIEW_THRESHOLD),
         # 送模型判定的条数上限（按相似度取前 N）。0 = 不限。
         # 默认 150：实测每条约 1.5~2.5 秒（8 并发），150 条约 6 分钟。
         "judge_limit": int(section.get("judge_limit", JUDGE_LIMIT)),
         # 相似度下限：低于它的候选本轮不判（会少判记忆，按需调低）
         "search_min_score": float(section.get("search_min_score", SEARCH_MIN_SCORE)),
+        # 不参与判定的记忆类别（默认空 = 全参与）。
+        # events / trajectories 是「过程记录」，可复用性低于 cases / experiences；
+        # 但实测它们与 cases/experiences 只有约 18% 同主题重复，砍掉会丢真实项目记录。
+        # 想省时间再配 ["events","trajectories"]，默认不砍。
+        "exclude_categories": [str(c).strip().lower()
+                               for c in (section.get("exclude_categories") or [])
+                               if str(c).strip()],
         # 单轮判定的时间预算（秒）
         "judge_max_seconds": int(section.get("judge_max_seconds") or JUDGE_MAX_SECONDS),
         "judge_workers": int(section.get("judge_workers") or JUDGE_WORKERS),
@@ -255,11 +266,19 @@ def _safe_search(client: OVClient, user: str, query: str,
     return hits
 
 
+def _category_excluded(entry: dict[str, Any], excluded: list[str]) -> bool:
+    """按类别过滤候选（默认不过滤）。"""
+    if not excluded:
+        return False
+    return str(entry.get("category") or "").strip().lower() in excluded
+
+
 def collect_candidates(client: OVClient, key: str, project: dict[str, Any],
                        limit: int = JUDGE_LIMIT,
                        per_user: int = SEARCH_PER_USER,
                        min_score: float = 0.0,
-                       stats: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+                       stats: dict[str, Any] | None = None,
+                       exclude_categories: list[str] | None = None) -> list[dict[str, Any]]:
     """语义检索挑候选：逐用户检索 → 合并去重 → 取 top-N 读正文。
 
     **不用关键词筛**。字面关键词是硬闸门：没命中就永远进不了 L2，
@@ -270,6 +289,8 @@ def collect_candidates(client: OVClient, key: str, project: dict[str, Any],
     「送模型判定的条数」上受 `limit` 限制（那是延迟/成本的取舍，不是召回闸门）。
     """
     query = _search_query(project)
+    hidden = list(exclude_categories or [])
+    dropped = 0
     existing = _existing_sources(client, key, project["project_id"])
     try:
         users = [str(u.get("user_id") or u.get("id") or "").strip()
@@ -289,6 +310,9 @@ def collect_candidates(client: OVClient, key: str, project: dict[str, Any],
             uri = hit["uri"]
             if any(pattern.match(uri) for pattern in existing):
                 continue
+            if _category_excluded(hit.get("entry") or {}, hidden):
+                dropped += 1
+                continue
             current = best.get(uri)
             if current is None or hit["score"] > current["score"]:
                 best[uri] = hit
@@ -301,6 +325,7 @@ def collect_candidates(client: OVClient, key: str, project: dict[str, Any],
         stats["matched"] = len(ranked)
         stats["below_threshold"] = len(ranked) - len(above)
         stats["kept"] = min(len(above), limit)
+        stats["category_dropped"] = dropped
     # 只返回元数据，**不预读正文**：一次判定可能几百个候选，全读一遍正文
     # 要几分钟（402 条 × 0.5s ≈ 200s），而单轮实际只判得了几十条。
     # 正文改由判定线程按需并发读取。
@@ -467,6 +492,7 @@ def decide_memory(feature: Any, projects: list[dict[str, Any]],
         decision.stage = "l2"
         decision.project_id = verdict.project_id
         decision.probability = verdict.probability
+        decision.confidence = verdict.confidence
         decision.decision = verdict.decision
         decision.reason = (f"{narrow_note}；{backend_label}判定：{verdict.reason}"
                            if verdict.reason else f"{narrow_note}；{backend_label}选中项目")

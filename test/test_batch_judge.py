@@ -177,3 +177,26 @@ class WriteBodyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CategoryFilterTests(unittest.TestCase):
+    """exclude_categories：默认全参与，配了才砍。"""
+
+    def test_default_keeps_all_categories(self):
+        client = FakeClient({"AI陪练": [mem("陪练系统", 0.95)], "支付对接": []})
+        got = collect_all_candidates(client, "k", PROJECTS, per_user=10,
+                                     min_score=0.0, per_project=10)
+        self.assertEqual(len(got), 1)
+
+    def test_excluded_category_dropped(self):
+        events_hit = {"uri": "viking://user/u1/memories/events/2026/11/16/陪练.md",
+                      "score": 0.95, "kind": "memories", "category": "events"}
+        case_hit = {"uri": "viking://user/u1/memories/cases/陪练系统.md",
+                    "score": 0.93, "kind": "memories", "category": "cases"}
+        client = FakeClient({"AI陪练": [events_hit, case_hit], "支付对接": []})
+        stats = {}
+        got = collect_all_candidates(client, "k", PROJECTS, per_user=10,
+                                     min_score=0.0, per_project=10,
+                                     exclude_categories=["events"], stats=stats)
+        self.assertEqual(len(got), 1)
+        self.assertIn("cases", got[0]["uri"])
+        self.assertEqual(stats["category_dropped"], 1)

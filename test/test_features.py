@@ -14,7 +14,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.domain.tenantmem.features import (                 # noqa: E402
+from src.domain.tenantmem.features import (
+    extract_title,                 # noqa: E402
     build_feature, cheap_hit, extract_date, extract_link_categories,
     extract_summary, extract_summary_detail, section_body,
 )
@@ -225,3 +226,32 @@ class CheapHitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class GenericTitleTests(unittest.TestCase):
+    """events 的正文一律以 `# Summary` 开头，标题不能直接用它。
+
+    线上踩过：ALL events 的标题都变成 "Summary" —— 界面满屏 Summary、
+    副本文件名互相覆盖、判定时拿不到有意义的标题。
+    """
+
+    def test_summary_heading_falls_back_to_filename(self):
+        title = extract_title("# Summary\n\n今天做了 X",
+                              "viking://user/u/memories/events/2026/11/16/陪练默认时长确认.md")
+        self.assertEqual(title, "陪练默认时长确认")
+
+    def test_generic_english_headings_fallback(self):
+        for generic in ("Summary", "Untitled", "Overview", "README"):
+            title = extract_title(f"# {generic}\n\n正文",
+                                  "viking://user/u/memories/cases/真实名字.md")
+            self.assertEqual(title, "真实名字", f"{generic} 应回退到文件名")
+
+    def test_chinese_generic_headings_fallback(self):
+        for generic in ("摘要", "总结", "概览"):
+            title = extract_title(f"# {generic}\n\n正文",
+                                  "viking://user/u/memories/cases/中文名字.md")
+            self.assertEqual(title, "中文名字")
+
+    def test_real_title_still_used(self):
+        title = extract_title("# 陪练系统设计\n\n正文",
+                              "viking://user/u/memories/cases/x.md")
+        self.assertEqual(title, "陪练系统设计")

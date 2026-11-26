@@ -340,6 +340,7 @@ top-N 再判一遍：实测两轮重叠 9/10 条，`pending` 从 47 变成 49，
 | `judge_workers` | 8 | 判定并发度 |
 | `judge_max_seconds` | 50 | 单轮时间预算；超了返回 pending，前端续判（防网关 504） |
 | `search_per_user` | 50 | 每个用户语义检索取多少条（召回量） |
+| `exclude_categories` | `[]` | 不参与判定的记忆类别。默认全参与；`["events","trajectories"]` 可省时间 |
 | `search_workers` | 6 | 检索并发度 |
 | `auto_threshold` / `review_threshold` | 0.90 / 0.70 | 仅在 `force_review=false` 时生效 |
 
@@ -532,6 +533,41 @@ v1 有两张卡，v2 合成一张：
 | 成员 + 管理员 | 保留 |
 | 命中 N 条 | 关联记忆 N 条 |
 | 预览 / 执行 | **重新判定** / **从收件箱拉取** |
+
+### 11.4.1 记忆标题：不能直接取正文一级标题
+
+events 的正文一律以 `# Summary` 开头，`entities` 是「标题下第一段」——结构完全不同。
+直接取第一个 `# ` 会让**所有 events 的标题都变成 "Summary"**，后果是三重的：
+
+1. 界面上一屏全是「Summary」，看不出是什么事
+2. 副本文件名（`<owner>-<标题>-<哈希>.md`）失去可读性
+3. 判定时喂给模型的标题也是 "Summary"，白丢一个信号
+
+修法：一级标题命中模板词（`summary` / `摘要` / `总结` / `概览` / `untitled` / `readme` …）
+就回退到文件名——**文件名才是真名字**（`陪练默认时长与作答时限确认.md`）。
+
+实测已归入的 195 条副本里，标题为 Summary 的占 25%（全部来自 events）。
+
+### 11.4.2 要不要把 events / trajectories 纳入候选
+
+公司池实测：events 3554 条（38%）、experiences 2976、cases 1214、preferences 880、entities 608。
+已归入的 195 条里来源分布是：
+
+| 来源 | 占比 |
+|---|---|
+| trajectories | 33% |
+| cases | 28% |
+| events | 25% |
+| entities | 10% |
+| experiences | 3% |
+| preferences | 2% |
+
+**「events 的内容已经包含在 experiences / cases 里」只对了一部分**：抽 68 条 events，
+只有 12 条（≈18%）能在同一作者目录下按主题找到对应 case/experience。
+所以默认**不砍**任何类别。
+
+`events` / `trajectories` 是「过程记录」，可复用性低于 `cases` / `experiences`。
+想精简或省时间，配 `exclude_categories: ["events","trajectories"]` 即可。
 
 ### 11.5 判定结果怎么展示（模型给理由，不给可信的分数）
 

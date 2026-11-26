@@ -29,9 +29,9 @@ from src.core.ovclient import OVClient, OVError
 from src.domain.tenantmem.features import build_feature
 from src.domain.tenantmem.project_service import (
     JUDGE_LIMIT, JUDGE_MAX_SECONDS, JUDGE_WORKERS, MAX_CANDIDATES, MAX_PROJECTS,
-    SEARCH_MIN_SCORE, SEARCH_PER_USER, SEARCH_WORKERS, _existing_sources,
-    _safe_search, _search_query, _store, _store_to_landing, _tenant_aliases,
-    decide_memory, jev_settings,
+    SEARCH_MIN_SCORE, SEARCH_PER_USER, SEARCH_WORKERS, _category_excluded,
+    _existing_sources, _safe_search, _search_query, _store, _store_to_landing,
+    _tenant_aliases, decide_memory, jev_settings,
 )
 from src.domain.tenantmem.projects import list_projects
 
@@ -78,12 +78,15 @@ def collect_all_candidates(client: OVClient, key: str, projects: list[dict[str, 
                            *, per_user: int = SEARCH_PER_USER,
                            min_score: float = SEARCH_MIN_SCORE,
                            per_project: int = JUDGE_LIMIT,
+                           exclude_categories: list[str] | None = None,
                            stats: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """每个项目各检索一次，取并集。一条记忆只出现一次（分数取它在各项目里的最高分）。
 
     `per_project` 就是 `judge_limit` 的语义：**每个项目最多取多少条**。
     这样「每项目判前 150 条」的取舍在批量模式下依然成立。
     """
+    hidden = list(exclude_categories or [])
+    dropped = 0
     limit_per_project = per_project if per_project and per_project > 0 else SEARCH_ALL_LIMIT
     merged: dict[str, dict[str, Any]] = {}
     matched_total = 0
@@ -106,6 +109,9 @@ def collect_all_candidates(client: OVClient, key: str, projects: list[dict[str, 
         own: dict[str, dict[str, Any]] = {}
         for batch in batches:
             for hit in batch:
+                if _category_excluded(hit.get("entry") or {}, hidden):
+                    dropped += 1
+                    continue
                 current = own.get(hit["uri"])
                 if current is None or hit["score"] > current["score"]:
                     own[hit["uri"]] = hit
@@ -127,6 +133,7 @@ def collect_all_candidates(client: OVClient, key: str, projects: list[dict[str, 
         stats["matched"] = matched_total
         stats["below_threshold"] = below_total
         stats["pool"] = len(merged)
+        stats["category_dropped"] = dropped
     return sorted(merged.values(), key=lambda hit: hit["score"], reverse=True)
 
 
@@ -179,7 +186,8 @@ def judge_all_projects(client: OVClient, key: str, *,
     stats: dict[str, Any] = {}
     pool = collect_all_candidates(
         client, key, projects, per_user=per_user, min_score=min_score,
-        per_project=per_project, stats=stats)
+        per_project=per_project, stats=stats,
+        exclude_categories=list(settings.get("exclude_categories") or []))
     report.filtered = int(stats.get("below_threshold") or 0)
 
     # skip 在**归入模式下同样必须生效**：被判「不属于任何项目」的记忆不会被写盘，
