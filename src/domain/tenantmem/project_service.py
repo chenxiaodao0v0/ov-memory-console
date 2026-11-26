@@ -128,6 +128,8 @@ class JudgeReport:
     wrote: int = 0
     pending: int = 0                 # 本轮因时间预算没判完的条数（前端据此续判）
     filtered: int = 0                # 因低于相似度下限、本轮没送判定的条数
+    offset: int = 0                  # 下一轮续判的起始游标（skip 的兜底）
+    judged_uris: list[str] = field(default_factory=list)  # 本轮判过的 URI
     message: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -146,6 +148,8 @@ class JudgeReport:
             "wrote": self.wrote,
             "pending": self.pending,
             "filtered": self.filtered,
+            "offset": self.offset,
+            "judged_uris": self.judged_uris,
             "message": self.message,
         }
 
@@ -495,10 +499,21 @@ def _all_products(projects: list[dict[str, Any]]) -> list[str]:
 
 
 def judge_project(client: OVClient, key: str, project_id: str, *,
-                  limit: int | None = None, apply: bool = False) -> JudgeReport:
+                  limit: int | None = None, apply: bool = False,
+                  offset: int = 0,
+                  skip: set[str] | None = None) -> JudgeReport:
     """对一个项目跑完整判定；apply=True 时把判给本项目的记忆真正归入。
 
     limit=None 时取 config 的 jev.judge_limit（0 = 不限，判完所有候选）。
+
+    `skip` 是**已判过的 URI 集合**（前端续判时回传）。这是续判的正确做法：
+    没有它的话每轮都会重新挑同一批 top-N 再判一遍（实测两轮重叠 9/10 条，
+    等于把同样的记忆判三十遍，`pending` 永远不降）。
+    用 URI 而不是「第几条」做游标，是因为检索排序在轮次之间会轻微漂移，
+    按下标会既重复判又跳过记忆。
+
+    `offset` 保留作兜底（前端没回传 skip 时用），apply=True 时归零：
+    写进项目的记忆会被 `_existing_sources` 去重，候选池自己会变短。
     单轮受 judge_max_seconds 时间预算约束，没判完的通过 report.pending
     告诉前端还剩多少，由前端分轮续判 —— 一个请求判几百条会被网关 504 掐断。
     """
@@ -545,9 +560,17 @@ def judge_project(client: OVClient, key: str, project_id: str, *,
         limit = int(settings.get("judge_limit", JUDGE_LIMIT))
     fetch_limit = limit if limit and limit > 0 else MAX_CANDIDATES
     stats: dict[str, Any] = {}
-    candidates = collect_candidates(
+    pool = collect_candidates(
         client, key, target, limit=fetch_limit, per_user=per_user,
         min_score=float(settings.get("search_min_score") or 0), stats=stats)
+    # 落盘模式靠去重自己推进（已归入的下一轮不会出现在池子里），游标要归零
+    start = 0 if apply else max(0, int(offset or 0))
+    if skip and not apply:
+        skipped = {str(uri) for uri in skip}
+        pool = [item for item in pool
+                if str(item["entry"].get("uri") or "") not in skipped]
+        start = 0
+    candidates = pool[start:]
 
     def _judge_one(item: dict[str, Any]):
         uri = str(item["entry"].get("uri") or "")
@@ -585,6 +608,8 @@ def judge_project(client: OVClient, key: str, project_id: str, *,
             future.cancel()
         pool_exec.shutdown(wait=False, cancel_futures=True)
     report.pending = max(0, len(candidates) - len(judged))
+    report.offset = start + len(judged)
+    report.judged_uris = [str(row[0]["entry"].get("uri") or "") for row in judged]
 
     # 第二步：串行落盘。并发写会撞 ACL 锁（409 resource is busy），必须一条条来
     for item, feature, decision in judged:

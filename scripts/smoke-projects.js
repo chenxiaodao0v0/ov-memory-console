@@ -303,6 +303,13 @@ const TEST_BODY = `
     ok("取消后 signal 已置 aborted", fakeController.signal.aborted === true);
     ok("取消后运行态清空", JUDGE_RUN === null);
 
+    // 续判按 URI 去重：不能出现「同一批记忆被判三十遍」
+    const r1 = { judged: 2, judged_uris: ["u1", "u2"], by_stage: {}, to_pull: [], others: [], labelled: [], pending: 5, offset: 2 };
+    const r2 = { judged: 1, judged_uris: ["u2", "u3"], by_stage: {}, to_pull: [], others: [], labelled: [], pending: 3, offset: 3 };
+    const merged2 = mergeJudgeReports(mergeJudgeReports(null, r1), r2);
+    ok("已判 URI 会累积", merged2.judged_uris.length === 4);
+    ok("续判游标取最后一轮", merged2.offset === 3);
+
     // 分轮续判：两轮结果要能正确合并
     const merged = mergeJudgeReports(
         { judged: 2, rejected: 1, errors: 0, wrote: 0, jev_calls: 2, elapsed_ms: 100,

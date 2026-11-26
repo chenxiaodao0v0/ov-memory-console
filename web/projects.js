@@ -255,7 +255,8 @@ function judgeResultHtml(report) {
     </div>`;
 }
 function selectProject(id) {
-    cancelJudge();
+    // 注意：这里**不取消**正在跑的判定 —— 只是切面板看看。
+    // 判定在后台继续，回到这个项目还能看到结果/进度。
     PROJECT_STATE.open = PROJECT_STATE.open === id ? null : id;
     PROJECT_STATE.scrollToDetail = Boolean(PROJECT_STATE.open);
     PROJECT_STATE.detail = null;
@@ -461,6 +462,9 @@ function mergeJudgeReports(base, next) {
         labelled: [...(base.labelled || []), ...(next.labelled || [])],
         by_stage: stages,
         pending: next.pending || 0,
+        offset: next.offset || 0,
+        filtered: next.filtered || 0,
+        judged_uris: [...(base.judged_uris || []), ...(next.judged_uris || [])],
     };
 }
 
@@ -484,34 +488,46 @@ async function judgeProject(id, apply) {
     JUDGE_RUN = { id, token, controller };
     const running = () => JUDGE_RUN && JUDGE_RUN.token === token;
 
-    const host = el("judgeResultHost");
-    if (host) {
-        host.innerHTML = `<div class="empty">${cancelled ? "已切换项目 · " : ""}`
-            + `语义检索挑候选 + 大模型判定中…</div>`;
-    }
-    setStatus(apply ? "归入中…" : "判定中…");
+    // host 每轮重新取：用户可能切到别的项目又切回来，缓存的节点早就被换掉了。
+    // 只有当前打开的是这个项目时才往里写，避免把结果显示到别人家的面板上。
+    const paint = (html) => {
+        if (PROJECT_STATE.open !== id) return;
+        const node = el("judgeResultHost");
+        if (node) node.innerHTML = html;
+    };
+    paint(`<div class="empty">${cancelled ? "已切换项目 · " : ""}`
+        + `语义检索挑候选 + 大模型判定中…</div>`);
+    setStatus(apply ? "归入中…" : `判定中…（${id}）`);
     try {
-        // 单轮有时间预算，没判完（pending>0）就自动续判，直到判完
+        // 单轮有时间预算，没判完（pending>0）就续判，直到判完。
+        // 续判要把「已经判过的 URI」回传：不传的话每轮都会重新挑同一批 top-N 再判一遍
+        // （实测两轮重叠 9/10 条，pending 永远不降，等于原地打转）。
+        // 用 URI 而不是下标，是因为检索排序在轮次之间会漂移，按下标会重复判又漏判。
         let report = null;
-        for (let round = 0; round < 30; round += 1) {
+        let offset = 0;
+        const judgedUris = new Set();
+        for (let round = 0; round < 40; round += 1) {
             if (!running()) return;
             const part = await api("/api/projects/judge", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ id, apply: Boolean(apply) }),
+                body: JSON.stringify({
+                    id, apply: Boolean(apply), offset,
+                    skip: apply ? [] : [...judgedUris],
+                }),
                 signal: controller.signal,
             });
             if (!running()) return;
             report = mergeJudgeReports(report, part);
+            (part.judged_uris || []).forEach((uri) => judgedUris.add(uri));
+            offset = Number(part.offset || offset + Number(part.judged || 0));
             if (!part.pending) break;
-            if (host) {
-                host.innerHTML = `<div class="empty">已判 ${report.judged} 条，`
-                    + `还剩 ${part.pending} 条，继续中…</div>`;
-            }
-            setStatus(`已判 ${report.judged} 条，还剩 ${part.pending} 条…`);
+            paint(`<div class="empty">${esc(id)} · 已判 ${report.judged} 条，`
+                + `还剩 ${part.pending} 条，继续中…（第 ${round + 2} 轮）</div>`);
+            setStatus(`${id}：已判 ${report.judged} 条，还剩 ${part.pending} 条…`);
         }
         if (!running()) return;
-        if (host) host.innerHTML = judgeResultHtml(report);
+        paint(judgeResultHtml(report));
         const btn = document.querySelector(`[data-apply-judge="${id}"]`);
         if (btn) btn.onclick = () => judgeProject(id, true);
         if (apply) {
@@ -525,7 +541,7 @@ async function judgeProject(id, apply) {
     } catch (error) {
         if (error && error.name === "AbortError") return;
         if (!running()) return;
-        if (host) host.innerHTML = `<div class="notice err">判定失败：${esc(error.message)}</div>`;
+        paint(`<div class="notice err">判定失败：${esc(error.message)}</div>`);
         setStatus(`判定失败：${error.message}`, "err");
     } finally {
         if (running()) JUDGE_RUN = null;

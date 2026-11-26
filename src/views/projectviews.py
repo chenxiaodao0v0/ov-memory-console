@@ -130,10 +130,14 @@ def route_project_judge(client: OVClient, query: dict[str, list[str]],
         raise OVError(HTTP_BAD_REQUEST, "缺少项目 id")
     raw_limit = payload.get("limit")
     limit = int(raw_limit) if raw_limit is not None else None
+    offset = int(payload.get("offset") or 0)
+    raw_skip = payload.get("skip")
+    skip = {str(uri) for uri in raw_skip} if isinstance(raw_skip, list) else None
     apply = bool(payload.get("apply", False))
     key, _ = _require_admin(client)
     try:
-        report = judge_project(client, key, project_id, limit=limit, apply=apply)
+        report = judge_project(client, key, project_id, limit=limit,
+                              apply=apply, offset=offset, skip=skip)
     except JevError as exc:
         # 判定服务不可用不是「判定失败」，要让人看出来是服务问题
         raise OVError(503, str(exc)) from exc
