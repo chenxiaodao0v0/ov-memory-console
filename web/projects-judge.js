@@ -82,6 +82,13 @@ async function judgeAllProjects(apply) {
             setStatus(`已判 ${BATCH_STATE.result.judged} 条，还剩 ${part.pending} 条…`);
         }
         const result = BATCH_STATE.result || {};
+        // 先清运行态再重绘。不清的话 paintBatchJudge 走的是"运行中"分支 ——
+        // 只把 HTML 塞进去、不绑事件，按钮在页面上但点了没反应。
+        if (running()) {
+            BATCH_STATE.controller = null;
+            BATCH_STATE.running = false;
+        }
+        paintBatchJudge();
         setStatus(apply
             ? `已归入 ${result.wrote || 0} 条记忆`
             : `判定 ${result.judged || 0} 条，待归入 ${countToPull(result)} 条`, "ok");
@@ -92,6 +99,8 @@ async function judgeAllProjects(apply) {
     } catch (error) {
         if (error && error.name === "AbortError") return;
         if (!running()) return;
+        BATCH_STATE.controller = null;
+        BATCH_STATE.running = false;
         paintBatchJudge(`<div class="notice err">判定失败：${esc(error.message)}</div>`);
         setStatus(`判定失败：${error.message}`, "err");
     } finally {
@@ -163,14 +172,19 @@ function paintBatchJudge(html) {
         host.innerHTML = html;
         return;
     }
-    if (BATCH_STATE.running) {
-        // 运行中：保留进度提示，避免每轮整块重绘闪烁
-        paintBatchJudge(batchJudgeHtml(BATCH_STATE.result) || "");
-        return;
-    }
-    host.innerHTML = BATCH_STATE.result ? batchJudgeHtml(BATCH_STATE.result) : "";
+    host.innerHTML = batchJudgeHtml(BATCH_STATE.result) || "";
+    bindBatchButtons();
+}
+
+/** 每次渲染都要绑：漏绑就是「按钮在、点了没反应」 */
+function bindBatchButtons() {
     const applyBtn = el("batchApplyBtn");
-    if (applyBtn) applyBtn.onclick = () => judgeAllProjects(true);
+    if (applyBtn) {
+        applyBtn.onclick = () => {
+            if (BATCH_STATE.running) return;   // 运行中不重复触发
+            judgeAllProjects(true);
+        };
+    }
     const clearBtn = el("batchClearBtn");
     if (clearBtn) {
         clearBtn.onclick = () => {
