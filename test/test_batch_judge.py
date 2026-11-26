@@ -195,8 +195,10 @@ class CategoryDeriveTests(unittest.TestCase):
             def search(self, key, query, target_uri=None, limit=10, score_threshold=0.0):
                 # 故意不返回 category
                 return {"hits": [
-                    {"uri": "viking://user/u/memories/trajectories/x.md", "score": 0.9},
-                    {"uri": "viking://user/u/memories/cases/y.md", "score": 0.8},
+                    {"uri": "viking://user/u/memories/trajectories/x.md",
+                     "score": 0.9, "kind": "memories"},
+                    {"uri": "viking://user/u/memories/cases/y.md",
+                     "score": 0.8, "kind": "memories"},
                 ]}
 
         hits = _safe_search(C(), "u", "q", 10)
