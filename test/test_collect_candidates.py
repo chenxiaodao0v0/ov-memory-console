@@ -144,11 +144,46 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(client.reads, [], "候选阶段不该读正文，正文由判定线程按需读")
 
     def test_default_limit_is_judge_limit(self):
+        # 造得比 JUDGE_LIMIT 多，才能验出默认截断生效
+        total = JUDGE_LIMIT + 50
         hits = [{"uri": f"viking://user/u1/memories/cases/陪练-{i}.md",
-                 "score": 0.9, "kind": "memories"} for i in range(40)]
+                 "score": 0.9, "kind": "memories"} for i in range(total)]
         client = FakeClient({"u1": hits})
-        got = collect_candidates(client, "k", PROJECT, per_user=40)
+        got = collect_candidates(client, "k", PROJECT, per_user=total)
         self.assertEqual(len(got), JUDGE_LIMIT)
+
+    def test_min_score_filters_low_hits(self):
+        """相似度下限：低分长尾不进本轮（但没被丢弃，调低还能判到）。"""
+        client = FakeClient({"u1": [
+            {"uri": "viking://user/u1/memories/cases/高分.md", "score": 0.91, "kind": "memories"},
+            {"uri": "viking://user/u1/memories/cases/中分.md", "score": 0.82, "kind": "memories"},
+            {"uri": "viking://user/u1/memories/cases/低分.md", "score": 0.74, "kind": "memories"},
+        ]})
+        stats = {}
+        got = collect_candidates(client, "k", PROJECT, limit=10, min_score=0.80, stats=stats)
+        self.assertEqual(len(got), 2)
+        self.assertEqual(stats["below_threshold"], 1)
+        self.assertEqual(stats["matched"], 3)
+
+    def test_min_score_zero_keeps_all(self):
+        client = FakeClient({"u1": [
+            {"uri": "viking://user/u1/memories/cases/a.md", "score": 0.60, "kind": "memories"},
+            {"uri": "viking://user/u1/memories/cases/b.md", "score": 0.95, "kind": "memories"},
+        ]})
+        got = collect_candidates(client, "k", PROJECT, limit=10, min_score=0)
+        self.assertEqual(len(got), 2)
+
+    def test_limit_applies_after_threshold(self):
+        """先按阈值过滤，再按相似度取前 N —— 不能先截断再过滤。"""
+        hits = [{"uri": f"viking://user/u1/memories/cases/h-{i}.md",
+                 "score": 0.9 - i * 0.01, "kind": "memories"} for i in range(20)]
+        client = FakeClient({"u1": hits})
+        stats = {}
+        got = collect_candidates(client, "k", PROJECT, limit=5, per_user=20,
+                                 min_score=0.85, stats=stats)
+        # 0.90~0.86 共 5 条达线，正好取 5
+        self.assertEqual(len(got), 5)
+        self.assertTrue(all(h["score"] >= 0.85 for h in got))
 
     def test_query_used_for_every_user(self):
         client = FakeClient({"u1": [], "u2": []})

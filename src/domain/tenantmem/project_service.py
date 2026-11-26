@@ -47,9 +47,13 @@ from concurrent.futures import TimeoutError as FuturesTimeout
 
 from src.paths import ROOT
 
-# 送模型判定的条数上限。这是延迟/成本的取舍，**不是召回闸门**：
-# 候选池由语义检索全量产出，不设扫描上限，只是列不完就分批判。
-JUDGE_LIMIT = 20
+# 送模型判定的条数上限（按相似度取前 N）。这是延迟/成本的取舍，不是召回闸门：
+# 候选池由语义检索全量产出，不设扫描上限；超出上限的本次不判，下次调大还能判到。
+JUDGE_LIMIT = 150
+# 相似度下限：低于它的候选直接不进本轮判定。
+# 注意这个是**会少判记忆**的，所以默认值取保守（0.80）并可配置。
+# 实测三个项目分数分布不同（中位 0.775~0.818），阈值定太高会误伤整体分数偏低的项目。
+SEARCH_MIN_SCORE = 0.80
 # 语义检索的并发度（公司 22 个用户串行约 50 秒，并发后十几秒）
 SEARCH_WORKERS = 6
 # 判定（调模型）的并发度。串行时每条 ~5s，20 条要 100s；并发 8 路降到十几秒。
@@ -123,6 +127,7 @@ class JudgeReport:
     elapsed_ms: int = 0
     wrote: int = 0
     pending: int = 0                 # 本轮因时间预算没判完的条数（前端据此续判）
+    filtered: int = 0                # 因低于相似度下限、本轮没送判定的条数
     message: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -140,6 +145,7 @@ class JudgeReport:
             "elapsed_ms": self.elapsed_ms,
             "wrote": self.wrote,
             "pending": self.pending,
+            "filtered": self.filtered,
             "message": self.message,
         }
 
@@ -159,10 +165,11 @@ def jev_settings() -> dict[str, Any]:
         "timeout": float(section.get("timeout") or 60),
         "auto_threshold": float(section.get("auto_threshold") or 0.90),
         "review_threshold": float(section.get("review_threshold") or 0.70),
-        # 送模型判定的条数上限。**默认 0 = 不限制**：候选有多少判多少，
-        # 单轮受 judge_max_seconds 约束、前端自动续判直到判完（一条都不漏）。
-        # 想控成本/时延就设个正数。
-        "judge_limit": int(section.get("judge_limit", 0)),
+        # 送模型判定的条数上限（按相似度取前 N）。0 = 不限。
+        # 默认 150：实测每条约 1.5~2.5 秒（8 并发），150 条约 6 分钟。
+        "judge_limit": int(section.get("judge_limit", JUDGE_LIMIT)),
+        # 相似度下限：低于它的候选本轮不判（会少判记忆，按需调低）
+        "search_min_score": float(section.get("search_min_score", SEARCH_MIN_SCORE)),
         # 单轮判定的时间预算（秒）
         "judge_max_seconds": int(section.get("judge_max_seconds") or JUDGE_MAX_SECONDS),
         "judge_workers": int(section.get("judge_workers") or JUDGE_WORKERS),
@@ -246,7 +253,9 @@ def _safe_search(client: OVClient, user: str, query: str,
 
 def collect_candidates(client: OVClient, key: str, project: dict[str, Any],
                        limit: int = JUDGE_LIMIT,
-                       per_user: int = SEARCH_PER_USER) -> list[dict[str, Any]]:
+                       per_user: int = SEARCH_PER_USER,
+                       min_score: float = 0.0,
+                       stats: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """语义检索挑候选：逐用户检索 → 合并去重 → 取 top-N 读正文。
 
     **不用关键词筛**。字面关键词是硬闸门：没命中就永远进不了 L2，
@@ -281,11 +290,18 @@ def collect_candidates(client: OVClient, key: str, project: dict[str, Any],
                 best[uri] = hit
 
     ranked = sorted(best.values(), key=lambda hit: hit["score"], reverse=True)
+    # 相似度下限：砍掉明显不相关的长尾。**这些记忆没被丢弃**，只是本轮不送模型，
+    # 把 search_min_score 调低重跑还能判到。
+    above = [hit for hit in ranked if hit["score"] >= min_score]
+    if stats is not None:
+        stats["matched"] = len(ranked)
+        stats["below_threshold"] = len(ranked) - len(above)
+        stats["kept"] = min(len(above), limit)
     # 只返回元数据，**不预读正文**：一次判定可能几百个候选，全读一遍正文
     # 要几分钟（402 条 × 0.5s ≈ 200s），而单轮实际只判得了几十条。
     # 正文改由判定线程按需并发读取。
     return [{"user": hit["user"], "entry": hit["entry"], "score": hit["score"]}
-            for hit in ranked[:limit]]
+            for hit in above[:limit]]
 
 
 _PRIVACY_TOKEN = re.compile(r"\{\{ov_privacy:[^}]*\}\}")
@@ -528,8 +544,10 @@ def judge_project(client: OVClient, key: str, project_id: str, *,
     if limit is None:
         limit = int(settings.get("judge_limit", JUDGE_LIMIT))
     fetch_limit = limit if limit and limit > 0 else MAX_CANDIDATES
-    candidates = collect_candidates(client, key, target, limit=fetch_limit,
-                                    per_user=per_user)
+    stats: dict[str, Any] = {}
+    candidates = collect_candidates(
+        client, key, target, limit=fetch_limit, per_user=per_user,
+        min_score=float(settings.get("search_min_score") or 0), stats=stats)
 
     def _judge_one(item: dict[str, Any]):
         uri = str(item["entry"].get("uri") or "")
@@ -589,12 +607,17 @@ def judge_project(client: OVClient, key: str, project_id: str, *,
             report.rejected += 1
 
     report.judged = len(judged)
+    report.filtered = int(stats.get("below_threshold") or 0)
     report.elapsed_ms = int((time.time() - started) * 1000)
     if not candidates:
         report.message = "没有找到可判定的候选记忆（语义检索没有命中任何内容）"
     elif report.pending:
         report.message = (f"本轮判 {report.judged} 条，还有 {report.pending} 条未判"
                           f"（单轮时间预算 {budget} 秒），继续判定即可")
+    elif stats.get("below_threshold"):
+        report.message = (f"已判 {report.judged} 条；另有 {stats['below_threshold']} 条"
+                          f"相似度低于 {settings.get('search_min_score')} 未送判定"
+                          f"（调低 search_min_score 可判到）")
     return report
 
 
