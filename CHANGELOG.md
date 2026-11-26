@@ -8,6 +8,17 @@
 
 ---
 
+## 0.27.4 — 2026-11-26
+
+- **候选池口径定为「只收过程型」**：`exclude_categories = ["cases","experiences","entities","preferences"]`，
+  只保留 events + trajectories。理由：cases/experiences/entities 正是团队记忆回流复制的类别
+  （`DEFAULT_COPY_TYPES`），本来就会出现在每个人池子里，再进项目目录属于重复；
+  且它们被刻意写成跨项目通用，归入率只有 47%（过程型 61%）。
+- 三种口径实测：全部 276→195 归入/13.6 分钟；知识型 188→88 归入/6.0 分钟；
+  过程型 205→126 归入/8.2 分钟。
+
+---
+
 ## 0.27.3 — 2026-11-26
 
 - **修复：所有 events 的标题都变成「Summary」**。`extract_title` 取正文第一个 `# `

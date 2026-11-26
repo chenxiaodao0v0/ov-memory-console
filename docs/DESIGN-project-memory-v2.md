@@ -548,26 +548,31 @@ events 的正文一律以 `# Summary` 开头，`entities` 是「标题下第一�
 
 实测已归入的 195 条副本里，标题为 Summary 的占 25%（全部来自 events）。
 
-### 11.4.2 要不要把 events / trajectories 纳入候选
+### 11.4.2 候选池只收「过程型」记忆（已定）
 
-公司池实测：events 3554 条（38%）、experiences 2976、cases 1214、preferences 880、entities 608。
-已归入的 195 条里来源分布是：
+**决定：`exclude_categories = ["cases", "experiences", "entities", "preferences"]`**，
+候选池只留 `events`（会话结论与证据）+ `trajectories`（任务边界与前置条件）。
 
-| 来源 | 占比 |
-|---|---|
-| trajectories | 33% |
-| cases | 28% |
-| events | 25% |
-| entities | 10% |
-| experiences | 3% |
-| preferences | 2% |
+**为什么砍掉知识型**：`cases` / `experiences` / `entities` 正是**团队记忆回流复制的类别**
+（`DEFAULT_COPY_TYPES = ("cases", "experiences", "entities")`）——它们本来就会系统性
+出现在每个人的池子里。再复制进项目目录属于重复；而且这类记忆被刻意写成跨项目通用
+（"当用户质疑某统计字段的取整规则时…"），本身就不该只属于一个交付。
+`preferences` 是个人工作风格，与项目归属无关。
 
-**「events 的内容已经包含在 experiences / cases 里」只对了一部分**：抽 68 条 events，
-只有 12 条（≈18%）能在同一作者目录下按主题找到对应 case/experience。
-所以默认**不砍**任何类别。
+**三种口径实测**（公司池、三张卡片）：
 
-`events` / `trajectories` 是「过程记录」，可复用性低于 `cases` / `experiences`。
-想精简或省时间，配 `exclude_categories: ["events","trajectories"]` 即可。
+| 口径 | 候选 | 归入 | 拒 | 归入率 | 耗时 |
+|---|---|---|---|---|---|
+| 全部类别 | 276 | 195 | 93 | 68% | 13.6 分钟 |
+| 只要知识型 | 188 | 88 | 100 | **47%** | 6.0 分钟 |
+| **只要过程型（现行）** | **205** | **126** | 79 | **61%** | 8.2 分钟 |
+
+过程型候选池（205）比知识型（188）还大：槽位不再被知识型占掉后，
+events/trajectories 的入选量从 147 涨到 205。
+
+**知识型归入率只有 47%，比过程型低** —— 反直觉但原因清楚：
+过程型绑在具体会话上、天然带项目锚点；知识型被提炼时就去掉了项目特有名词。
+所以「项目记忆」这个场景，过程型才是主体。
 
 ### 11.5 判定结果怎么展示（模型给理由，不给可信的分数）
 
