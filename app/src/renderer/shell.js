@@ -579,14 +579,21 @@ async function saveAndToggle(wantEnabled) {
         if (!result.ok) { hint.textContent = `操作失败：${result.error}`; return; }
 
         if (wantEnabled) {
-            hint.textContent = result.changed === false
+            // 成功后回到供应商列表（"首页"）。详情页关掉后 hint 看不到，
+            // 所以把关键提示用 alert 说出来；没有提示就直接静默返回。
+            const msg = result.changed === false
                 ? "已开启。配置本来就一致，没有改动。"
                 : (client.kind === "mcp"
                     ? "已开启，MCP 配置已写入。请到 WorkBuddy 的 MCP 设置里点一下信任。"
                     : "已开启，配置已写入。");
-            if (client && client.restart === "required") {
-                alert("这个客户端必须重启才会读到新配置。");
+            if (client.kind === "mcp") {
+                alert(msg);
+            } else if (client && client.restart === "required") {
+                alert(msg + "\n\n这个客户端必须重启才会读到新配置。");
             }
+            await refresh();
+            closeDetail();          // 关详情 → 回到供应商列表
+            return;                 // 不要再 renderDetail()，否则又回到详情了
         } else if (result.action === "withdrawn") {
             hint.textContent = "已保存。我们加的供应商和钥匙已删除，其它内容没有被改动。";
         } else if (result.action === "kept") {
