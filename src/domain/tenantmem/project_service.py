@@ -262,15 +262,33 @@ def _safe_search(client: OVClient, user: str, query: str,
         # 检索结果常常不带 category，得从 URI 路径里取：
         # viking://user/X/memories/<category>/... —— 拿不到的话
         # exclude_categories 会变成静默失效的空过滤。
+        if _is_meta_memory(uri):
+            continue
         category = str(hit.get("category") or "").strip()
         if not category:
             found = re.search(r"/memories/([^/]+)/", uri)
             category = found.group(1) if found else ""
+        if not category:
+            # 不在任何类别目录下的文件（profile.md 之类）不是记忆
+            continue
         hits.append({"user": user, "uri": uri,
                      "score": float(hit.get("score") or 0),
                      "entry": {"uri": uri, "category": category,
                                "mod_time": hit.get("mod_time") or ""}})
     return hits
+
+
+def _is_meta_memory(uri: str) -> bool:
+    """OV 的元数据文件不是记忆，不能当候选。
+
+    实测漏进过项目目录的两类：
+      · `memories/profile.md`        用户个人档案（没有类别子目录）
+      · `memories/events/**/.<name>.md`  OV 自动生成的目录概览
+        （`.overview.md`，`generated_by: MemoryUpdater`）
+    它们会被语义检索命中、被判「属于本项目」，然后写进项目目录当记忆。
+    """
+    base = str(uri or "").rsplit("/", 1)[-1].lower()
+    return base.startswith(".") or base == "profile.md"
 
 
 def _category_excluded(entry: dict[str, Any], excluded: list[str]) -> bool:

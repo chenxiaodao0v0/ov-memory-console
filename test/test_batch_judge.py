@@ -178,6 +178,35 @@ class WriteBodyTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+class MetaMemoryTests(unittest.TestCase):
+    """OV 的元数据文件不是记忆，不能进候选。
+
+    线上漏进过：memories/profile.md（个人档案）、
+    memories/events/**/.overview.md（OV 自动生成的目录概览）。
+    """
+
+    def test_meta_memories_are_skipped(self):
+        from src.domain.tenantmem.project_service import _safe_search
+
+        class C:
+            def user_key(self, user):
+                return "k"
+
+            def search(self, key, query, target_uri=None, limit=10, score_threshold=0.0):
+                return {"hits": [
+                    {"uri": "viking://user/u/memories/profile.md", "score": 0.99,
+                     "kind": "memories"},
+                    {"uri": "viking://user/u/memories/events/2026/11/20/.overview.md",
+                     "score": 0.97, "kind": "memories"},
+                    {"uri": "viking://user/u/memories/events/2026/11/20/真实事件.md",
+                     "score": 0.9, "kind": "memories"},
+                ]}
+
+        hits = _safe_search(C(), "u", "q", 10)
+        self.assertEqual(len(hits), 1, "profile.md 与 .overview.md 都不该是候选")
+        self.assertIn("真实事件", hits[0]["uri"])
+
+
 class CategoryDeriveTests(unittest.TestCase):
     """检索结果不带 category 时必须从 URI 推导。
 
