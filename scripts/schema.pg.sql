@@ -158,10 +158,18 @@ CREATE TABLE IF NOT EXISTS collect_batch (
   mode        text NOT NULL,
   status      text NOT NULL,
   user_id     text NOT NULL,
+  rule_id     text DEFAULT '',
+  space_uri   text DEFAULT '',
   started_at  text NOT NULL,
   finished_at text DEFAULT '',
   stats       text DEFAULT ''
 );
+
+-- 规则执行按「每条规则 × 每个租户」开一个批次：
+-- 主键 (batch_id, uri) 因此不会撞车（同一条记忆在多个租户下扇出是多次独立写入），
+-- 撤销也能按批次精确回滚，不必反推哪些目录属于哪条规则。
+ALTER TABLE collect_batch ADD COLUMN IF NOT EXISTS rule_id text DEFAULT '';
+ALTER TABLE collect_batch ADD COLUMN IF NOT EXISTS space_uri text DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS collect_row (
   batch_id      integer NOT NULL,
@@ -173,9 +181,17 @@ CREATE TABLE IF NOT EXISTS collect_row (
   content_hash  text DEFAULT '',
   matched_alias text DEFAULT '',
   title         text DEFAULT '',
+  rule_id       text DEFAULT '',
+  space_uri     text DEFAULT '',
   recorded_at   text DEFAULT '',
   PRIMARY KEY (batch_id, uri)
 );
+
+-- 规则引擎（规则卡片按 rule_id 聚合「这条规则命中了哪些记忆」）。
+-- CREATE TABLE IF NOT EXISTS 对已存在的库不会加列，所以老库靠下面两条补齐。
+-- 历史数据留空串，查询侧把空串归到 legacy，不影响新数据。
+ALTER TABLE collect_row ADD COLUMN IF NOT EXISTS rule_id text DEFAULT '';
+ALTER TABLE collect_row ADD COLUMN IF NOT EXISTS space_uri text DEFAULT '';
 
 -- ============ 会话搬运台账 ============
 CREATE TABLE IF NOT EXISTS session_transfers (
@@ -209,3 +225,6 @@ CREATE INDEX IF NOT EXISTS ix_copy_member ON memory_copy (team_id, member, state
 CREATE INDEX IF NOT EXISTS ix_distill_user ON distill_runs (user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_collect_row_target ON collect_row (target);
 CREATE INDEX IF NOT EXISTS idx_collect_batch_time ON collect_batch (started_at);
+-- 规则卡片按 rule_id 聚合，没有这条索引会全表扫
+CREATE INDEX IF NOT EXISTS idx_collect_row_rule ON collect_row (rule_id);
+CREATE INDEX IF NOT EXISTS idx_collect_batch_rule ON collect_batch (rule_id);

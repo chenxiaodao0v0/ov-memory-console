@@ -119,9 +119,7 @@ function fmtDate(value) {
 const TAB_META = {
     memory: { title: "记忆库", subtitle: "" },
     "memory-agent": { title: "记忆代理", subtitle: "配置一次，让 Claude Code、DSH、Codex 都经过 OpenViking 网关" },
-    tenants: { title: "记忆规则设置", subtitle: "按客户归集团队经验；一期只识别租户，不细分公司内部项目" },
-    rules: { title: "规则卡片", subtitle: "一条规则 = 一个项目空间；权限在规则创建时就写进目录 ACL，成员可读、局外人不可见" },
-    projects: { title: "项目", subtitle: "项目 = 一次有始有终的交付（同一目标 + 同一批人 + 时间连续）；客户和产品只是标签" },
+    projects: { title: "项目记忆", subtitle: "项目 = 一次有始有终的交付（同一目标 + 同一批人 + 时间连续）；客户和产品只是标签" },
     distill: { title: "提炼", subtitle: "把零散经验整合成更完整的结构化文档" },
     compose: { title: "案例分享", subtitle: "把案例和它的经验整理成一份可直接分享的文档" },
     shares: { title: "共享清单", subtitle: "查看、对账与撤销已共享的记忆" },

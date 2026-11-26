@@ -1,5 +1,9 @@
 # 租户记忆归集 · 实现方案（一期）
 
+> ⚠️ **已废弃（2026-11-26）**：一期「租户记忆归集」实现方案，落点 `resources/tenants/` 已废弃。
+> 现行方案见 [DESIGN-project-memory-v2.md](./DESIGN-project-memory-v2.md)。
+> 本文仅作历史留档，**不要作为实现依据**。
+
 > 配套设计：[DESIGN-project-memory-engine.md](./DESIGN-project-memory-engine.md)
 > 状态：待评审
 > 范围：控制台侧（`ov-memory-console`）；不改 OpenViking 上游源码

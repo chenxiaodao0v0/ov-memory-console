@@ -37,6 +37,9 @@ from src.views.tenantviews import (init_tenant_scheduler, route_tenant_batches,
                                    route_tenant_distill, route_tenant_projects,
                                    route_tenant_schedule, route_tenant_whitelist,
                                    route_tenant_schedule_run)
+from src.views.projectviews import (route_jev_health, route_project_delete,
+                                    route_project_detail, route_project_inbox,
+                                    route_project_judge, route_projects)
 from src.domain.arbitration import (route_arbitration_decide, route_arbitration_detail,
                           route_arbitration_list, route_arbitration_stats)
 from src.domain.divergence import route_divergence, route_divergence_known
@@ -580,6 +583,15 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("POST", "/api/tenant/whitelist"): route_tenant_whitelist,
     ("GET", "/api/tenant/projects"): route_tenant_projects,
     ("POST", "/api/tenant/distill"): route_tenant_distill,
+    # 项目（v2 模型）：项目 = 一次有始有终的交付，客户/产品只是标签
+    ("GET", "/api/projects"): route_projects,
+    ("POST", "/api/projects"): route_projects,
+    ("GET", "/api/projects/detail"): route_project_detail,
+    ("POST", "/api/projects/delete"): route_project_delete,
+    ("GET", "/api/projects/inbox"): route_project_inbox,
+    # 语义判定：用 Jev 判「哪些记忆属于这个项目」，可选直接归入
+    ("POST", "/api/projects/judge"): route_project_judge,
+    ("GET", "/api/jev/health"): route_jev_health,
     ("GET", "/api/content"): route_content,
     ("POST", "/api/publish"): route_publish,
     ("POST", "/api/share"): route_share,

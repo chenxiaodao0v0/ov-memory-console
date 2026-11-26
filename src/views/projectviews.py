@@ -1,0 +1,230 @@
+"""项目页服务端接口（v2 模型）。
+
+项目是主角，客户/产品只是标签。数据来源是 `viking://resources/projects/`
+下的实际目录与 `_project.md`，**不另存一份状态** —— 目录即事实。
+
+与规则页的区别：规则页的配置在 config.json（管理员声明），
+项目页的项目本身就是一个目录，所以读写都以 OV 为准。
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from src.core.ovclient import OVClient, OVError
+from src.domain.tenantmem.project_service import judge_project, jev_settings, provider_or_error
+from src.domain.tenantmem.projects import (
+    PROJECT_FILE, compile_project, delete_project, inbox_summary, list_projects,
+    load_project, project_uri, save_project, validate_project,
+)
+from src.domain.tenantmem.semantic import JevError
+
+HTTP_BAD_REQUEST = 400
+HTTP_NOT_FOUND = 404
+
+
+def _param(query: dict[str, list[str]], name: str, default: str = "") -> str:
+    values = query.get(name) or []
+    return str(values[0]).strip() if values else default
+
+
+def _require_admin(client: OVClient) -> tuple[str, str]:
+    """项目配置是管理动作：用管理员身份读写，成员只看自己 MCP 里的副本。"""
+    return client.admin_key()
+
+
+def _project_view(client: OVClient, key: str, project_id: str) -> dict[str, Any]:
+    project = load_project(client, key, project_id)
+    if project is None:
+        raise OVError(HTTP_NOT_FOUND, f"项目不存在：{project_id}")
+    item = project.to_dict()
+    item["uri"] = project_uri(project_id)
+    item["errors"] = validate_project(item)
+    return item
+
+
+def route_projects(client: OVClient, query: dict[str, list[str]],
+                   body: dict[str, Any] | None) -> dict[str, Any]:
+    """GET 列出项目；POST 新建或更新一个项目。
+
+    为什么是单个项目提交而不是整批：项目就是目录，一次改一个，
+    整批提交在这里没有意义（不像规则配置那样是一份整体文件）。
+    """
+    key, _ = _require_admin(client)
+
+    if body is None:
+        return {"projects": list_projects(client, key),
+                "inbox": inbox_summary(client, key)}
+
+    record = body.get("project") if isinstance(body.get("project"), dict) else body
+    errors = validate_project(record)
+    if errors:
+        raise OVError(HTTP_BAD_REQUEST, "项目校验未通过 —— " + "；".join(errors))
+
+    project = compile_project(record)
+    existed = load_project(client, key, project.project_id) is not None
+    outcomes: list[Any] = []
+    outcome = save_project(client, key, project, outcomes)
+    if outcome is not None and outcome.error:
+        raise OVError(409, f"目录 ACL 设置失败，已中止写入：{outcome.error}")
+
+    return {"project": _project_view(client, key, project.project_id),
+            "created": not existed,
+            "acl_changed": bool(outcome and outcome.changed)}
+
+
+def route_project_detail(client: OVClient, query: dict[str, list[str]],
+                         body: dict[str, Any] | None) -> dict[str, Any]:
+    """单个项目详情：元数据 + 记忆列表 + 真实 ACL 快照。
+
+    ACL 现场读，不从配置推 —— 配置说给谁开，和目录实际给谁开，是两件事。
+    """
+    project_id = _param(query, "id")
+    if not project_id:
+        raise OVError(HTTP_BAD_REQUEST, "缺少项目 id")
+    key, _ = _require_admin(client)
+    card = _project_view(client, key, project_id)
+    card["memories"] = _memories(client, key, project_id)
+    card["acl"] = _acl_snapshot(client, key, project_uri(project_id))
+    return card
+
+
+def route_project_delete(client: OVClient, query: dict[str, list[str]],
+                         body: dict[str, Any] | None) -> dict[str, Any]:
+    """删项目。**破坏性操作**：目录连同里面的记忆副本一起删。
+
+    只接受显式 confirm，避免界面上误点一下就清掉一个项目的全部归集结果。
+    """
+    payload = body or {}
+    project_id = str(payload.get("id") or _param(query, "id") or "").strip()
+    if not project_id:
+        raise OVError(HTTP_BAD_REQUEST, "缺少项目 id")
+    if str(payload.get("confirm") or "").strip() != project_id:
+        raise OVError(HTTP_BAD_REQUEST,
+                      f"删除是破坏性操作，需要 confirm 字段等于项目 ID（{project_id}）")
+    key, _ = _require_admin(client)
+    if load_project(client, key, project_id) is None:
+        raise OVError(HTTP_NOT_FOUND, f"项目不存在：{project_id}")
+    delete_project(client, key, project_id)
+    return {"deleted": project_id}
+
+
+def route_project_inbox(client: OVClient, query: dict[str, list[str]],
+                        body: dict[str, Any] | None) -> dict[str, Any]:
+    """收件箱：客户明确但项目未定的记忆。带最老天数，供前端标红。"""
+    key, _ = _require_admin(client)
+    return inbox_summary(client, key)
+
+
+def route_project_judge(client: OVClient, query: dict[str, list[str]],
+                        body: dict[str, Any] | None) -> dict[str, Any]:
+    """用 Jev 判定「哪些记忆属于这个项目」，可选直接归入。
+
+    body {id, limit, apply}；apply 默认 false —— 判定会写文件，先让人看到结论再决定。
+    """
+    payload = body or {}
+    project_id = str(payload.get("id") or _param(query, "id") or "").strip()
+    if not project_id:
+        raise OVError(HTTP_BAD_REQUEST, "缺少项目 id")
+    limit = int(payload.get("limit") or 20)
+    apply = bool(payload.get("apply", False))
+    key, _ = _require_admin(client)
+    try:
+        report = judge_project(client, key, project_id, limit=limit, apply=apply)
+    except JevError as exc:
+        # 判定服务不可用不是「判定失败」，要让人看出来是服务问题
+        raise OVError(503, str(exc)) from exc
+    return report.to_dict()
+
+
+def route_jev_health(client: OVClient, query: dict[str, list[str]],
+                     body: dict[str, Any] | None) -> dict[str, Any]:
+    """判定服务状态，页面顶部据此提示「判定可用/不可用」。
+
+    路径沿用 `/api/jev/health`（前端已在用），但返回的是**当前判定后端**：
+    默认 `genllm`（生成式大模型），也可切回 `jev`。
+    """
+    settings = jev_settings()
+    backend = settings.get("judge_provider") or "genllm"
+    info: dict[str, Any] = {"enabled": settings["enabled"], "backend": backend,
+                            "base_url": settings["base_url"],
+                            "force_review": bool(settings.get("force_review", True)),
+                            "auto_threshold": settings["auto_threshold"],
+                            "review_threshold": settings["review_threshold"]}
+    if not settings["enabled"]:
+        info.update({"ok": False, "message": "判定已关闭"})
+        return info
+    if backend == "genllm":
+        from src.domain.tenantmem.semantic import genllm
+
+        ok, detail = genllm.available()
+        info.update({"ok": ok, "model": detail if ok else "",
+                     "device": "", "message": "" if ok else f"判定模型不可用：{detail}"})
+        return info
+    try:
+        health = provider_or_error().health()
+        info.update({"ok": bool(health.get("ok")), "model": health.get("model", ""),
+                     "device": health.get("device", "")})
+    except JevError as exc:
+        info.update({"ok": False, "message": str(exc)})
+    return info
+
+
+# ---------- 内部 ----------
+
+def _memories(client: OVClient, key: str, project_id: str) -> list[dict[str, Any]]:
+    from src.domain.tenantmem.collector import MEMORY_SUBDIR, parse_header, sanitize_title
+    from src.domain.tenantmem.features import build_feature
+
+    folder = project_uri(project_id, MEMORY_SUBDIR)
+    try:
+        nodes = client.list_tree(key, folder)
+    except OVError:
+        return []
+
+    out: list[dict[str, Any]] = []
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("isDir"):
+            continue
+        name = str(node.get("rel_path") or node.get("name") or "").strip("/")
+        if not name.endswith(".md") or "/" in name:
+            continue
+        uri = f"{folder}/{name}"
+        try:
+            text = client.read_uri(key, uri)
+        except OVError:
+            continue
+        meta = parse_header(text)
+        feature = build_feature({"uri": uri, "user_id": meta.get("owner", "")}, text)
+        # 英文原文的记忆会带 zh_title/zh_summary（见 tenantmem.localize），优先显示中文。
+        # 英文原标题从中文导读块之后的第一个 H1 取——不改文件也能拿到原文标题。
+        zh_title = str(meta.get("zh_title") or "").strip()
+        title = zh_title or sanitize_title(feature.title)
+        title_en = ""
+        marker = "（以下为原文，未改动）"
+        if zh_title and marker in text:
+            tail = text[text.find(marker) + len(marker):]
+            for line in tail.splitlines():
+                if line.startswith("# "):
+                    title_en = sanitize_title(line[2:].strip())
+                    break
+        out.append({"uri": uri, "title": title, "title_en": title_en,
+                    "summary": str(meta.get("zh_summary") or "").strip(),
+                    "owner": meta.get("owner", ""), "source": meta.get("source", ""),
+                    "collected_at": meta.get("collected_at", "")})
+    out.sort(key=lambda item: item.get("collected_at") or "", reverse=True)
+    return out
+
+
+def _acl_snapshot(client: OVClient, key: str, uri: str) -> dict[str, Any]:
+    try:
+        data = client.get_acl(key, uri)
+    except OVError as exc:
+        return {"uri": uri, "error": f"{exc.status} {exc.message}"}
+    return {
+        "uri": uri,
+        "acl_mode": data.get("acl_mode") or "",
+        "direct": data.get("direct_entries") or [],
+        "effective": data.get("effective_entries") or data.get("direct_entries") or [],
+        "tight": (data.get("acl_mode") == "restricted"),
+    }

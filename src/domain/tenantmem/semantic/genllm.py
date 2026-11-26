@@ -1,0 +1,145 @@
+"""生成式大模型判定器：读完整条记忆，判断属于哪个项目。
+
+**为什么换成它**（证据见 docs/EXPERIMENT-benchmark-20261126.md）：
+
+| 后端 | 本地池命中 | 公司池盲测命中 | 同客户相似项目 |
+|---|---|---|---|
+| 生成式大模型 | 100% (19/19) | 100% (20/20) | ✓ 9/9 |
+| Jev Choice | 42% | — | ✗ 0/9 |
+| Jev Noul | — | — | ✗ 饱和 |
+
+Jev 是 4B CPU 决策模型，做的是主题级模糊匹配：跨客户分得清，同客户两次相似交付
+完全分不开（星巴克空值字段 vs 通关状态 0/9）。而「一个客户多个项目」正是 v2 的常态。
+
+**已知限制**：置信度饱和（实测 29 条全在 0.9~1.0），不能拿来做自动/复核分流，
+所以默认 `force_review=True`，判出来的结果一律标「待复核」，由人确认后转正。
+
+走控制台已有的 `compose.vlm_settings()` 通道，不引入新依赖。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Mapping, Sequence
+
+from src.domain.compose import _chat, vlm_settings
+from src.domain.tenantmem.semantic.provider import Verdict
+
+# 送进模型的正文上限。实测全文和标题+摘要都拿到 100%，取全文更稳，但要控成本。
+BODY_LIMIT = 4000
+_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
+
+SYSTEM = """你是工程记忆归档助手。任务：判断一条工作记忆属于哪个项目。
+
+「项目」是团队的一次具体交付或一条明确的工作方向。同一个客户名下可能同时有多个项目，
+必须靠记忆里的**具体技术内容**区分，不能只看客户名。
+
+规则：
+1. 只能从给定项目里选，或判 none（确实不属于任何一项时）
+2. confidence 取 0~1，反映你的把握
+3. 只输出 JSON，不要额外文字：{"project_id": "...", "confidence": 0.0, "reason": "不超过30字"}
+"""
+
+
+def available() -> tuple[bool, str]:
+    """模型通道是否可用。返回 (ok, 原因)。"""
+    try:
+        settings = vlm_settings()
+    except Exception as exc:                                 # noqa: BLE001
+        return False, f"读取模型配置失败：{type(exc).__name__}"
+    if not settings.get("api_key"):
+        return False, "缺少模型 api_key（vlm_settings 未配置）"
+    if not settings.get("api_base") or not settings.get("model"):
+        return False, "模型通道缺少 api_base 或 model"
+    return True, str(settings.get("model") or "")
+
+
+def _cards_block(projects: Sequence[Any]) -> str:
+    lines = []
+    for project in projects:
+        pid = getattr(project, "project_id", "") or ""
+        name = (getattr(project, "name", "") or "").strip()
+        goal = (getattr(project, "goal", "") or "").strip()
+        if not pid:
+            continue
+        lines.append(f"- id: {pid}\n  名称：{name or pid}\n  目标：{goal or '（未填写）'}")
+    lines.append("- id: none\n  名称：不属于以上任何一项")
+    return "\n".join(lines)
+
+
+def _prompt(memory: Mapping[str, Any], projects: Sequence[Any]) -> str:
+    title = str(memory.get("title") or "").strip()
+    summary = str(memory.get("summary") or "").strip()
+    body = re.sub(r"\s+", " ", str(memory.get("text") or ""))[:BODY_LIMIT]
+    parts = [f"【候选项目】\n{_cards_block(projects)}",
+             f"【待判定记忆】\n标题：{title}"]
+    if summary:
+        parts.append(f"摘要：{summary}")
+    if body:
+        parts.append(f"正文：\n{body}")
+    parts.append("请输出 JSON。")
+    return "\n\n".join(parts)
+
+
+def _parse(reply: str, valid_ids: set[str]) -> tuple[str, float, str] | None:
+    raw = (reply or "").strip()
+    fenced = _FENCE.search(raw)
+    if fenced:
+        raw = fenced.group(1)
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        data = json.loads(raw[start:end + 1])
+    except ValueError:
+        return None
+    pid = str(data.get("project_id") or "").strip()
+    if pid not in valid_ids:
+        return None
+    try:
+        confidence = float(data.get("confidence") or 0.0)
+    except (TypeError, ValueError):
+        confidence = 0.0
+    reason = str(data.get("reason") or "").strip()[:60]
+    return pid, max(0.0, min(1.0, confidence)), reason
+
+
+def judge(memory: Mapping[str, Any], projects: Sequence[Any], *,
+          auto: float = 0.90, review: float = 0.70,
+          force_review: bool = True,
+          settings: dict[str, Any] | None = None) -> Verdict:
+    """调大模型判归属。失败时返回 inbox，不猜。"""
+    usable = [p for p in projects if getattr(p, "project_id", "")]
+    if not usable:
+        return Verdict(decision="inbox", reason="没有可归属的项目")
+
+    valid_ids = {p.project_id for p in usable} | {"none"}
+    model_settings = settings if settings is not None else vlm_settings()
+    try:
+        reply = _chat([{"role": "system", "content": SYSTEM},
+                       {"role": "user", "content": _prompt(memory, usable)}],
+                      model_settings, timeout=120)
+    except Exception as exc:                                 # noqa: BLE001
+        return Verdict(decision="inbox", reason=f"大模型调用失败：{type(exc).__name__}")
+
+    parsed = _parse(reply, valid_ids)
+    if parsed is None:
+        return Verdict(decision="inbox", reason="大模型返回无法解析")
+
+    project_id, confidence, reason = parsed
+    if project_id == "none":
+        return Verdict(project_id="", probability=confidence, decision="inbox",
+                       reason=reason or "大模型判定不属于任何项目")
+
+    # 置信度饱和 → 默认一律待复核，不因分数高就自动归集
+    decision = "review" if force_review else (
+        "auto" if confidence >= auto else ("review" if confidence >= review else "inbox"))
+    if decision == "inbox":
+        return Verdict(project_id="", probability=confidence, decision="inbox",
+                       reason=reason or f"置信度 {confidence:.2f} 过低")
+    return Verdict(project_id=project_id, probability=confidence, decision=decision,
+                   reason=reason or "大模型判定命中项目")
+
+
+__all__ = ["BODY_LIMIT", "SYSTEM", "available", "judge"]

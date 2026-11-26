@@ -286,6 +286,26 @@ def route_tenant_detail(client: OVClient, query: dict[str, list[str]],
     }
 
 
+def _require_tenant_write_enabled() -> None:
+    """租户写入开关：v2 已切到 resources/projects/，`resources/tenants/` 已删除。
+
+    这两条写入路径（归集 / 提炼）都会在 `resources/tenants/` 下建目录。
+    开关关着时直接拒绝，避免界面上误点一下把刚删掉的目录又建回来。
+    """
+    try:
+        raw = json.loads(_config_path().read_text(encoding="utf-8"))
+    except Exception:                                        # noqa: BLE001
+        raw = {}
+    if raw.get("tenant_memory_enabled", False):
+        return
+    raise OVError(
+        409,
+        "租户归集已停用：记忆分类已切到 v2（项目为主角），落点为 "
+        "viking://resources/projects/，旧的 resources/tenants/ 已删除。"
+        "如需恢复旧流程，把 config.json 的 tenant_memory_enabled 设为 true。",
+    )
+
+
 def route_tenant_collect(client: OVClient, query: dict[str, list[str]],
                          body: dict[str, Any] | None) -> dict[str, Any]:
     """触发一次归集。默认 dry-run，只有显式传 dry_run=false 才真正写入。"""
@@ -295,6 +315,8 @@ def route_tenant_collect(client: OVClient, query: dict[str, list[str]],
     if not isinstance(dry_run, bool):
         dry_run = str(dry_run).lower() not in ("false", "0", "no")
     limit = int(payload.get("limit") or 0)
+    if not dry_run:
+        _require_tenant_write_enabled()
 
     return run_collect(client, user, compile_tenants(_tenants(client)), _store(),
                        limit=limit, dry_run=dry_run)
@@ -453,4 +475,6 @@ def route_tenant_distill(client: OVClient, query: dict[str, list[str]],
     dry_run = payload.get("dry_run", True)
     if not isinstance(dry_run, bool):
         dry_run = str(dry_run).lower() not in ("false", "0", "no")
+    if not dry_run:
+        _require_tenant_write_enabled()
     return distill_tenant(client, tenant, dry_run=dry_run)

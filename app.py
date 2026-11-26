@@ -139,14 +139,14 @@ class ConsoleHandler(BaseHTTPRequestHandler):
     def _send_index(self) -> None:
         """返回 index.html，并把资源版本占位符换成真实版本。
 
-        资源 URL 带 ?v=<版本>：发版后浏览器必然重新拉取，
+        资源 URL 带 ?v=<版本>：改了前端文件后浏览器必然重新拉取，
         不用再让人 Ctrl+F5。
         """
         index = WEB_DIR / "index.html"
         if not index.exists():
             self._send_json(HTTP_NOT_FOUND, {"error": "缺少前端首页 index.html"})
             return
-        version = read_version()["version"]
+        version = _asset_version(read_version()["version"])
         html = index.read_text(encoding="utf-8").replace("__ASSET_V__", version)
         data = html.encode("utf-8")
         self.send_response(HTTP_OK)
@@ -363,6 +363,19 @@ def main() -> None:
         db.close()
         print("已退出。", flush=True)
 
+
+def _asset_version(base: str) -> str:
+    """资源版本 = 应用版本 + web 目录最新修改时间。
+
+    只用应用版本不够：开发时改了 js/css 但不发版，版本号不变，
+    浏览器会一直用缓存的旧脚本，页面改了却点不动（踩过这个坑）。
+    """
+    try:
+        stamps = [item.stat().st_mtime for item in WEB_DIR.iterdir()
+                  if item.suffix in (".js", ".css", ".html")]
+        return f"{base}-{int(max(stamps))}"
+    except (OSError, ValueError):
+        return base
 
 if __name__ == "__main__":
     main()

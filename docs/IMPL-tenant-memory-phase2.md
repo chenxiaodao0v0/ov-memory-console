@@ -1,5 +1,9 @@
 # 租户记忆 · 二期实现文档
 
+> ⚠️ **已废弃（2026-11-26）**：二期「规则引擎」实现，落点与分类模型均已被 v2 取代。
+> 现行方案见 [DESIGN-project-memory-v2.md](./DESIGN-project-memory-v2.md)。
+> 本文仅作历史留档，**不要作为实现依据**。
+
 > 配套设计：[DESIGN-tenant-memory-phase2.md](./DESIGN-tenant-memory-phase2.md)
 > 状态：**进行中**
 > 开始：2026-11-23

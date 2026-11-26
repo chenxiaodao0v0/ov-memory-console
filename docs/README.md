@@ -1,0 +1,65 @@
+# 文档索引
+
+> **给人和大模型看的入口。** 改方案前先看这一页，不要顺着文件名瞎读 ——
+> 已废弃的文档里有些主张和现行方案**冲突**，读错会污染判断。
+> 最近更新：2026-11-26
+
+## ⚠️ 先看这个：已废弃文档（不要作为实现依据）
+
+这些文档的核心主张已被推翻，文件开头都有废弃标注。**遇到它们请直接跳过。**
+
+| 文档 | 废弃原因 | 替代 |
+|---|---|---|
+| [DESIGN-project-memory-engine.md](./DESIGN-project-memory-engine.md) | 一期租户归集设计（`resources/tenants/` 已删） | [DESIGN-project-memory-v2.md](./DESIGN-project-memory-v2.md) |
+| [IMPL-project-memory-engine.md](./IMPL-project-memory-engine.md) | 一期租户归集实现 | [DESIGN-project-memory-v2.md](./DESIGN-project-memory-v2.md) |
+| [DESIGN-tenant-memory-phase2.md](./DESIGN-tenant-memory-phase2.md) | 二期规则引擎设计（客户×产品二维） | [DESIGN-project-memory-v2.md](./DESIGN-project-memory-v2.md) |
+| [IMPL-tenant-memory-phase2.md](./IMPL-tenant-memory-phase2.md) | 二期规则引擎实现 | [DESIGN-project-memory-v2.md](./DESIGN-project-memory-v2.md) |
+| [DESIGN-tenant-rule-acl.md](./DESIGN-tenant-rule-acl.md) | 「规则=空间」+ 客户×产品分类（ACL 机制已并入 v2） | [DESIGN-project-memory-v2.md](./DESIGN-project-memory-v2.md) |
+| [DESIGN-jev-rule-engine.md](./DESIGN-jev-rule-engine.md) | Jev 做语义匹配（实测不可用） | [DESIGN-project-memory-v2.md](./DESIGN-project-memory-v2.md) |
+| [EXPERIMENT-attribution.md](./EXPERIMENT-attribution.md) | 租户维度实验（结论已被推翻） | [DESIGN-project-memory-v2.md](./DESIGN-project-memory-v2.md) |
+
+## ✅ 现行文档
+
+| 状态 | 文档 | 内容 |
+|---|---|---|
+| **现行主方案** | [DESIGN-project-memory-v2.md](./DESIGN-project-memory-v2.md) | 项目为主角、客户/产品为标签；含判定流程、落点四象限、ACL、UI、判定后端选型 |
+| **现行实验** | [EXPERIMENT-benchmark-20261126.md](./EXPERIMENT-benchmark-20261126.md) | 四方案横向对比（生成式大模型 / 关键词 / Jev Choice / Jev Noul），含公司环境盲测 |
+| 现行 | [DESIGN-memory-agent.md](./DESIGN-memory-agent.md) | 记忆代理 App：一键把 Claude Code / DSH / Codex 指向网关 |
+| 现行 | [DESIGN-team-backflow.md](./DESIGN-team-backflow.md) | 团队回流：成员经验回灌主账号 |
+| 现行 | [DESIGN-pg-storage.md](./DESIGN-pg-storage.md) | 账本层 PostgreSQL 设计 |
+| 现行 | [IMPL-pg-storage.md](./IMPL-pg-storage.md) | PG 存储实现与迁移步骤 |
+| 现行 | [ACCESS.md](./ACCESS.md) | 各环境访问地址与账号 |
+| 现行 | [DEPLOY-company.md](./DEPLOY-company.md) | 公司环境部署 |
+| 现行 | [部署到K8s.md](./部署到K8s.md) | K8s 部署 |
+| 现行 | [平台构建配置.md](./平台构建配置.md) | 平台构建与环境变量 |
+| 现行 | [ENVIRONMENTS.md](./ENVIRONMENTS.md) | 环境清单 |
+| 现行 | [并发与容量梳理.md](./并发与容量梳理.md) | 并发/容量测算 |
+| 现行 | [CLIENT-RECIPES.md](./CLIENT-RECIPES.md) | 各 AI 客户端配置写法 |
+| 现行 | [GUIDE-workbuddy-company-openviking.md](./GUIDE-workbuddy-company-openviking.md) | WorkBuddy 接入公司 OpenViking 指南 |
+| 现行 | [VERSIONS.md](./VERSIONS.md) | 版本与能力对照 |
+| 现行 | [RELEASE.md](./RELEASE.md) | 控制台发版记录 |
+| 现行 | [RELEASE-app.md](./RELEASE-app.md) | 记忆代理 App 发版记录 |
+| 参考 | [RESEARCH-magpie-deep-dive.md](./RESEARCH-magpie-deep-dive.md) | 外部方案调研 |
+| 参考 | [RESEARCH-client-config-hub.md](./RESEARCH-client-config-hub.md) | 客户端配置中心调研 |
+| 参考 | [MAGPIE-ADOPTION.md](./MAGPIE-ADOPTION.md) | 调研结论的采纳取舍 |
+| 参考 | [TEAM-MEMORY-SCHEME.md](./TEAM-MEMORY-SCHEME.md) | 团队经验管理方案（共享 key + 增量回灌），仍准确 |
+| 参考 | [团队记忆治理实施方案.md](./团队记忆治理实施方案.md) | 早期团队记忆治理方案 |
+| 参考 | [团队记忆功能现状与20人评估.md](./团队记忆功能现状与20人评估.md) | 早期 20 人规模评估 |
+| 参考 | [BACKFLOW-CHECKLIST.md](./BACKFLOW-CHECKLIST.md) | 回流上线检查清单 |
+| 参考 | [BACKFLOW-TEAM-ROLLOUT-PLAN.md](./BACKFLOW-TEAM-ROLLOUT-PLAN.md) | 回流推广计划 |
+| 参考 | [CASE-SHARE-PLAN.md](./CASE-SHARE-PLAN.md) | 案例分享功能方案 |
+| 参考 | [COMPILE-PROMPT.md](./COMPILE-PROMPT.md) | 提炼提示词 |
+| 参考 | [DESIGN-shared-slots.md](./DESIGN-shared-slots.md) | 共享槽位设计 |
+| 参考 | [DESIGN-derivation-deferred.md](./DESIGN-derivation-deferred.md) | 派生能力延后决策 |
+
+## 现行方案的边界（2026-11-26）
+
+| 项 | 结论 |
+|---|---|
+| 记忆分类 | **项目为主角**，客户/产品是标签（v2） |
+| 落点 | `viking://resources/projects/<项目ID>/`；`resources/tenants/` **已删除** |
+| 判定后端 | **生成式大模型**（内网 doubao）；Jev 实测不可用，已放弃 |
+| 阈值 | 命中即归，但置信度饱和，一律标「待复核」 |
+| 未实施 | `decide_memory` 的 `judge_provider` 切换（代码仍是 Jev 版） |
+
+细节见 [DESIGN-project-memory-v2.md](./DESIGN-project-memory-v2.md)。

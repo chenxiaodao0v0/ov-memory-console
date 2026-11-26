@@ -7,8 +7,6 @@
 <link rel="stylesheet" href="app.css?v=__ASSET_V__">
 <link rel="stylesheet" href="memory.css?v=__ASSET_V__">
     <link rel="stylesheet" href="pages-memory-agent.css?v=__ASSET_V__">
-    <link rel="stylesheet" href="pages-tenants.css?v=__ASSET_V__">
-    <link rel="stylesheet" href="pages-rules.css?v=__ASSET_V__">
     <link rel="stylesheet" href="pages-projects.css?v=__ASSET_V__">
 <link rel="stylesheet" href="pages-common.css?v=__ASSET_V__">
 <link rel="stylesheet" href="pages-share.css?v=__ASSET_V__">
@@ -120,17 +118,9 @@
                     <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4a3.4 3.4 0 0 1 3.4 3.4v.5a2.6 2.6 0 0 1 .9 4.9v.4a2.1 2.1 0 0 1-3.3 1.8"/><path d="M8 2.4A3.4 3.4 0 0 0 4.6 5.8v.5a2.6 2.6 0 0 0-.9 4.9v.4a2.1 2.1 0 0 0 3.3 1.8"/><path d="M8 2.4v11.2"/></svg>
                     <span class="nav-label" title="配置一次，让所有 AI 客户端都经过 OpenViking 网关">记忆代理</span>
                 </button>
-                <button class="nav-item" data-tab="tenants">
-                    <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="3.4" rx="1"/><rect x="2.2" y="7.6" width="7.4" height="3.4" rx="1"/><rect x="2.2" y="12.2" width="9.6" height="1.5" rx="0.75"/></svg>
-                    <span class="nav-label" title="按客户（租户）归集团队经验">记忆规则设置</span>
-                </button>
-                <button class="nav-item" data-tab="rules">
-                    <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="3.2" width="11.6" height="9.6" rx="1.2"/><path d="M4.6 6.2h5M4.6 8.4h6.8M4.6 10.6h4.4"/></svg>
-                    <span class="nav-label" title="一条规则 = 一个项目空间 = 一套权限">规则卡片</span>
-                </button>
                 <button class="nav-item" data-tab="projects">
                     <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.4 4.2h11.2M2.4 8h11.2M2.4 11.8h7.2"/><circle cx="12.6" cy="11.8" r="1.2"/></svg>
-                    <span class="nav-label" title="项目 = 一次有始有终的交付">项目</span>
+                    <span class="nav-label" title="项目 = 一次有始有终的交付；客户/产品是标签">项目记忆</span>
                 </button>
                 <button class="nav-item" data-tab="distill">
                     <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2l1.5 3.4 3.6.4-2.7 2.4.8 3.6L8 10.2 4.8 12l.8-3.6L2.9 6l3.6-.4L8 2.2z"/></svg>
@@ -253,8 +243,8 @@
 <script src="acl.js?v=__ASSET_V__"></script>
 <script src="resync.js?v=__ASSET_V__"></script>
     <script src="memory-agent.js?v=__ASSET_V__"></script>
-    <script src="tenants.js?v=__ASSET_V__"></script>
-    <script src="rules.js?v=__ASSET_V__"></script>
     <script src="projects.js?v=__ASSET_V__"></script>
+    <script src="projects-form.js?v=__ASSET_V__"></script>
+    <script src="projects-tenants.js?v=__ASSET_V__"></script>
 </body>
 </html>

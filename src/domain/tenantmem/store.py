@@ -28,13 +28,19 @@ class TenantMemoryStore:
 
     # ---- 批次 ----
 
-    def start_batch(self, *, mode: str, user_id: str, started_at: str) -> int:
+    def start_batch(self, *, mode: str, user_id: str, started_at: str,
+                    rule_id: str = "", space_uri: str = "") -> int:
+        """开一个批次。
+
+        规则执行时传 rule_id / space_uri：批次本身就是「这条规则在这个租户下
+        写了一轮」的凭证，规则卡片直接按 rule_id 查，不用反推目录归属。
+        """
         with self._connect() as conn:
             # SQLite 用 cursor.lastrowid；PG 用 RETURNING
             return conn.execute_returning_id(
-                "INSERT INTO collect_batch (mode, status, user_id, started_at) "
-                "VALUES (?, 'running', ?, ?) RETURNING id",
-                (mode, user_id, started_at),
+                "INSERT INTO collect_batch (mode, status, user_id, rule_id, space_uri, started_at) "
+                "VALUES (?, 'running', ?, ?, ?, ?) RETURNING id",
+                (mode, user_id, rule_id, space_uri, started_at),
             )
 
     def finish_batch(self, batch_id: int, *, status: str, stats: dict[str, Any],
@@ -79,17 +85,19 @@ class TenantMemoryStore:
             conn.execute(
                 "INSERT INTO collect_row "
                 "(batch_id, user_id, uri, tenant, action, target, content_hash, "
-                " matched_alias, title, recorded_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                " matched_alias, title, rule_id, space_uri, recorded_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                 " ON CONFLICT (batch_id, uri) DO UPDATE SET"
                 " user_id = excluded.user_id, tenant = excluded.tenant,"
                 " action = excluded.action, target = excluded.target,"
                 " content_hash = excluded.content_hash,"
                 " matched_alias = excluded.matched_alias,"
-                " title = excluded.title, recorded_at = excluded.recorded_at",
+                " title = excluded.title, rule_id = excluded.rule_id,"
+                " space_uri = excluded.space_uri, recorded_at = excluded.recorded_at",
                 (batch_id, result.user_id, result.uri, result.tenant, result.action,
                  result.target, result.content_hash, result.matched_alias,
-                 result.title, recorded_at),
+                 result.title, getattr(result, "rule_id", "") or "",
+                 getattr(result, "space_uri", "") or "", recorded_at),
             )
 
     def rows_of(self, batch_id: int) -> list[dict[str, Any]]:
@@ -105,6 +113,51 @@ class TenantMemoryStore:
             conn.execute(
                 "UPDATE collect_batch SET status = ? WHERE id = ?", (status, batch_id)
             )
+
+    # ---- 规则卡片 ----
+
+    def latest_batch_of_rule(self, rule_id: str) -> dict[str, Any] | None:
+        """这条规则最近一次执行（卡片上「上次执行 11-24 10:32」就是它）。"""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM collect_batch WHERE rule_id = ? ORDER BY id DESC LIMIT 1",
+                (rule_id,),
+            ).fetchone()
+        return self._batch_dict(row) if row else None
+
+    def rows_of_rule(self, rule_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
+        """这条规则命中过的记忆，按时间倒序。
+
+        取的是**账本**不是目录：目录里的文件可能被人手工改过，
+        而账本记的是「什么时候、从谁、写到了哪」，这才是规则卡片的可信来源。
+        """
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM collect_row WHERE rule_id = ?"
+                " ORDER BY recorded_at DESC, title LIMIT ?",
+                (rule_id, limit),
+            ).fetchall()
+        return [{key: row[key] for key in row.keys()} for row in rows]
+
+    def rule_summary(self, rule_id: str, *, limit: int = 200) -> dict[str, Any]:
+        """规则卡片的数据部分：命中量、贡献者、落点、时间。"""
+        rows = self.rows_of_rule(rule_id, limit=limit)
+        copied = [r for r in rows if r.get("action") in ("copied", "skipped")]
+        return {
+            "rule_id": rule_id,
+            "hits": len(copied),
+            "contributors": sorted({r.get("user_id") or "" for r in copied} - {""}),
+            "tenants": sorted({r.get("tenant") or "" for r in copied} - {""}),
+            "spaces": sorted({r.get("space_uri") or "" for r in copied} - {""}),
+            "latest_batch": self.latest_batch_of_rule(rule_id),
+            "memories": [
+                {"title": r.get("title") or "", "user_id": r.get("user_id") or "",
+                 "uri": r.get("uri") or "", "target": r.get("target") or "",
+                 "tenant": r.get("tenant") or "", "action": r.get("action") or "",
+                 "recorded_at": r.get("recorded_at") or ""}
+                for r in copied[:limit]
+            ],
+        }
 
 
 class batch_scope:

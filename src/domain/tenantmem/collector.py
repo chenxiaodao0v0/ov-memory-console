@@ -66,6 +66,8 @@ class EntryResult:
     content_hash: str = ""
     title: str = ""
     error: str = ""
+    rule_id: str = ""           # 规则归集时带上，规则卡片按它聚合
+    space_uri: str = ""         # 落点空间目录（规则产物目录）
 
 
 @dataclass
