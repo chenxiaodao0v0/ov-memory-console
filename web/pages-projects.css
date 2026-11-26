@@ -606,3 +606,20 @@
     gap: 10px;
     align-items: center;
 }
+
+/* ---------- 判定关键词（预筛用） ---------- */
+.proj-tag.kw {
+    background: rgba(120, 160, 255, 0.14);
+    color: #9cb8ff;
+    border: 1px solid rgba(120, 160, 255, 0.3);
+}
+.proj-form-hint {
+    margin-top: -4px;
+    line-height: 1.55;
+    font-size: 12px;
+}
+.proj-form-hint code {
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: rgba(255, 255, 255, 0.08);
+}

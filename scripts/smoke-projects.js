@@ -290,6 +290,17 @@ const TEST_BODY = `
     const delCall = __calls.find((c) => c[0] === "api" && String(c[1]).includes("/delete"));
     ok("删除带 confirm 字段", delCall && delCall[2].confirm === "anta-peilian-01");
 
+    // 判定关键词：详情面板要显示，表单要能带出去
+    const kwHtml = projectDetailHtml({ project_id: "aitr", name: "AI陪练",
+        goal: "完善AI陪练功能", customers: ["乐高"], products: ["AI陪练"],
+        keywords: ["peil", "陪练"], members: [], admin: "alice",
+        started_at: "2026-11-01", ended_at: "", acl: {}, memories: [] });
+    ok("详情面板显示判定关键词", kwHtml.includes("判定关键词") && kwHtml.includes("peil"));
+    const noKwHtml = projectDetailHtml({ project_id: "x-1", name: "无关键词",
+        goal: "g", customers: [], products: [], members: [], admin: "a",
+        started_at: "2026-11-01", ended_at: "", acl: {}, memories: [] });
+    ok("未配关键词时给出提示", noKwHtml.includes("未配关键词"));
+
     // 租户名单面板（从「记忆规则设置」页搬进项目记忆页）
     document.getElementById("whitelistHost").innerHTML = "";
     await renderWhitelistPanel("whitelistHost");

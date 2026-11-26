@@ -210,8 +210,16 @@ def _needles(project: dict[str, Any]) -> list[str]:
         return [str(piece).strip() for piece in (value or []) if str(piece).strip()]
 
     out: list[str] = []
-    for value in [project.get("name")] + as_list(project.get("customers")) \
-            + as_list(project.get("products")):
+    # 配了关键词就只用「名称 + 关键词 + 产品」预筛，**不再用客户**。
+    # 客户在 v2 里是标签不是筛选键：一个客户名下可能有多个完全不同的交付，
+    # 拿客户筛会把它们全捞进来（实测公司池项目 aitr：按客户筛出的 6 条候选
+    # 全是报名/证书/接口分工等无关工作，而真正相关的 94 条陪练记忆一条没进）。
+    keywords = as_list(project.get("keywords"))
+    scope = ([project.get("name")] + keywords + as_list(project.get("products"))
+             if keywords
+             else [project.get("name")] + as_list(project.get("customers"))
+             + as_list(project.get("products")))
+    for value in scope:
         text = str(value or "").strip()
         if not text:
             continue

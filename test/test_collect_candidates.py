@@ -51,6 +51,9 @@ def entry(name: str, mod_time: str = "2026-11-26T00:00:00.000Z") -> dict:
 PROJECT = {"project_id": "aitr", "name": "AI陪练",
            "customers": ["乐高", "喜茶"], "products": ["AI陪练"]}
 
+# 配了关键词的同一张卡片：客户名不再参与预筛
+KEYWORDED = {**PROJECT, "keywords": ["peil", "陪练"]}
+
 
 class NeedlesTests(unittest.TestCase):
     def test_list_fields_stay_whole(self):
@@ -71,6 +74,35 @@ class NeedlesTests(unittest.TestCase):
         self.assertIn("波司登", needles)
         for single in ("乐", "高", "喜", "茶", "波", "司", "登", ","):
             self.assertNotIn(single, needles, f"{single!r} 不该成为预筛词")
+
+
+class KeywordScopeTests(unittest.TestCase):
+    """客户是标签不是筛选键：配了关键词就不能再按客户捞。"""
+
+    def test_keywords_drop_customers(self):
+        needles = _needles(KEYWORDED)
+        self.assertIn("peil", needles)
+        self.assertIn("陪练", needles)
+        self.assertNotIn("喜茶", needles, "配了关键词后客户名不该再当筛选词")
+        self.assertNotIn("heytea", needles)
+
+    def test_customer_only_memory_not_collected_when_keywords_set(self):
+        """真实场景：喜茶名下的报名/证书工作，与 AI陪练无关，不该进候选。"""
+        memories = {"u1": [entry("喜茶报名付费二开需求分析"),
+                           entry("喜茶证书字段隐藏系统分析"),
+                           entry("p_peil_training_report_summary")]}
+        client = FakeClient(memories)
+        got = collect_candidates(client, "k", KEYWORDED, limit=10)
+        uris = [item["entry"]["uri"] for item in got]
+        self.assertEqual(len(got), 1)
+        self.assertIn("peil", uris[0])
+        self.assertFalse(any("喜茶" in u for u in uris), "客户名命中的噪声必须被排除")
+
+    def test_topic_memory_collected_via_keyword(self):
+        memories = {"u1": [entry("陪练时长接入方案"), entry("人均陪练次数口径说明")]}
+        client = FakeClient(memories)
+        got = collect_candidates(client, "k", KEYWORDED, limit=10)
+        self.assertEqual(len(got), 2)
 
 
 class CollectTests(unittest.TestCase):
