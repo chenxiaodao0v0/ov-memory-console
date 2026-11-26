@@ -106,6 +106,10 @@ const sandbox = {
         return head + " " + pad(date.getHours()) + ":" + pad(date.getMinutes());
     },
     CSS: { escape: (s) => s },
+    AbortController: class {
+        constructor() { this.signal = { aborted: false }; }
+        abort() { this.signal.aborted = true; }
+    },
     setTimeout,
     Date,
     Promise,
@@ -290,6 +294,14 @@ const TEST_BODY = `
     const delCall = __calls.find((c) => c[0] === "api" && String(c[1]).includes("/delete"));
     ok("删除带 confirm 字段", delCall && delCall[2].confirm === "anta-peilian-01");
 
+
+    // 判定互斥：同一时刻只允许一个判定在跑
+    ok("空闲时取消返回 false", cancelJudge() === false);
+    const fakeController = new AbortController();
+    JUDGE_RUN = { id: "aitr", token: {}, controller: fakeController };
+    ok("运行中取消返回 true", cancelJudge() === true);
+    ok("取消后 signal 已置 aborted", fakeController.signal.aborted === true);
+    ok("取消后运行态清空", JUDGE_RUN === null);
 
     // 分轮续判：两轮结果要能正确合并
     const merged = mergeJudgeReports(

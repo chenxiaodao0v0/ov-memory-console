@@ -54,9 +54,10 @@ JUDGE_LIMIT = 20
 SEARCH_WORKERS = 6
 # 判定（调模型）的并发度。串行时每条 ~5s，20 条要 100s；并发 8 路降到十几秒。
 JUDGE_WORKERS = 8
-# 单次 HTTP 请求里最多判多久。超过就返回「还没判完」，前端自动续判 ——
-# 一次判 400 条要几分钟，撑满一个请求会被网关 504 掐断。
-JUDGE_MAX_SECONDS = 50
+# 单次 HTTP 请求里最多判多久。超过就返回「还没判完」，前端自动续判。
+# 一次判 400 条要几分钟，撑满一个请求会被网关 504 掐断；
+# 留够余量给「超时后还在飞的那几个调用」，否则实际耗时 = 预算 + 最慢一个调用。
+JUDGE_MAX_SECONDS = 30
 # limit<=0（不限）时一次最多取多少候选去判；正常项目远到不了这个数
 MAX_CANDIDATES = 5000
 # 每个用户检索取多少条。取大一点保证召回，去重排序后再截到 JUDGE_LIMIT。
@@ -543,24 +544,28 @@ def judge_project(client: OVClient, key: str, project_id: str, *,
     # 第一步：并发判定（纯计算 + 调模型，不写任何东西）
     judged: list[tuple[Any, Any, Any]] = []
     deadline = time.time() + budget
-    with ThreadPoolExecutor(max_workers=workers) as pool_exec:
-        futures = {pool_exec.submit(_judge_one, item): item for item in candidates}
-        try:
-            for future in as_completed(futures, timeout=max(0.0, deadline - time.time())):
-                try:
-                    result = future.result()
-                    if result is not None:
-                        judged.append(result)
-                except JevError as exc:
-                    report.errors += 1
-                    report.message = f"判定中断：{exc}"
-                except Exception as exc:                     # noqa: BLE001
-                    report.errors += 1
-                    report.message = f"判定异常：{type(exc).__name__}"
-        except FuturesTimeout:
-            # 预算用完：把还没开始的取消掉，剩下的留给前端续判
-            for future in futures:
-                future.cancel()
+    # 不用 with：预算用完时不能等还在飞的调用收尾，否则实际耗时 = 预算 + 最慢一个调用，
+    # 会顶穿网关超时（浏览器看到的是 HTML 错误页 → 「响应不是 JSON」）。
+    pool_exec = ThreadPoolExecutor(max_workers=workers)
+    futures = {pool_exec.submit(_judge_one, item): item for item in candidates}
+    try:
+        for future in as_completed(futures, timeout=max(0.0, deadline - time.time())):
+            try:
+                result = future.result()
+                if result is not None:
+                    judged.append(result)
+            except JevError as exc:
+                report.errors += 1
+                report.message = f"判定中断：{exc}"
+            except Exception as exc:                         # noqa: BLE001
+                report.errors += 1
+                report.message = f"判定异常：{type(exc).__name__}"
+    except FuturesTimeout:
+        pass
+    finally:
+        for future in futures:
+            future.cancel()
+        pool_exec.shutdown(wait=False, cancel_futures=True)
     report.pending = max(0, len(candidates) - len(judged))
 
     # 第二步：串行落盘。并发写会撞 ACL 锁（409 resource is busy），必须一条条来

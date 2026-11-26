@@ -255,6 +255,7 @@ function judgeResultHtml(report) {
     </div>`;
 }
 function selectProject(id) {
+    cancelJudge();
     PROJECT_STATE.open = PROJECT_STATE.open === id ? null : id;
     PROJECT_STATE.scrollToDetail = Boolean(PROJECT_STATE.open);
     PROJECT_STATE.detail = null;
@@ -463,19 +464,44 @@ function mergeJudgeReports(base, next) {
     };
 }
 
+// 同一时刻只允许一个判定在跑。点第二个项目的判定时，先把上一个掐掉 ——
+// 两个续判循环并发会各自开 8 路模型调用，叠加后被端点限流，
+// 单请求被拖到几十秒，最后撞上网关超时（浏览器只看到 HTML 错误页）。
+let JUDGE_RUN = null;
+
+function cancelJudge(reason) {
+    if (!JUDGE_RUN) return false;
+    try { JUDGE_RUN.controller.abort(); } catch (error) { /* 已经结束 */ }
+    JUDGE_RUN = null;
+    if (reason) setStatus(reason);
+    return true;
+}
+
 async function judgeProject(id, apply) {
+    const cancelled = cancelJudge("已停止上一个项目的判定，改为判定当前项目…");
+    const token = {};
+    const controller = new AbortController();
+    JUDGE_RUN = { id, token, controller };
+    const running = () => JUDGE_RUN && JUDGE_RUN.token === token;
+
     const host = el("judgeResultHost");
-    if (host) host.innerHTML = '<div class="empty">语义检索挑候选 + 大模型判定中…</div>';
+    if (host) {
+        host.innerHTML = `<div class="empty">${cancelled ? "已切换项目 · " : ""}`
+            + `语义检索挑候选 + 大模型判定中…</div>`;
+    }
     setStatus(apply ? "归入中…" : "判定中…");
     try {
         // 单轮有时间预算，没判完（pending>0）就自动续判，直到判完
         let report = null;
         for (let round = 0; round < 30; round += 1) {
+            if (!running()) return;
             const part = await api("/api/projects/judge", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ id, apply: Boolean(apply) }),
+                signal: controller.signal,
             });
+            if (!running()) return;
             report = mergeJudgeReports(report, part);
             if (!part.pending) break;
             if (host) {
@@ -484,6 +510,7 @@ async function judgeProject(id, apply) {
             }
             setStatus(`已判 ${report.judged} 条，还剩 ${part.pending} 条…`);
         }
+        if (!running()) return;
         if (host) host.innerHTML = judgeResultHtml(report);
         const btn = document.querySelector(`[data-apply-judge="${id}"]`);
         if (btn) btn.onclick = () => judgeProject(id, true);
@@ -496,8 +523,12 @@ async function judgeProject(id, apply) {
             setStatus(`判定 ${report.judged} 条，建议归入 ${report.to_pull.length} 条`, "ok");
         }
     } catch (error) {
+        if (error && error.name === "AbortError") return;
+        if (!running()) return;
         if (host) host.innerHTML = `<div class="notice err">判定失败：${esc(error.message)}</div>`;
         setStatus(`判定失败：${error.message}`, "err");
+    } finally {
+        if (running()) JUDGE_RUN = null;
     }
 }
 

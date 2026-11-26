@@ -75,8 +75,16 @@ async function api(path, options) {
             response = await fetch(path, opts);
         }
     }
-    const payload = await response.json().catch(() => ({ error: "响应不是 JSON" }));
-    if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+        // 网关超时/不可用返回的是 HTML 错误页，直接说"响应不是 JSON"没法排查
+        if (!payload && [502, 503, 504].includes(response.status)) {
+            throw new Error(`网关超时或服务暂不可用（HTTP ${response.status}），`
+                + "请稍后重试；判定会自动分轮，单轮不会很久");
+        }
+        throw new Error((payload && payload.error) || `HTTP ${response.status}`);
+    }
+    if (!payload) throw new Error("响应不是 JSON（可能是网关错误页）");
     return payload;
 }
 

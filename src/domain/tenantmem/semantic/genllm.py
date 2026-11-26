@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from typing import Any, Mapping, Sequence
 
 from src.domain.compose import _chat, vlm_settings
@@ -28,6 +29,11 @@ from src.domain.tenantmem.semantic.provider import Verdict
 
 # 送进模型的正文上限。实测全文和标题+摘要都拿到 100%，取全文更稳，但要控成本。
 BODY_LIMIT = 4000
+# 全局模型调用闸门：多个人（或多个标签页）同时点判定时，各自 8 路并发会叠加成
+# 16、24 路，把模型端点拖慢到单请求几十秒，进而撞上网关超时（现象是「响应不是 JSON」）。
+# 用进程级信号量把**总**在飞请求压住，并发只在请求之间分配，不叠加放大。
+LLM_CONCURRENCY = 8
+_LLM_GATE = threading.BoundedSemaphore(LLM_CONCURRENCY)
 _FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.S)
 
 SYSTEM = """你是工程记忆归档助手。任务：判断一条工作记忆属于哪个项目。
@@ -117,9 +123,10 @@ def judge(memory: Mapping[str, Any], projects: Sequence[Any], *,
     valid_ids = {p.project_id for p in usable} | {"none"}
     model_settings = settings if settings is not None else vlm_settings()
     try:
-        reply = _chat([{"role": "system", "content": SYSTEM},
-                       {"role": "user", "content": _prompt(memory, usable)}],
-                      model_settings, timeout=120)
+        with _LLM_GATE:
+            reply = _chat([{"role": "system", "content": SYSTEM},
+                           {"role": "user", "content": _prompt(memory, usable)}],
+                          model_settings, timeout=120)
     except Exception as exc:                                 # noqa: BLE001
         return Verdict(decision="inbox", reason=f"大模型调用失败：{type(exc).__name__}")
 
@@ -142,4 +149,4 @@ def judge(memory: Mapping[str, Any], projects: Sequence[Any], *,
                    reason=reason or "大模型判定命中项目")
 
 
-__all__ = ["BODY_LIMIT", "SYSTEM", "available", "judge"]
+__all__ = ["BODY_LIMIT", "LLM_CONCURRENCY", "SYSTEM", "available", "judge"]
