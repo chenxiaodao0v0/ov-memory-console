@@ -406,7 +406,6 @@ async function poll() {
         bundle,
         clients: inspectClients(bundle),
     });
-    adoptLegacyClients(lastState.clients);
 }
 
 /**
@@ -415,8 +414,13 @@ async function poll() {
  * 顺序：同步团队钥匙 → 校验目标钥匙能否连网关、认不认要写的模型 → 改控制台 → 重写已开启客户端。
  * 任何一步不通过都不动本机文件。
  */
-async function applyIdentitySwitch(identity, options) {
-    const ensureAll = Boolean(options && options.ensureAll);
+/**
+ * 切换记忆归属：只改控制台期望态 + 重写**当前已开启**的客户端。
+ *
+ * 不再自动接管未开启的客户端（原 ensureAll）：开关代表用户意图，
+ * 切个归属不应该把没开的客户端一起打开并改文件。
+ */
+async function applyIdentitySwitch(identity) {
     const config = readConfig();
     if (!config.applyToken) return { ok: false, error: "还没绑定身份" };
 
@@ -454,16 +458,10 @@ async function applyIdentitySwitch(identity, options) {
     await syncOvUserKey();
     await poll();
 
-    // 悬浮球的特权：先把还没接管的客户端一起接管，再统一改写成新身份
-    const enabled = ensureAll
-        ? await desired.enableAllClients({
-            store, clients: lastState.clients || [], consoleUrl: config.consoleUrl || BUILTIN_CONSOLE_URL,
-            postJson,
-        })
-        : [];
+    // 只重写当前已开启的客户端（reapplyEnabledClients 内部已按 enabled 过滤）
     const applied = reapplyEnabledClients();
     await poll();
-    return { ok: true, identity, config_version: body.config_version ?? null, applied, enabled };
+    return { ok: true, identity, config_version: body.config_version ?? null, applied };
 }
 
 /* ---------- 桌面悬浮球 ---------- */
@@ -549,20 +547,8 @@ function inspectClients(bundle) {
  * 启动时若发现"配置已经符合期望"但开关是关的，就在控制台补认领，
  * 避免界面显示"未接管"而实际配置已经写了。
  */
-let adoptedLegacy = false;
-async function adoptLegacyClients(clients) {
-    if (adoptedLegacy) return;
-    adoptedLegacy = true;
-    const config = readConfig();
-    if (!config.consoleUrl || !config.applyToken) return;
-    const base = config.consoleUrl.replace(/\/+$/, "");
-    for (const item of clients || []) {
-        if (item.enabled || item.state !== "configured") continue;
-        await postJson(`${base}/api/agent/enabled`, {
-            token: config.applyToken, client: item.id, enabled: true,
-        });
-    }
-}
+// 已移除「启动时自动认领客户端」：开关代表用户意图，App 不替用户打开任何代理。
+// 老版升级后若某客户端显示"未接管"但配置已存在，需要用户显式点一次开关。
 
 async function probeModels() {
     const bundle = lastState.bundle;

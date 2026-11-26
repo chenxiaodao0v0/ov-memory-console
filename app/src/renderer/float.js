@@ -122,12 +122,12 @@ async function doSwitch(identity) {
     switching = true;
     const foot = $("panelFoot");
     foot.className = "panel-foot busy";
-    foot.textContent = "切换中，正在改三个客户端…";
+    foot.textContent = "切换中…";
     $("panelList").querySelectorAll("[data-identity]").forEach((btn) => { btn.disabled = true; });
 
     try {
-        // 这是悬浮球的特权：一次切换把所有客户端都接管并切到新身份
-        const result = await window.ovBall.switchIdentity(identity, { ensureAll: true });
+        // 只切换当前已开启（正在代理）的客户端；没开的不会被接管、不会被改文件
+        const result = await window.ovBall.switchIdentity(identity);
         if (!result || !result.ok) {
             lastResult = { cls: "panel-foot err", text: (result && result.error) || "切换失败" };
             foot.className = lastResult.cls;
@@ -136,15 +136,11 @@ async function doSwitch(identity) {
             switching = false;
             return;
         }
-        // applied 里已包含"刚被接管并改写"的那些，所以直接数就是生效总数
         const updated = (result.applied || []).filter((item) => item.ok).length;
-        const enabled = (result.enabled || []).length;
         const failed = (result.applied || []).filter((item) => !item.ok);
         const note = failed.length
             ? `已切换，但有 ${failed.length} 个客户端没改成功：` + failed.map((item) => item.id).join("、")
-            : (enabled
-                ? `已切换，${updated} 个客户端全部生效（新接管 ${enabled} 个）`
-                : `已切换，${updated} 个客户端全部生效`);
+            : (updated ? `已切换，${updated} 个正在代理的客户端已生效` : "已切换，当前没有正在代理的客户端");
         lastResult = { cls: failed.length ? "panel-foot err" : "panel-foot ok", text: note };
         foot.className = lastResult.cls;
         foot.textContent = note;

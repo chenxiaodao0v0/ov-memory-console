@@ -65,7 +65,7 @@
             if (!bundle || identity === bundle.identity) return;
             const option = (bundle.identity_options || []).find((item) => item.identity === identity);
             const label = option ? option.label : identity;
-            if (!confirm(`把记忆归属切到「${label}」？\n\n已开启的客户端会被改写成对应身份的钥匙。`)) return;
+            if (!confirm(`把记忆归属切到「${label}」？\n\n当前正在代理（开关已开）的客户端会切换成对应身份的钥匙；没开的不会被动。`)) return;
 
             const hint = $("identityHint");
             const choices = () => document.querySelectorAll("#identityOptions .choice");

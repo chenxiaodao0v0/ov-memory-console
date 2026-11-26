@@ -155,26 +155,4 @@ function inspectClients({ store, clients, bundle, options }) {
     });
 }
 
-/**
- * 把所有受支持的客户端接管起来（悬浮球"一键切换"用）。
- *
- * 只对确实装了、状态正常的客户端动手；已经开着的跳过。
- * 返回这次新接管了哪些，供界面说明。
- */
-async function enableAllClients({ store, clients, consoleUrl, postJson }) {
-    const config = store.readConfig();
-    if (!config.applyToken) return [];
-    const base = String(consoleUrl || "").replace(/\/+$/, "");
-    const newly = [];
-    for (const client of clients || []) {
-        if (client.enabled) continue;
-        if (client.state === "error") continue;      // 装都没装对的别硬开
-        const saved = await postJson(`${base}/api/agent/enabled`, {
-            token: config.applyToken, client: client.id, enabled: true,
-        });
-        if (saved.ok) newly.push(client.id);
-    }
-    return newly;
-}
-
-module.exports = { buildDesired, reapplyEnabledClients, inspectClients, enableAllClients };
+module.exports = { buildDesired, reapplyEnabledClients, inspectClients };
