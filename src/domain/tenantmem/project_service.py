@@ -42,10 +42,18 @@ from src.domain.tenantmem.semantic import (
     HttpJevProvider, JevError, ProjectOption, decide, labels_from_keywords,
     landing_uri, match_by_keyword, narrow_projects,
 )
+from concurrent.futures import ThreadPoolExecutor
+
 from src.paths import ROOT
 
-# 单次判定最多扫多少条记忆、送多少条给模型
-SCAN_LIMIT = 800
+# 单次判定最多扫多少条记忆元数据、送多少条给模型。
+# 扫描上限曾是 800，在公司池（8700+ 条、22 个用户）上直接把 86% 的记忆挡在门外，
+# 判定只看到前 800 条里的命中（实测全池命中 7 条，800 内只剩 1 条）。
+# 元数据扫描很便宜（只读列表不读正文），所以放到足够大，只对**命中项读正文**并限量。
+MAX_SCAN = 20000
+# 扫描元数据时的并发度：公司 22 个用户串行要 50 多秒，并发后十几秒
+SCAN_WORKERS = 6
+SCAN_LIMIT = MAX_SCAN          # 兼容旧引用
 JUDGE_LIMIT = 20
 MAX_PROJECTS = 25
 # 送给 Jev 的选项下限：只剩 1 个候选时补对照项（实测二元判断更容易判错）
@@ -143,6 +151,9 @@ def jev_settings() -> dict[str, Any]:
         "auto_threshold": float(section.get("auto_threshold") or 0.90),
         "review_threshold": float(section.get("review_threshold") or 0.70),
         "judge_limit": int(section.get("judge_limit") or JUDGE_LIMIT),
+        # 元数据扫描上限。公司池 8700+ 条，默认放到足够大；
+        # 正文只对命中项读且受 judge_limit 限制，所以这里放宽很便宜。
+        "scan_limit": int(section.get("scan_limit") or MAX_SCAN),
         # 项目开始前多少天内的记忆仍算候选（0=严格）。立项前调研多就调大。
         # 默认一年 = 实际不过滤。实测「早于项目开始」不是可靠信号：
         # 真成员可能比记录的 started_at 早两个月。要启用请显式配小值。
@@ -187,9 +198,20 @@ def _needles(project: dict[str, Any]) -> list[str]:
     只按中文「星巴克」预筛会一条都匹配不到，判定按钮直接空转。
     """
     aliases = _tenant_aliases()
+
+    def as_list(value: Any) -> list[str]:
+        """列表字段可能是真列表，也可能是卡里的逗号串。
+
+        `list("乐高, 喜茶")` 会拆成单字，needles 变成 `乐`/`高`/`,` 这种，
+        几乎任何记忆都命中，预筛直接失效 —— 必须归一化。
+        """
+        if isinstance(value, str):
+            return [piece.strip() for piece in value.split(",") if piece.strip()]
+        return [str(piece).strip() for piece in (value or []) if str(piece).strip()]
+
     out: list[str] = []
-    for value in [project.get("name")] + list(project.get("customers") or []) \
-            + list(project.get("products") or []):
+    for value in [project.get("name")] + as_list(project.get("customers")) \
+            + as_list(project.get("products")):
         text = str(value or "").strip()
         if not text:
             continue
@@ -199,27 +221,49 @@ def _needles(project: dict[str, Any]) -> list[str]:
     return out
 
 
+def _safe_memories(client: OVClient, user: str) -> list[dict[str, Any]]:
+    """单个用户的记忆列表；读失败当空列表，不让一个用户拖垮整次判定。"""
+    try:
+        return list(client.list_memories(user))
+    except OVError:
+        return []
+
+
 def collect_candidates(client: OVClient, key: str, project: dict[str, Any],
-                       limit: int = JUDGE_LIMIT) -> list[dict[str, Any]]:
-    """扫池挑出「可能相关」的记忆，只读必要正文。"""
+                       limit: int = JUDGE_LIMIT,
+                       scan_limit: int = MAX_SCAN) -> list[dict[str, Any]]:
+    """扫池挑出「可能相关」的记忆。
+
+    分两段做，避免「扫到上限就停」把后半池子的命中全漏掉：
+
+        1. 只读**元数据**（list_memories）扫完所有用户，收集命中项 —— 很便宜
+        2. 对命中项按修改时间倒序取前 `limit` 条，**只给这些读正文**
+
+    正文读取贵、元数据便宜，所以上限要加在第 2 段而不是第 1 段。
+    以前在扫描循环里 `scanned > 800` 直接 return，公司池 8780 条里
+    真实命中 7 条，只有排在 800 以内的 1 条被判定，其余 6 条全丢。
+    """
     needles = _needles(project)
     existing = _existing_sources(client, key, project["project_id"])
-    out: list[dict[str, Any]] = []
-    scanned = 0
     try:
         users = [str(u.get("user_id") or u.get("id") or "").strip()
                  for u in client.users()]
     except OVError:
         return []
-    for user in [u for u in users if u]:
-        try:
-            entries = client.list_memories(user)
-        except OVError:
-            continue
+
+    matches: list[tuple[str, dict[str, Any]]] = []
+    scan_users = [u for u in users if u]
+    # 22 个用户串行扫要 50 多秒（公司 OV 在远端），并发后降到十几秒。
+    # 扫完再排序，所以并发不影响「按修改时间取最近」的语义。
+    with ThreadPoolExecutor(max_workers=SCAN_WORKERS) as pool_exec:
+        fetched = list(pool_exec.map(_safe_memories, [client] * len(scan_users), scan_users))
+
+    scanned = 0
+    for user, entries in zip(scan_users, fetched):
         for entry in entries:
             scanned += 1
-            if scanned > SCAN_LIMIT or len(out) >= limit:
-                return out
+            if scanned > scan_limit:
+                break
             uri = str(entry.get("uri") or "")
             if not uri:
                 continue
@@ -234,11 +278,20 @@ def collect_candidates(client: OVClient, key: str, project: dict[str, Any],
                 continue
             if any(p.match(uri or "") for p in existing):
                 continue
-            try:
-                body = client.read_content(user, uri)
-            except OVError:
-                continue
-            out.append({"user": user, "entry": entry, "body": body})
+            matches.append((user, entry))
+        if scanned > scan_limit:
+            break
+
+    # 最近改过的更可能是当前在做的项目内容，优先读它们的正文
+    matches.sort(key=lambda pair: str(pair[1].get("mod_time") or ""), reverse=True)
+
+    out: list[dict[str, Any]] = []
+    for user, entry in matches[:limit]:
+        try:
+            body = client.read_content(user, str(entry.get("uri") or ""))
+        except OVError:
+            continue
+        out.append({"user": user, "entry": entry, "body": body})
     return out
 
 
@@ -470,7 +523,8 @@ def judge_project(client: OVClient, key: str, project_id: str, *,
         report.backend = "jev"
 
     tenants = _tenant_aliases()
-    candidates = collect_candidates(client, key, target, limit=limit)
+    candidates = collect_candidates(client, key, target, limit=limit,
+                                scan_limit=int(settings.get("scan_limit") or MAX_SCAN))
     for item in candidates:
         feature = build_feature(item["entry"], item["body"])
         try:
