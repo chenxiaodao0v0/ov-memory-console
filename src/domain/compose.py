@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import urllib.error
@@ -80,15 +81,56 @@ def _vlm_from_file(path: Path) -> dict[str, Any]:
         return {}
 
 
+# 模型端点的环境变量名。容器部署（公司环境）没有 ov.conf，只能靠环境变量注入密钥，
+# 变量值由平台 Secret 提供，绝不写进仓库文件。
+VLM_ENV_KEYS = {
+    "api_base": ("OV_VLM_API_BASE", "VLM_API_BASE"),
+    "api_key": ("OV_VLM_API_KEY", "VLM_API_KEY"),
+    "model": ("OV_VLM_MODEL", "VLM_MODEL"),
+}
+
+
+def _vlm_from_env() -> dict[str, Any]:
+    """从环境变量取模型配置。"""
+    out: dict[str, Any] = {}
+    for field, names in VLM_ENV_KEYS.items():
+        for name in names:
+            value = os.environ.get(name)
+            if value and value.strip():
+                out[field] = value.strip()
+                break
+    return out
+
+
+def _vlm_from_console_config() -> dict[str, Any]:
+    """从控制台配置文件的 `vlm` 段取（本地开发用，公司环境走环境变量）。"""
+    try:
+        from src.paths import ROOT
+
+        raw = json.loads((ROOT / "config.json").read_text(encoding="utf-8"))
+    except Exception:                                        # noqa: BLE001
+        return {}
+    section = raw.get("vlm")
+    return dict(section) if isinstance(section, dict) else {}
+
+
 def vlm_settings() -> dict[str, Any]:
-    """取模型端点配置。优先本地 ov.conf，没有再读容器内的。"""
+    """取模型端点配置。
+
+    优先级：环境变量 > 控制台配置 `vlm` 段 > 本地 ov.conf > 容器内 ov.conf。
+    容器部署只能用前两者 —— 公司镜像里没有 `~/.openviking/ov.conf`，
+    也没有可 `docker exec` 的对端，所以**必须**通过环境变量注入。
+    """
+    overrides = {**_vlm_from_console_config(), **_vlm_from_env()}
+    if overrides.get("api_key") and overrides.get("api_base"):
+        return overrides
     for path in (Path("ov.conf"),
                  Path.home() / ".openviking" / "ov.conf",
                  Path(r"C:\Users\jiashuai.chen\.openviking\ov.conf")):
         if path.exists():
             cfg = _vlm_from_file(path)
             if cfg.get("api_key"):
-                return cfg
+                return {**cfg, **overrides}
     # 本地 Docker 部署时容器里必有
     import subprocess
     try:
@@ -99,7 +141,7 @@ def vlm_settings() -> dict[str, Any]:
             return json.loads(out.stdout).get("vlm") or {}
     except Exception:
         pass
-    return {}
+    return overrides
 
 
 def _chat(messages: list[dict[str, str]], settings: dict[str, Any],
