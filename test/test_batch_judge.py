@@ -178,6 +178,32 @@ class WriteBodyTests(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+class CategoryDeriveTests(unittest.TestCase):
+    """检索结果不带 category 时必须从 URI 推导。
+
+    线上踩过：`_safe_search` 直接 `hit.get("category")` 拿空串，
+    于是 exclude_categories 成了**静默失效**的空过滤（配置了也不生效）。
+    """
+
+    def test_category_derived_from_uri(self):
+        from src.domain.tenantmem.project_service import _safe_search
+
+        class C:
+            def user_key(self, user):
+                return "k"
+
+            def search(self, key, query, target_uri=None, limit=10, score_threshold=0.0):
+                # 故意不返回 category
+                return {"hits": [
+                    {"uri": "viking://user/u/memories/trajectories/x.md", "score": 0.9},
+                    {"uri": "viking://user/u/memories/cases/y.md", "score": 0.8},
+                ]}
+
+        hits = _safe_search(C(), "u", "q", 10)
+        self.assertEqual(hits[0]["entry"]["category"], "trajectories")
+        self.assertEqual(hits[1]["entry"]["category"], "cases")
+
+
 class CategoryFilterTests(unittest.TestCase):
     """exclude_categories：默认全参与，配了才砍。"""
 

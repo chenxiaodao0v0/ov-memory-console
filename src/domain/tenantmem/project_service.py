@@ -259,9 +259,16 @@ def _safe_search(client: OVClient, user: str, query: str,
         uri = str(hit.get("uri") or "")
         if not uri:
             continue
+        # 检索结果常常不带 category，得从 URI 路径里取：
+        # viking://user/X/memories/<category>/... —— 拿不到的话
+        # exclude_categories 会变成静默失效的空过滤。
+        category = str(hit.get("category") or "").strip()
+        if not category:
+            found = re.search(r"/memories/([^/]+)/", uri)
+            category = found.group(1) if found else ""
         hits.append({"user": user, "uri": uri,
                      "score": float(hit.get("score") or 0),
-                     "entry": {"uri": uri, "category": hit.get("category") or "",
+                     "entry": {"uri": uri, "category": category,
                                "mod_time": hit.get("mod_time") or ""}})
     return hits
 
