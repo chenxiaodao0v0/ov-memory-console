@@ -14,8 +14,12 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from unittest import mock                                            # noqa: E402
+
 from src.core.ovclient import OVError                                 # noqa: E402
+from src.domain.tenantmem import batch_judge                          # noqa: E402
 from src.domain.tenantmem.batch_judge import collect_all_candidates   # noqa: E402
+from src.domain.tenantmem.project_service import MemoryDecision       # noqa: E402
 
 PROJECTS = [
     {"project_id": "aitr", "name": "AI陪练", "goal": "完善AI陪练功能"},
@@ -117,6 +121,58 @@ class UnionTests(unittest.TestCase):
         got = collect_all_candidates(client, "k", PROJECTS, per_user=10,
                                      min_score=0.0, per_project=10)
         self.assertEqual(got, [], "单个用户检索失败不应抛异常，只是没结果")
+
+
+class WriteBodyTests(unittest.TestCase):
+    """归入路径的守门测试：落盘用的 item 必须带 body。
+
+    （线上踩过：judge_one 读了正文却没写回 item，干跑没事，--apply 第一笔就
+      KeyError: 'body'，整个归入任务直接崩掉。）
+    """
+
+    class Client:
+        def users(self):
+            return []
+
+        def read_content(self, user, uri):
+            return "记忆正文"
+
+        def admin_key(self):
+            return ("admin-key", "admin")
+
+    def test_apply_passes_body_to_store(self):
+        captured = {}
+        decision = MemoryDecision(title="T", owner="u1", uri="u://1",
+                                  stage="l2", project_id="p1", probability=0.9,
+                                  decision="review", landing_kind="project")
+        with mock.patch.object(batch_judge, "list_projects",
+                               return_value=[{"project_id": "p1", "name": "P1",
+                                              "goal": "目标"}]), \
+             mock.patch.object(batch_judge, "collect_all_candidates",
+                               return_value=[{"user": "u1",
+                                              "entry": {"uri": "u://1"},
+                                              "score": 0.9}]), \
+             mock.patch.object(batch_judge, "decide_memory",
+                               return_value=decision), \
+             mock.patch.object(batch_judge, "jev_settings",
+                               return_value={"judge_provider": "genllm",
+                                             "judge_limit": 10,
+                                             "judge_max_seconds": 5,
+                                             "judge_workers": 1,
+                                             "search_min_score": 0.0,
+                                             "auto_threshold": 0.9,
+                                             "review_threshold": 0.7}), \
+             mock.patch("src.domain.tenantmem.semantic.genllm.available",
+                        return_value=(True, "stub-model")), \
+             mock.patch.object(batch_judge, "_store",
+                               side_effect=lambda *a: captured.update(item=a[3]) or True):
+            report = batch_judge.judge_all_projects(self.Client(), "k", apply=True)
+
+        self.assertEqual(report.judged, 1)
+        self.assertEqual(report.wrote, 1)
+        self.assertIn("body", captured.get("item", {}),
+                      "落盘的 item 必须带 body，否则算 digest 时 KeyError")
+        self.assertEqual(captured["item"]["body"], "记忆正文")
 
 
 if __name__ == "__main__":

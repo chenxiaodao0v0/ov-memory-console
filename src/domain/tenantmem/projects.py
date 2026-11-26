@@ -106,16 +106,23 @@ def product_uri(product: str, *parts: str) -> str:
 
 
 def slug_for_memory(owner: str, source_uri: str, title: str = "") -> str:
-    """项目副本的文件名：<owner>-<标题或源文件名>.md
+    """项目副本的文件名：`<owner>-<标题>-<源URI短哈希>.md`。
 
-    带 owner 前缀是为了同一项目里不同人的同名记忆不互相覆盖；
-    标题优先，标题为空时退回源文件名（slug 化后的）。
+    **短哈希不能省**：记忆标题大量重名（一堆 `Summary`），只按 `<owner>-<标题>`
+    命名的话，同一个人的同名记忆在批量归入时会互相覆盖。
+    实测 306 条判定只落下 164 个文件 —— 142 条被静默吃掉，且没有任何报错。
+
+    owner 前缀解决「不同人的同名记忆」，哈希解决「同一个人的同名记忆」。
     """
+    import hashlib
+
     from src.domain.tenantmem.collector import slug
 
-    name = slug(title) if title else slug(str(source_uri).rsplit("/", 1)[-1].removesuffix(".md"))
+    raw = str(source_uri or "")
+    name = slug(title) if title else slug(raw.rsplit("/", 1)[-1].removesuffix(".md"))
     owner = str(owner or "").strip() or "unknown"
-    return f"{owner}-{name}.md"
+    digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:8]
+    return f"{owner}-{name}-{digest}.md"
 
 
 def validate_project(record: dict[str, Any]) -> list[str]:

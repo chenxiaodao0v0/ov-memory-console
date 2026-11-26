@@ -14,7 +14,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.domain.tenantmem.projects import (                  # noqa: E402
+from src.domain.tenantmem.projects import (
+    slug_for_memory,                  # noqa: E402
     MAX_CUSTOMERS, MAX_PRODUCTS, PROJECTS_ROOT, Project, build_card,
     card_to_project, compile_project, inbox_summary, inbox_uri, parse_card,
     product_uri, project_uri, validate_project,
@@ -211,3 +212,33 @@ class InboxTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class SlugUniquenessTests(unittest.TestCase):
+    """副本文件名必须唯一。
+
+    线上踩过：同一作者有大量同名记忆（标题都叫 Summary），只按
+    `<owner>-<标题>` 命名会互相覆盖 —— 批量归入 306 条只落下 164 个文件，
+    142 条被静默吃掉且没有任何报错。
+    """
+
+    def test_same_owner_same_title_still_unique(self):
+        a = slug_for_memory("Zejian_Li", "viking://user/Zejian_Li/memories/cases/a.md", "Summary")
+        b = slug_for_memory("Zejian_Li", "viking://user/Zejian_Li/memories/cases/b.md", "Summary")
+        self.assertNotEqual(a, b, "同名记忆不能映射到同一个文件名")
+
+    def test_different_owner_same_title_unique(self):
+        a = slug_for_memory("alice", "viking://user/alice/memories/cases/x.md", "Summary")
+        b = slug_for_memory("bob", "viking://user/bob/memories/cases/x.md", "Summary")
+        self.assertNotEqual(a, b)
+
+    def test_same_source_is_stable(self):
+        """同一来源重复归入要落到同一个文件名（幂等，不会越写越多）。"""
+        first = slug_for_memory("alice", "viking://user/alice/memories/cases/x.md", "标题")
+        second = slug_for_memory("alice", "viking://user/alice/memories/cases/x.md", "标题")
+        self.assertEqual(first, second)
+
+    def test_keeps_title_readable(self):
+        name = slug_for_memory("alice", "viking://user/alice/memories/cases/x.md", "陪练系统")
+        self.assertIn("alice", name)
+        self.assertIn("陪练系统", name)
+        self.assertTrue(name.endswith(".md"))

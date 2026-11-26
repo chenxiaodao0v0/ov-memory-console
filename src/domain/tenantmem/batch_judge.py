@@ -182,10 +182,12 @@ def judge_all_projects(client: OVClient, key: str, *,
         per_project=per_project, stats=stats)
     report.filtered = int(stats.get("below_threshold") or 0)
 
+    # skip 在**归入模式下同样必须生效**：被判「不属于任何项目」的记忆不会被写盘，
+    # 只靠 _existing_sources 去重的话它们每轮都会重新回到候选池，
+    # 于是 pending 永远降不到 0、归入任务原地空转。
     skipped = {str(uri) for uri in (skip or set())}
-    if skipped and not apply:
+    if skipped:
         pool = [item for item in pool if str(item["entry"].get("uri") or "") not in skipped]
-    # apply=True 时不需要 skip：写进项目的记忆会被 _existing_sources 去重
 
     tenants = _tenant_aliases()
     groups: dict[str, dict[str, Any]] = {
@@ -194,15 +196,22 @@ def judge_all_projects(client: OVClient, key: str, *,
         for p in projects
     }
 
+    unreadable: list[str] = []
+
     def judge_one(item: dict[str, Any]):
         uri = str(item["entry"].get("uri") or "")
         try:
             body = client.read_content(item["user"], uri)
         except OVError:
-            return None
+            # 读不到正文（被删/改权限）就标记为跳过。当成 pending 的话
+            # 每轮都会重试它、pending 永远降不到 0，任务永远收不了口。
+            return ("unreadable", uri)
+        # 必须写回 item：落盘时要拿它算 digest 和正文摘要。
+        # 少了这行干跑（不写盘）看不出来，一 --apply 就 KeyError: 'body'。
+        item["body"] = body
         feature = build_feature(item["entry"], body)
         decision = decide_memory(feature, projects, provider, settings, tenants)
-        return item, feature, decision
+        return ("ok", item, feature, decision)
 
     # 并发判定（只算不写），到点就停，剩下的下一轮继续
     done: list[tuple[Any, Any, Any]] = []
@@ -213,8 +222,12 @@ def judge_all_projects(client: OVClient, key: str, *,
         for future in as_completed(futures, timeout=max(0.0, deadline - time.time())):
             try:
                 result = future.result()
-                if result is not None:
-                    done.append(result)
+                if result is None:
+                    continue
+                if result[0] == "unreadable":
+                    unreadable.append(result[1])
+                else:
+                    done.append(result[1:])
             except Exception as exc:                         # noqa: BLE001
                 report.errors += 1
                 report.message = f"判定异常：{type(exc).__name__}"
@@ -244,8 +257,10 @@ def judge_all_projects(client: OVClient, key: str, *,
         else:
             report.rejected += 1
 
+    # 读不到正文的也算「处理过」，否则 pending 永远差那几条
+    report.judged_uris.extend(unreadable)
     report.judged = len(done)
-    report.pending = max(0, len(pool) - report.judged)
+    report.pending = max(0, len(pool) - report.judged - len(unreadable))
     report.groups = [groups[p["project_id"]] for p in projects if p["project_id"] in groups]
     report.elapsed_ms = int((time.time() - started) * 1000)
     if report.pending:

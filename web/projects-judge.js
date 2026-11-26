@@ -70,7 +70,7 @@ async function judgeAllProjects(apply) {
             const part = await api("/api/projects/judge-all", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ apply: Boolean(apply), skip: apply ? [] : [...skip] }),
+                body: JSON.stringify({ apply: Boolean(apply), skip: [...skip] }),
                 signal: controller.signal,
             });
             if (!running()) return;
