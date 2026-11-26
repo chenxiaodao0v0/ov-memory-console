@@ -291,6 +291,20 @@ const TEST_BODY = `
     ok("删除带 confirm 字段", delCall && delCall[2].confirm === "anta-peilian-01");
 
 
+    // 分轮续判：两轮结果要能正确合并
+    const merged = mergeJudgeReports(
+        { judged: 2, rejected: 1, errors: 0, wrote: 0, jev_calls: 2, elapsed_ms: 100,
+          to_pull: [{ title: "A" }], others: [], labelled: [],
+          by_stage: { l2: 2 }, pending: 5 },
+        { judged: 3, rejected: 0, errors: 1, wrote: 1, jev_calls: 3, elapsed_ms: 90,
+          to_pull: [{ title: "B" }], others: [], labelled: [], by_stage: { l2: 2, l1: 1 },
+          pending: 0 });
+    ok("续判计数累加", merged.judged === 5 && merged.errors === 1 && merged.wrote === 1);
+    ok("续判列表拼接", merged.to_pull.length === 2);
+    ok("续判阶段累加", merged.by_stage.l2 === 4 && merged.by_stage.l1 === 1);
+    ok("续判以最后一轮 pending 为准", merged.pending === 0);
+    ok("首轮无需合并", mergeJudgeReports(null, { judged: 1 }).judged === 1);
+
     // 租户名单面板（从「记忆规则设置」页搬进项目记忆页）
     document.getElementById("whitelistHost").innerHTML = "";
     await renderWhitelistPanel("whitelistHost");

@@ -134,13 +134,14 @@ class CollectTests(unittest.TestCase):
         got = collect_candidates(client, "k", PROJECT, limit=10)
         self.assertEqual(len(got), 1, "一个用户检索失败不影响其它用户")
 
-    def test_body_reads_only_for_picked(self):
+    def test_does_not_preload_bodies(self):
+        """collect_candidates 只返回元数据：几百个候选全读正文要几分钟。"""
         hits = [{"uri": f"viking://user/u1/memories/cases/陪练-{i}.md",
                  "score": 0.9, "kind": "memories"} for i in range(30)]
         client = FakeClient({"u1": hits})
         got = collect_candidates(client, "k", PROJECT, limit=5, per_user=30)
         self.assertEqual(len(got), 5)
-        self.assertEqual(len(client.reads), 5, "只给要送判定的那几条读正文")
+        self.assertEqual(client.reads, [], "候选阶段不该读正文，正文由判定线程按需读")
 
     def test_default_limit_is_judge_limit(self):
         hits = [{"uri": f"viking://user/u1/memories/cases/陪练-{i}.md",

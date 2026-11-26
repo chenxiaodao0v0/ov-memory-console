@@ -118,15 +118,18 @@ def route_project_inbox(client: OVClient, query: dict[str, list[str]],
 
 def route_project_judge(client: OVClient, query: dict[str, list[str]],
                         body: dict[str, Any] | None) -> dict[str, Any]:
-    """用 Jev 判定「哪些记忆属于这个项目」，可选直接归入。
+    """判定「哪些记忆属于这个项目」，可选直接归入。
 
-    body {id, limit, apply}；apply 默认 false —— 判定会写文件，先让人看到结论再决定。
+    body {id, limit, apply}。limit 缺省时取配置 jev.judge_limit（0 = 不限）；
+    apply 默认 false —— 判定会写文件，先让人看到结论再决定。
+    单轮有时间预算，没判完会返回 pending，前端自动续判。
     """
     payload = body or {}
     project_id = str(payload.get("id") or _param(query, "id") or "").strip()
     if not project_id:
         raise OVError(HTTP_BAD_REQUEST, "缺少项目 id")
-    limit = int(payload.get("limit") or 20)
+    raw_limit = payload.get("limit")
+    limit = int(raw_limit) if raw_limit is not None else None
     apply = bool(payload.get("apply", False))
     key, _ = _require_admin(client)
     try:

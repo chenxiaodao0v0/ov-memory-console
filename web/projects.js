@@ -440,16 +440,50 @@ function projectDetailHtml(project) {
  * 重新判定：让 Jev 扫一遍候选记忆，看哪些判给本项目。
  * 只判定不写入 —— 先给人看结论，点「全部归入」才真写。
  */
+/** 两轮判定结果合并：计数相加、列表拼接、阶段计数累加 */
+function mergeJudgeReports(base, next) {
+    if (!base) return next;
+    const stages = { ...base.by_stage };
+    Object.entries(next.by_stage || {}).forEach(([k, v]) => {
+        stages[k] = (stages[k] || 0) + v;
+    });
+    return {
+        ...next,
+        judged: (base.judged || 0) + (next.judged || 0),
+        rejected: (base.rejected || 0) + (next.rejected || 0),
+        errors: (base.errors || 0) + (next.errors || 0),
+        wrote: (base.wrote || 0) + (next.wrote || 0),
+        jev_calls: (base.jev_calls || 0) + (next.jev_calls || 0),
+        elapsed_ms: (base.elapsed_ms || 0) + (next.elapsed_ms || 0),
+        to_pull: [...(base.to_pull || []), ...(next.to_pull || [])],
+        others: [...(base.others || []), ...(next.others || [])],
+        labelled: [...(base.labelled || []), ...(next.labelled || [])],
+        by_stage: stages,
+        pending: next.pending || 0,
+    };
+}
+
 async function judgeProject(id, apply) {
     const host = el("judgeResultHost");
-    if (host) host.innerHTML = '<div class="empty">判定中…（每条约 0.3 秒，最多 20 条）</div>';
-    setStatus(apply ? "归入中…" : "语义判定中…");
+    if (host) host.innerHTML = '<div class="empty">语义检索挑候选 + 大模型判定中…</div>';
+    setStatus(apply ? "归入中…" : "判定中…");
     try {
-        const report = await api("/api/projects/judge", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id, apply: Boolean(apply) }),
-        });
+        // 单轮有时间预算，没判完（pending>0）就自动续判，直到判完
+        let report = null;
+        for (let round = 0; round < 30; round += 1) {
+            const part = await api("/api/projects/judge", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id, apply: Boolean(apply) }),
+            });
+            report = mergeJudgeReports(report, part);
+            if (!part.pending) break;
+            if (host) {
+                host.innerHTML = `<div class="empty">已判 ${report.judged} 条，`
+                    + `还剩 ${part.pending} 条，继续中…</div>`;
+            }
+            setStatus(`已判 ${report.judged} 条，还剩 ${part.pending} 条…`);
+        }
         if (host) host.innerHTML = judgeResultHtml(report);
         const btn = document.querySelector(`[data-apply-judge="${id}"]`);
         if (btn) btn.onclick = () => judgeProject(id, true);

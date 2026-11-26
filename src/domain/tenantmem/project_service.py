@@ -42,7 +42,8 @@ from src.domain.tenantmem.semantic import (
     HttpJevProvider, JevError, ProjectOption, decide, labels_from_keywords,
     landing_uri, match_by_keyword, narrow_projects,
 )
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import TimeoutError as FuturesTimeout
 
 from src.paths import ROOT
 
@@ -51,6 +52,13 @@ from src.paths import ROOT
 JUDGE_LIMIT = 20
 # 语义检索的并发度（公司 22 个用户串行约 50 秒，并发后十几秒）
 SEARCH_WORKERS = 6
+# 判定（调模型）的并发度。串行时每条 ~5s，20 条要 100s；并发 8 路降到十几秒。
+JUDGE_WORKERS = 8
+# 单次 HTTP 请求里最多判多久。超过就返回「还没判完」，前端自动续判 ——
+# 一次判 400 条要几分钟，撑满一个请求会被网关 504 掐断。
+JUDGE_MAX_SECONDS = 50
+# limit<=0（不限）时一次最多取多少候选去判；正常项目远到不了这个数
+MAX_CANDIDATES = 5000
 # 每个用户检索取多少条。取大一点保证召回，去重排序后再截到 JUDGE_LIMIT。
 SEARCH_PER_USER = 50
 MAX_PROJECTS = 25
@@ -113,6 +121,7 @@ class JudgeReport:
     backend: str = ""                # 本次用的判定后端（genllm:model / jev）
     elapsed_ms: int = 0
     wrote: int = 0
+    pending: int = 0                 # 本轮因时间预算没判完的条数（前端据此续判）
     message: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -129,6 +138,7 @@ class JudgeReport:
             "backend": self.backend,
             "elapsed_ms": self.elapsed_ms,
             "wrote": self.wrote,
+            "pending": self.pending,
             "message": self.message,
         }
 
@@ -148,7 +158,13 @@ def jev_settings() -> dict[str, Any]:
         "timeout": float(section.get("timeout") or 60),
         "auto_threshold": float(section.get("auto_threshold") or 0.90),
         "review_threshold": float(section.get("review_threshold") or 0.70),
-        "judge_limit": int(section.get("judge_limit") or JUDGE_LIMIT),
+        # 送模型判定的条数上限。**默认 0 = 不限制**：候选有多少判多少，
+        # 单轮受 judge_max_seconds 约束、前端自动续判直到判完（一条都不漏）。
+        # 想控成本/时延就设个正数。
+        "judge_limit": int(section.get("judge_limit", 0)),
+        # 单轮判定的时间预算（秒）
+        "judge_max_seconds": int(section.get("judge_max_seconds") or JUDGE_MAX_SECONDS),
+        "judge_workers": int(section.get("judge_workers") or JUDGE_WORKERS),
         # 每个用户语义检索取多少条（保证召回；最终送判定受 judge_limit 限制）
         "search_per_user": int(section.get("search_per_user") or SEARCH_PER_USER),
         # 项目开始前多少天内的记忆仍算候选（0=严格）。立项前调研多就调大。
@@ -264,16 +280,11 @@ def collect_candidates(client: OVClient, key: str, project: dict[str, Any],
                 best[uri] = hit
 
     ranked = sorted(best.values(), key=lambda hit: hit["score"], reverse=True)
-
-    out: list[dict[str, Any]] = []
-    for hit in ranked[:limit]:
-        try:
-            body = client.read_content(hit["user"], hit["uri"])
-        except OVError:
-            continue
-        out.append({"user": hit["user"], "entry": hit["entry"], "body": body,
-                    "score": hit["score"]})
-    return out
+    # 只返回元数据，**不预读正文**：一次判定可能几百个候选，全读一遍正文
+    # 要几分钟（402 条 × 0.5s ≈ 200s），而单轮实际只判得了几十条。
+    # 正文改由判定线程按需并发读取。
+    return [{"user": hit["user"], "entry": hit["entry"], "score": hit["score"]}
+            for hit in ranked[:limit]]
 
 
 _PRIVACY_TOKEN = re.compile(r"\{\{ov_privacy:[^}]*\}\}")
@@ -467,8 +478,13 @@ def _all_products(projects: list[dict[str, Any]]) -> list[str]:
 
 
 def judge_project(client: OVClient, key: str, project_id: str, *,
-                  limit: int = JUDGE_LIMIT, apply: bool = False) -> JudgeReport:
-    """对一个项目跑完整判定；apply=True 时把判给本项目的记忆真正归入。"""
+                  limit: int | None = None, apply: bool = False) -> JudgeReport:
+    """对一个项目跑完整判定；apply=True 时把判给本项目的记忆真正归入。
+
+    limit=None 时取 config 的 jev.judge_limit（0 = 不限，判完所有候选）。
+    单轮受 judge_max_seconds 时间预算约束，没判完的通过 report.pending
+    告诉前端还剩多少，由前端分轮续判 —— 一个请求判几百条会被网关 504 掐断。
+    """
     report = JudgeReport(project_id=project_id)
     started = time.time()
 
@@ -504,17 +520,51 @@ def judge_project(client: OVClient, key: str, project_id: str, *,
         report.backend = "jev"
 
     tenants = _tenant_aliases()
-    candidates = collect_candidates(client, key, target, limit=limit,
-                                per_user=int(settings.get("search_per_user") or SEARCH_PER_USER))
-    for item in candidates:
-        feature = build_feature(item["entry"], item["body"])
-        try:
-            decision = decide_memory(feature, projects, provider, settings, tenants)
-        except JevError as exc:
-            report.errors += 1
-            report.message = f"判定中断：{exc}"
-            break
+    workers = max(1, int(settings.get("judge_workers") or JUDGE_WORKERS))
+    budget = max(1, int(settings.get("judge_max_seconds") or JUDGE_MAX_SECONDS))
+    per_user = int(settings.get("search_per_user") or SEARCH_PER_USER)
+    # limit <= 0 表示不限制：候选有多少判多少（靠前端分轮续判，避免单请求超时）
+    if limit is None:
+        limit = int(settings.get("judge_limit", JUDGE_LIMIT))
+    fetch_limit = limit if limit and limit > 0 else MAX_CANDIDATES
+    candidates = collect_candidates(client, key, target, limit=fetch_limit,
+                                    per_user=per_user)
 
+    def _judge_one(item: dict[str, Any]):
+        uri = str(item["entry"].get("uri") or "")
+        try:
+            body = client.read_content(item["user"], uri)
+        except OVError:
+            return None
+        item["body"] = body
+        feature = build_feature(item["entry"], body)
+        return item, feature, decide_memory(feature, projects, provider, settings, tenants)
+
+    # 第一步：并发判定（纯计算 + 调模型，不写任何东西）
+    judged: list[tuple[Any, Any, Any]] = []
+    deadline = time.time() + budget
+    with ThreadPoolExecutor(max_workers=workers) as pool_exec:
+        futures = {pool_exec.submit(_judge_one, item): item for item in candidates}
+        try:
+            for future in as_completed(futures, timeout=max(0.0, deadline - time.time())):
+                try:
+                    result = future.result()
+                    if result is not None:
+                        judged.append(result)
+                except JevError as exc:
+                    report.errors += 1
+                    report.message = f"判定中断：{exc}"
+                except Exception as exc:                     # noqa: BLE001
+                    report.errors += 1
+                    report.message = f"判定异常：{type(exc).__name__}"
+        except FuturesTimeout:
+            # 预算用完：把还没开始的取消掉，剩下的留给前端续判
+            for future in futures:
+                future.cancel()
+    report.pending = max(0, len(candidates) - len(judged))
+
+    # 第二步：串行落盘。并发写会撞 ACL 锁（409 resource is busy），必须一条条来
+    for item, feature, decision in judged:
         report.by_stage[decision.stage] = report.by_stage.get(decision.stage, 0) + 1
         if decision.jev_called:
             report.jev_calls += 1
@@ -533,10 +583,13 @@ def judge_project(client: OVClient, key: str, project_id: str, *,
         else:
             report.rejected += 1
 
-    report.judged = len(candidates)
+    report.judged = len(judged)
     report.elapsed_ms = int((time.time() - started) * 1000)
     if not candidates:
-        report.message = "没有找到可判定的候选记忆（项目关键词没匹配到任何内容）"
+        report.message = "没有找到可判定的候选记忆（语义检索没有命中任何内容）"
+    elif report.pending:
+        report.message = (f"本轮判 {report.judged} 条，还有 {report.pending} 条未判"
+                          f"（单轮时间预算 {budget} 秒），继续判定即可")
     return report
 
 
