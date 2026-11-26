@@ -1,0 +1,123 @@
+"""批量判定的候选并集逻辑测试。
+
+守的规则：
+    1. 一条记忆只出现一次（同一记忆被多个项目命中时合并，分数取最高）
+    2. `judge_limit` 在批量模式下的语义是「每个项目最多取多少条」
+    3. 相似度下限先过滤，再按 per_project 截断
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from src.core.ovclient import OVError                                 # noqa: E402
+from src.domain.tenantmem.batch_judge import collect_all_candidates   # noqa: E402
+
+PROJECTS = [
+    {"project_id": "aitr", "name": "AI陪练", "goal": "完善AI陪练功能"},
+    {"project_id": "payment", "name": "支付对接", "goal": "完善支付对接"},
+]
+
+
+class FakeClient:
+    """按 (user, query) 返回固定搜索结果。query 里带项目名，用它区分项目。"""
+
+    def __init__(self, hits_by_query: dict[str, list[dict]],
+                 fail_users: set[str] | None = None):
+        self._hits = hits_by_query
+        self._fail = fail_users or set()
+        self.queries: list[str] = []
+
+    def users(self):
+        return [{"user_id": "u1"}]
+
+    def user_key(self, user):
+        if user in self._fail:
+            raise OVError(403, "没有这个用户")
+        return f"key-{user}"
+
+    def search(self, key, query, target_uri=None, limit=10, score_threshold=0.0):
+        self.queries.append(query)
+        for prefix, hits in self._hits.items():
+            if prefix in query:
+                return {"hits": hits[:limit], "total": 0}
+        return {"hits": [], "total": 0}
+
+    def list_tree(self, key, uri):
+        raise OVError(404, "目录不存在")
+
+
+def mem(uri: str, score: float) -> dict:
+    return {"uri": f"viking://user/u1/memories/cases/{uri}.md",
+            "score": score, "kind": "memories"}
+
+
+class UnionTests(unittest.TestCase):
+    def test_same_memory_from_two_projects_appears_once(self):
+        """一条记忆同时被两个项目命中时只判一次，分数取最高。"""
+        client = FakeClient({
+            "AI陪练": [mem("陪练时长接入", 0.86)],
+            "支付对接": [mem("陪练时长接入", 0.91)],
+        })
+        got = collect_all_candidates(client, "k", PROJECTS, per_user=50,
+                                     min_score=0.0, per_project=100)
+        self.assertEqual(len(got), 1, "并集必须按 URI 去重，不能一条记忆判两遍")
+        self.assertAlmostEqual(got[0]["score"], 0.91, msg="取各项目里的最高分")
+        self.assertEqual(got[0]["projects"], {"aitr", "payment"})
+
+    def test_distinct_memories_from_each_project_are_merged(self):
+        client = FakeClient({
+            "AI陪练": [mem("陪练系统", 0.95)],
+            "支付对接": [mem("支付回调", 0.93)],
+        })
+        got = collect_all_candidates(client, "k", PROJECTS, per_user=50,
+                                     min_score=0.0, per_project=100)
+        self.assertEqual(len(got), 2)
+        self.assertAlmostEqual(got[0]["score"], 0.95, msg="按分数降序")
+        self.assertEqual(got[0]["projects"], {"aitr"})
+
+    def test_per_project_limit(self):
+        """judge_limit 在批量模式下的语义 = 每个项目最多取多少条。"""
+        client = FakeClient({
+            "AI陪练": [mem(f"陪练-{i}", 0.9 - i * 0.001) for i in range(20)],
+            "支付对接": [mem(f"支付-{i}", 0.8 - i * 0.001) for i in range(20)],
+        })
+        got = collect_all_candidates(client, "k", PROJECTS, per_user=50,
+                                     min_score=0.0, per_project=5)
+        self.assertEqual(len(got), 10, "每个项目各取 5 条 → 并集 10 条")
+
+    def test_min_score_filters_before_limit(self):
+        """先按相似度过滤，再按 per_project 截断（顺序反了会漏掉高分的）。"""
+        client = FakeClient({
+            "AI陪练": [mem("高", 0.95), mem("低1", 0.70), mem("低2", 0.72)],
+            "支付对接": [],
+        })
+        stats = {}
+        got = collect_all_candidates(client, "k", PROJECTS, per_user=50,
+                                     min_score=0.80, per_project=1, stats=stats)
+        self.assertEqual(len(got), 1)
+        self.assertIn("高", got[0]["uri"], "截断前必须先过滤，否则可能把高分挤掉")
+        self.assertEqual(stats["below_threshold"], 2)
+
+    def test_each_project_searched_once(self):
+        client = FakeClient({"AI陪练": [], "支付对接": []})
+        collect_all_candidates(client, "k", PROJECTS, per_user=10, min_score=0.0,
+                               per_project=10)
+        self.assertEqual(len(client.queries), 2, "每个项目各检索一次")
+        self.assertIn("完善AI陪练功能", client.queries[0])
+        self.assertIn("完善支付对接", client.queries[1])
+
+    def test_failed_user_does_not_break_batch(self):
+        client = FakeClient({"AI陪练": [mem("陪练系统", 0.95)], "支付对接": []},
+                            fail_users={"u1"})
+        got = collect_all_candidates(client, "k", PROJECTS, per_user=10,
+                                     min_score=0.0, per_project=10)
+        self.assertEqual(got, [], "单个用户检索失败不应抛异常，只是没结果")
+
+
+if __name__ == "__main__":
+    unittest.main()

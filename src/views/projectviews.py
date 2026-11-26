@@ -235,3 +235,26 @@ def _acl_snapshot(client: OVClient, key: str, uri: str) -> dict[str, Any]:
         "effective": data.get("effective_entries") or data.get("direct_entries") or [],
         "tight": (data.get("acl_mode") == "restricted"),
     }
+
+def route_projects_judge_all(client: OVClient, query: dict[str, list[str]],
+                             body: dict[str, Any] | None) -> dict[str, Any]:
+    """批量判定：一次检索预筛 → 每条记忆对全部项目卡片判一次。
+
+    body {limit, apply, skip, min_score}。
+    这是定时调度该用的入口：一次执行就是一个完整收敛过程，
+    单轮有时间预算，把返回的 judged_uris 作为下一轮的 skip 续跑，直到 pending=0。
+    """
+    from src.domain.tenantmem.batch_judge import judge_all_projects
+
+    payload = body or {}
+    raw_limit = payload.get("limit")
+    limit = int(raw_limit) if raw_limit is not None else None
+    raw_skip = payload.get("skip")
+    skip = {str(uri) for uri in raw_skip} if isinstance(raw_skip, list) else None
+    raw_min = payload.get("min_score")
+    min_score = float(raw_min) if raw_min is not None else None
+    apply = bool(payload.get("apply", False))
+    key, _ = _require_admin(client)
+    report = judge_all_projects(client, key, limit=limit, apply=apply,
+                                skip=skip, min_score=min_score)
+    return report.to_dict()

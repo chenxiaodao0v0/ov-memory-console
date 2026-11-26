@@ -39,7 +39,8 @@ from src.views.tenantviews import (init_tenant_scheduler, route_tenant_batches,
                                    route_tenant_schedule_run)
 from src.views.projectviews import (route_jev_health, route_project_delete,
                                     route_project_detail, route_project_inbox,
-                                    route_project_judge, route_projects)
+                                    route_project_judge, route_projects,
+                                    route_projects_judge_all)
 from src.domain.arbitration import (route_arbitration_decide, route_arbitration_detail,
                           route_arbitration_list, route_arbitration_stats)
 from src.domain.divergence import route_divergence, route_divergence_known
@@ -591,6 +592,8 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/projects/inbox"): route_project_inbox,
     # 语义判定：用 Jev 判「哪些记忆属于这个项目」，可选直接归入
     ("POST", "/api/projects/judge"): route_project_judge,
+    # 批量判定：一次检索预筛 → 每条记忆对全部项目卡片判一次（定时调度用这个）
+    ("POST", "/api/projects/judge-all"): route_projects_judge_all,
     ("GET", "/api/jev/health"): route_jev_health,
     ("GET", "/api/content"): route_content,
     ("POST", "/api/publish"): route_publish,

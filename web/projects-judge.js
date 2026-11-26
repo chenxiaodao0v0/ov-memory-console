@@ -1,0 +1,181 @@
+/* 项目记忆 · 批量判定
+ *
+ * 一次执行 = 一次检索预筛（每个项目各检索一次，取并集）
+ *          + 每条记忆 **只判一次**，一次性比对全部项目卡片（互斥选一个或 none）。
+ *
+ * 为什么不再按项目逐个判：一条记忆同时像两个项目时会被判两遍；而且要靠
+ * offset/游标分批，定时调度根本没法收口。批量版一次执行就是完整收敛过程。
+ *
+ * 分轮只为了不让单个 HTTP 请求超时：把已判 URI 作为 skip 回传，循环到 pending=0。
+ */
+
+let BATCH_STATE = { result: null, running: false };
+
+function cancelBatchJudge() {
+    if (!BATCH_STATE.controller) return false;
+    try { BATCH_STATE.controller.abort(); } catch (error) { /* 已结束 */ }
+    BATCH_STATE.controller = null;
+    BATCH_STATE.running = false;
+    return true;
+}
+
+/** 两轮结果合并：计数相加、按项目分组合并、已判 URI 累积 */
+function mergeBatchReports(base, next) {
+    if (!base) return next;
+    const byId = new Map();
+    [...(base.groups || []), ...(next.groups || [])].forEach((group) => {
+        const hit = byId.get(group.project_id);
+        if (!hit) {
+            byId.set(group.project_id, { ...group, to_pull: [...(group.to_pull || [])] });
+        } else {
+            hit.to_pull = hit.to_pull.concat(group.to_pull || []);
+        }
+    });
+    const stages = { ...(base.by_stage || {}) };
+    Object.entries(next.by_stage || {}).forEach(([key, value]) => {
+        stages[key] = (stages[key] || 0) + value;
+    });
+    return {
+        ...next,
+        judged: (base.judged || 0) + (next.judged || 0),
+        rejected: (base.rejected || 0) + (next.rejected || 0),
+        errors: (base.errors || 0) + (next.errors || 0),
+        wrote: (base.wrote || 0) + (next.wrote || 0),
+        elapsed_ms: (base.elapsed_ms || 0) + (next.elapsed_ms || 0),
+        groups: [...byId.values()],
+        labelled: [...(base.labelled || []), ...(next.labelled || [])],
+        judged_uris: [...(base.judged_uris || []), ...(next.judged_uris || [])],
+        by_stage: stages,
+        pending: next.pending || 0,
+        filtered: next.filtered || 0,
+    };
+}
+
+async function judgeAllProjects(apply) {
+    cancelBatchJudge();
+    const controller = new AbortController();
+    BATCH_STATE.controller = controller;
+    BATCH_STATE.running = true;
+    const running = () => BATCH_STATE.controller === controller;
+
+    BATCH_STATE.result = null;
+    paintBatchJudge(`<div class="empty">${apply ? "归入中…" : "判定中…"}`
+        + "检索预筛 → 每条记忆比对全部项目卡片</div>");
+    setStatus(apply ? "批量归入中…" : "批量判定中…");
+
+    const skip = new Set();
+    try {
+        for (let round = 0; round < 60; round += 1) {
+            if (!running()) return;
+            const part = await api("/api/projects/judge-all", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ apply: Boolean(apply), skip: apply ? [] : [...skip] }),
+                signal: controller.signal,
+            });
+            if (!running()) return;
+            (part.judged_uris || []).forEach((uri) => skip.add(uri));
+            BATCH_STATE.result = mergeBatchReports(BATCH_STATE.result, part);
+            paintBatchJudge();
+
+            if (!part.pending) break;
+            setStatus(`已判 ${BATCH_STATE.result.judged} 条，还剩 ${part.pending} 条…`);
+        }
+        const result = BATCH_STATE.result || {};
+        setStatus(apply
+            ? `已归入 ${result.wrote || 0} 条记忆`
+            : `判定 ${result.judged || 0} 条，待归入 ${countToPull(result)} 条`, "ok");
+        if (apply) {
+            BATCH_STATE.result = null;
+            await loadProjects();
+        }
+    } catch (error) {
+        if (error && error.name === "AbortError") return;
+        if (!running()) return;
+        paintBatchJudge(`<div class="notice err">判定失败：${esc(error.message)}</div>`);
+        setStatus(`判定失败：${error.message}`, "err");
+    } finally {
+        if (running()) {
+            BATCH_STATE.controller = null;
+            BATCH_STATE.running = false;
+        }
+    }
+}
+
+function countToPull(report) {
+    return (report.groups || []).reduce((sum, group) => sum + (group.to_pull || []).length, 0);
+}
+
+function batchJudgeHtml(report) {
+    if (!report) return "";
+    const total = countToPull(report);
+    const groups = (report.groups || []).map((group) => {
+        const rows = (group.to_pull || []).map((item) => `<tr>
+            <td class="mem-title">${esc(item.title)}
+                ${item.reason ? `<div class="mem-title-en">${esc(item.reason)}</div>` : ""}</td>
+            <td class="batch-score">${Number(item.probability || 0).toFixed(2)}</td>
+        </tr>`).join("");
+        if (!rows) return "";
+        return `<div class="proj-section">
+            <div class="proj-label">${esc(group.name || group.project_id)}
+                <span class="badge">${(group.to_pull || []).length}</span></div>
+            <table class="mem-table">${rows}</table>
+        </div>`;
+    }).join("");
+
+    const labelled = (report.labelled || []).map((item) => `<tr>
+        <td class="mem-title">${esc(item.title)}</td>
+        <td>${esc(item.landing_kind === "product" ? "产品空间" : "收件箱")}</td>
+    </tr>`).join("");
+
+    const progress = report.pending
+        ? `<div class="empty">已判 ${report.judged} 条，还剩 ${report.pending} 条，继续中…</div>`
+        : "";
+
+    return `<div class="panel batch-judge">
+        <div class="panel-head">
+            <span class="panel-title">批量判定结果</span>
+            <span class="badge">判 ${report.judged || 0} 条</span>
+            <span class="badge">待归入 ${total}</span>
+            ${report.rejected ? `<span class="badge">不属于任何项目 ${report.rejected}</span>` : ""}
+            <span class="grow"></span>
+            ${total ? '<button class="btn btn-sm btn-primary" id="batchApplyBtn">全部归入</button>' : ""}
+            <button class="btn btn-sm" id="batchClearBtn">清除</button>
+        </div>
+        <div class="panel-note">
+            一次检索预筛 → 每条记忆只判一次、一次性比对全部项目卡片。
+            ${report.filtered ? `另有各项目合计 ${report.filtered} 条低于相似度下限未送判定。` : ""}
+            ${report.elapsed_ms ? `耗时 ${(report.elapsed_ms / 1000).toFixed(1)}s。` : ""}
+        </div>
+        ${progress}
+        ${groups || (report.pending ? "" : '<div class="empty">没有判给任何项目的记忆。</div>')}
+        ${labelled ? `<div class="proj-section">
+            <div class="proj-label">判不出项目，落收件箱/产品空间</div>
+            <table class="mem-table">${labelled}</table>
+        </div>` : ""}
+    </div>`;
+}
+
+function paintBatchJudge(html) {
+    const host = el("batchJudgeHost");
+    if (!host) return;
+    if (typeof html === "string") {
+        host.innerHTML = html;
+        return;
+    }
+    if (BATCH_STATE.running) {
+        // 运行中：保留进度提示，避免每轮整块重绘闪烁
+        paintBatchJudge(batchJudgeHtml(BATCH_STATE.result) || "");
+        return;
+    }
+    host.innerHTML = BATCH_STATE.result ? batchJudgeHtml(BATCH_STATE.result) : "";
+    const applyBtn = el("batchApplyBtn");
+    if (applyBtn) applyBtn.onclick = () => judgeAllProjects(true);
+    const clearBtn = el("batchClearBtn");
+    if (clearBtn) {
+        clearBtn.onclick = () => {
+            BATCH_STATE.result = null;
+            paintBatchJudge("");
+        };
+    }
+}

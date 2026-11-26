@@ -606,3 +606,13 @@
     gap: 10px;
     align-items: center;
 }
+
+/* ---------- 批量判定结果 ---------- */
+.batch-judge .mem-table { margin-top: 4px; }
+.batch-judge .batch-score {
+    width: 56px;
+    text-align: right;
+    color: var(--text-dim);
+    font-variant-numeric: tabular-nums;
+}
+.batch-judge .proj-section { margin-top: 12px; }

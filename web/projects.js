@@ -73,6 +73,7 @@ function paintProjects() {
                 <span class="badge">${PROJECT_STATE.projects.length}</span>
                 <span class="grow"></span>
                 <button class="btn btn-sm" id="reloadProjects">刷新</button>
+                <button class="btn btn-sm" id="judgeAllBtn">判定全部项目</button>
                 <button class="btn btn-sm btn-primary" id="newProject">新建项目</button>
             </div>
             <div class="panel-note">
@@ -81,6 +82,7 @@ function paintProjects() {
             </div>
             <div class="proj-filters">${filters}</div>
         </div>
+        <div id="batchJudgeHost"></div>
         <div class="proj-tiles" id="projectTiles">${tiles}</div>
         <div id="projDetailPanel" class="proj-detail-panel" hidden></div>
         <div id="projectFormHost"></div>
@@ -113,6 +115,10 @@ function paintProjects() {
     // 只有点了卡片才滚到详情；筛选/刷新时保持当前位置
     renderDetailPanel(PROJECT_STATE.scrollToDetail);
     PROJECT_STATE.scrollToDetail = false;
+
+    const judgeAllBtn = el("judgeAllBtn");
+    if (judgeAllBtn) judgeAllBtn.onclick = () => judgeAllProjects(false);
+    if (typeof paintBatchJudge === "function") paintBatchJudge();
 
     const wlHost = el("whitelistHost");
     if (wlHost && !wlHost.innerHTML.trim()) {
@@ -193,67 +199,6 @@ function jevStatusBar() {
 }
 
 /** 判定结果面板：建议归入 / 判给别的项目 / 标签落点 / 不归属 */
-function judgeResultHtml(report) {
-    const pull = report.to_pull || [];
-    const others = report.others || [];
-    const labelled = report.labelled || [];
-    const stages = report.by_stage || {};
-    const stageText = [["l1", "L1 关键词定案"], ["l2", "L2 语义判定"],
-                       ["label", "标签落点"], ["none", "不归属"]]
-        .filter(([key]) => stages[key])
-        .map(([key, label]) => `${label} ${stages[key]}`).join(" · ");
-
-    const rows = pull.map((item) => `<tr>
-        <td class="mem-title">${esc(item.title)}</td>
-        <td>${esc(item.owner || "—")}</td>
-        <td><span class="badge">${esc(item.stage.toUpperCase())}</span></td>
-        <td><span class="conf ${item.decision}">${item.probability.toFixed(2)}</span></td>
-        <td><span class="badge ${item.decision === "auto" ? "ok" : "warn"}">${item.decision === "auto" ? "确定" : "待复核"}</span></td>
-    </tr>`).join("");
-    const otherRows = others.map((item) => `<tr>
-        <td class="mem-title">${esc(item.title)}</td>
-        <td colspan="3"><span class="hint">判给 ${esc(item.project_id)}（${item.probability.toFixed(2)}）</span></td>
-    </tr>`).join("");
-    const labelRows = labelled.map((item) => `<tr>
-        <td class="mem-title">${esc(item.title)}</td>
-        <td>${esc((item.customers || []).join("、") || (item.products || []).join("、") || "—")}</td>
-        <td class="mono">${esc(item.landing_kind === "inbox" ? "收件箱" : "产品空间")}</td>
-        <td class="mono hint">${esc(item.landing_uri || "")}</td>
-    </tr>`).join("");
-
-    return `<div class="judge-panel">
-        <div class="judge-head">
-            <span class="panel-title">语义判定结果</span>
-            <span class="badge">判定 ${report.judged} 条</span>
-            <span class="badge ${pull.length ? "ok" : ""}">建议归入 ${pull.length}</span>
-            ${labelled.length ? `<span class="badge warn">标签落点 ${labelled.length}</span>` : ""}
-            <span class="badge">不归属 ${report.rejected}</span>
-            <span class="hint">${report.elapsed_ms}ms · 模型调用 ${report.jev_calls ?? "—"} 次${report.wrote ? ` · 已写入 ${report.wrote} 条` : ""}</span>
-        </div>
-        ${stageText ? `<div class="hint" style="margin-bottom:8px">命中阶段：${esc(stageText)}</div>` : ""}
-        ${report.message ? `<div class="notice">${esc(report.message)}</div>` : ""}
-        ${pull.length ? `<table class="mem-table">
-            <thead><tr><th>标题</th><th>来源</th><th>阶段</th><th>置信度</th><th>判定</th></tr></thead>
-            <tbody>${rows}</tbody></table>
-            ${report.wrote ? "" : `<div class="judge-actions">
-                <button class="btn btn-sm btn-primary" data-apply-judge="${esc(report.project_id)}">
-                    全部归入本项目（${pull.length} 条）
-                </button>
-                <span class="hint">归入后会写进项目目录，权限沿用项目 ACL</span>
-            </div>`}`
-            : '<div class="empty">没有判给本项目的记忆。可以先把项目目标写具体些，判定会更准。</div>'}
-        ${labelled.length ? `<div class="judge-section">
-            <div class="proj-label">判不出项目、但能定位客户/产品（落收件箱或产品空间，等人工归类）</div>
-            <table class="mem-table">
-                <thead><tr><th>标题</th><th>标签</th><th>落点</th><th>路径</th></tr></thead>
-                <tbody>${labelRows}</tbody></table>
-        </div>` : ""}
-        ${others.length ? `<div class="judge-section">
-            <div class="proj-label">判给其他项目（不处理）</div>
-            <table class="mem-table"><tbody>${otherRows}</tbody></table>
-        </div>` : ""}
-    </div>`;
-}
 function selectProject(id) {
     // 注意：这里**不取消**正在跑的判定 —— 只是切面板看看。
     // 判定在后台继续，回到这个项目还能看到结果/进度。
@@ -301,7 +246,6 @@ function renderDetailPanel(scroll) {
             <span class="tile-id">${esc(project.project_id)}</span>
             <span class="grow"></span>
             <button class="btn btn-sm" id="closeProjDetail">收起</button>
-            <button class="btn btn-sm" id="judgeProjBtn">重新判定</button>
             <button class="btn btn-sm" id="finishProjBtn">${project.status === "done" ? "重新打开" : "结项"}</button>
             <button class="btn btn-sm" id="deleteProjBtn">删除</button>
             <button class="btn btn-sm btn-primary" id="editProjBtn">编辑</button>
@@ -310,7 +254,6 @@ function renderDetailPanel(scroll) {
         <div id="judgeResultHost"></div>
     </div>`;
     el("closeProjDetail").onclick = () => selectProject(id);
-    el("judgeProjBtn").onclick = () => judgeProject(id);
     el("editProjBtn").onclick = () => openProjectForm(id);
     el("finishProjBtn").onclick = () => toggleProjectStatus(id);
     el("deleteProjBtn").onclick = () => deleteProject(id);
@@ -436,116 +379,6 @@ function projectDetailHtml(project) {
             <div class="proj-label">目录</div>
             <div class="proj-value mono">${esc(project.uri || "")}</div>
         </div>`;
-}
-
-/**
- * 重新判定：让 Jev 扫一遍候选记忆，看哪些判给本项目。
- * 只判定不写入 —— 先给人看结论，点「全部归入」才真写。
- */
-/** 两轮判定结果合并：计数相加、列表拼接、阶段计数累加 */
-function mergeJudgeReports(base, next) {
-    if (!base) return next;
-    const stages = { ...base.by_stage };
-    Object.entries(next.by_stage || {}).forEach(([k, v]) => {
-        stages[k] = (stages[k] || 0) + v;
-    });
-    return {
-        ...next,
-        judged: (base.judged || 0) + (next.judged || 0),
-        rejected: (base.rejected || 0) + (next.rejected || 0),
-        errors: (base.errors || 0) + (next.errors || 0),
-        wrote: (base.wrote || 0) + (next.wrote || 0),
-        jev_calls: (base.jev_calls || 0) + (next.jev_calls || 0),
-        elapsed_ms: (base.elapsed_ms || 0) + (next.elapsed_ms || 0),
-        to_pull: [...(base.to_pull || []), ...(next.to_pull || [])],
-        others: [...(base.others || []), ...(next.others || [])],
-        labelled: [...(base.labelled || []), ...(next.labelled || [])],
-        by_stage: stages,
-        pending: next.pending || 0,
-        offset: next.offset || 0,
-        filtered: next.filtered || 0,
-        judged_uris: [...(base.judged_uris || []), ...(next.judged_uris || [])],
-    };
-}
-
-// 同一时刻只允许一个判定在跑。点第二个项目的判定时，先把上一个掐掉 ——
-// 两个续判循环并发会各自开 8 路模型调用，叠加后被端点限流，
-// 单请求被拖到几十秒，最后撞上网关超时（浏览器只看到 HTML 错误页）。
-let JUDGE_RUN = null;
-
-function cancelJudge(reason) {
-    if (!JUDGE_RUN) return false;
-    try { JUDGE_RUN.controller.abort(); } catch (error) { /* 已经结束 */ }
-    JUDGE_RUN = null;
-    if (reason) setStatus(reason);
-    return true;
-}
-
-async function judgeProject(id, apply) {
-    const cancelled = cancelJudge("已停止上一个项目的判定，改为判定当前项目…");
-    const token = {};
-    const controller = new AbortController();
-    JUDGE_RUN = { id, token, controller };
-    const running = () => JUDGE_RUN && JUDGE_RUN.token === token;
-
-    // host 每轮重新取：用户可能切到别的项目又切回来，缓存的节点早就被换掉了。
-    // 只有当前打开的是这个项目时才往里写，避免把结果显示到别人家的面板上。
-    const paint = (html) => {
-        if (PROJECT_STATE.open !== id) return;
-        const node = el("judgeResultHost");
-        if (node) node.innerHTML = html;
-    };
-    paint(`<div class="empty">${cancelled ? "已切换项目 · " : ""}`
-        + `语义检索挑候选 + 大模型判定中…</div>`);
-    setStatus(apply ? "归入中…" : `判定中…（${id}）`);
-    try {
-        // 单轮有时间预算，没判完（pending>0）就续判，直到判完。
-        // 续判要把「已经判过的 URI」回传：不传的话每轮都会重新挑同一批 top-N 再判一遍
-        // （实测两轮重叠 9/10 条，pending 永远不降，等于原地打转）。
-        // 用 URI 而不是下标，是因为检索排序在轮次之间会漂移，按下标会重复判又漏判。
-        let report = null;
-        let offset = 0;
-        const judgedUris = new Set();
-        for (let round = 0; round < 40; round += 1) {
-            if (!running()) return;
-            const part = await api("/api/projects/judge", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    id, apply: Boolean(apply), offset,
-                    skip: apply ? [] : [...judgedUris],
-                }),
-                signal: controller.signal,
-            });
-            if (!running()) return;
-            report = mergeJudgeReports(report, part);
-            (part.judged_uris || []).forEach((uri) => judgedUris.add(uri));
-            offset = Number(part.offset || offset + Number(part.judged || 0));
-            if (!part.pending) break;
-            paint(`<div class="empty">${esc(id)} · 已判 ${report.judged} 条，`
-                + `还剩 ${part.pending} 条，继续中…（第 ${round + 2} 轮）</div>`);
-            setStatus(`${id}：已判 ${report.judged} 条，还剩 ${part.pending} 条…`);
-        }
-        if (!running()) return;
-        paint(judgeResultHtml(report));
-        const btn = document.querySelector(`[data-apply-judge="${id}"]`);
-        if (btn) btn.onclick = () => judgeProject(id, true);
-        if (apply) {
-            setStatus(`已归入 ${report.wrote} 条记忆`, "ok");
-            PROJECT_STATE.detail = null;
-            await loadProjects();
-            loadProjectDetail(id);
-        } else {
-            setStatus(`判定 ${report.judged} 条，建议归入 ${report.to_pull.length} 条`, "ok");
-        }
-    } catch (error) {
-        if (error && error.name === "AbortError") return;
-        if (!running()) return;
-        paint(`<div class="notice err">判定失败：${esc(error.message)}</div>`);
-        setStatus(`判定失败：${error.message}`, "err");
-    } finally {
-        if (running()) JUDGE_RUN = null;
-    }
 }
 
 PAGES.projects = renderProjectsPage;

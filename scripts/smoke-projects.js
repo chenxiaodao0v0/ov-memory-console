@@ -13,7 +13,7 @@ const vm = require("vm");
 const WEB = path.join(__dirname, "..", "web");
 const src = fs.readFileSync(path.join(WEB, "projects.js"), "utf8");
 // 表单与租户名单面板已从 projects.js 拆出，冒烟测试要把它们装进同一个 context
-const extraSrc = ["projects-form.js", "projects-tenants.js"]
+const extraSrc = ["projects-form.js", "projects-tenants.js", "projects-judge.js"]
     .map((name) => fs.readFileSync(path.join(WEB, name), "utf8"))
     .join("\n");
 
@@ -259,22 +259,27 @@ const TEST_BODY = `
         && saveCall[2].members.every((m) => typeof m.user === "string" && typeof m.level === "string"));
     ok("管理员随成员一起提交", saveCall && saveCall[2].admin === "alice");
 
-    // 语义判定结果的渲染
-    const reportHtml = judgeResultHtml({
-        project_id: "anta-peilian-01", judged: 5, rejected: 2, elapsed_ms: 1800, wrote: 0,
-        to_pull: [{ title: "拜访小美确认排期", owner: "alice", probability: 0.97,
-                    decision: "auto", stage: "l2" }],
-        labelled: [{ title: "星巴克课程讨论", customers: ["星巴克"], products: [],
-                     landing_kind: "inbox", landing_uri: "viking://resources/projects/_inbox/星巴克" }],
-        by_stage: { l1: 1, l2: 3, label: 1, none: 0 },
-        others: [{ title: "福耀库存联调", project_id: "fuyao-inventory-01", probability: 0.92 }],
-        message: "",
+    // 批量判定结果的渲染（一次检索预筛 → 每条记忆对全部卡片判一次）
+    const batchHtml = batchJudgeHtml({
+        judged: 26, pending: 0, filtered: 798, rejected: 3, wrote: 0, elapsed_ms: 46000,
+        groups: [
+            { project_id: "aitr", name: "AI陪练", to_pull: [
+                { title: "陪练系统", probability: 0.98, reason: "内容为陪练系统业务" },
+                { title: "陪练任务造数配置", probability: 0.95, reason: "属于陪练任务造数" }] },
+            { project_id: "payment", name: "支付对接", to_pull: [
+                { title: "代报名支付回调隔离", probability: 0.97, reason: "支付回调逻辑" }] },
+        ],
+        labelled: [{ title: "某客户报名讨论", landing_kind: "inbox" }],
+        by_stage: { l1: 2, l2: 24 },
     });
-    ok("判定结果含归入按钮", reportHtml.includes("全部归入本项目"));
-    ok("判定结果显示置信度", reportHtml.includes("0.97"));
-    ok("判定结果区分其他项目", reportHtml.includes("判给其他项目"));
-    ok("判定结果显示命中阶段", reportHtml.includes("L1 关键词定案"));
-    ok("判定结果展示标签落点", reportHtml.includes("收件箱"));
+    ok("批量结果按项目分组", batchHtml.includes("AI陪练") && batchHtml.includes("支付对接"));
+    ok("批量结果显示条数", batchHtml.includes("判 26 条") && batchHtml.includes("待归入 3"));
+    ok("批量结果有全部归入按钮", batchHtml.includes("全部归入"));
+    ok("批量结果显示模型理由", batchHtml.includes("支付回调逻辑"));
+    ok("批量结果显示未送判定数", batchHtml.includes("798"));
+    ok("批量结果展示收件箱落点", batchHtml.includes("收件箱"));
+    ok("无分组时给出空态", batchJudgeHtml({ judged: 5, pending: 0, groups: [],
+        labelled: [], rejected: 5 }).includes("没有判给任何项目"));
     ok("Jev 不可用时会提示", jevStatusBar.call(null) !== undefined);
     // 默认后端是生成式大模型
     PROJECT_STATE.jev = { ok: false, backend: "genllm", message: "连不上" };
@@ -295,34 +300,26 @@ const TEST_BODY = `
     ok("删除带 confirm 字段", delCall && delCall[2].confirm === "anta-peilian-01");
 
 
-    // 判定互斥：同一时刻只允许一个判定在跑
-    ok("空闲时取消返回 false", cancelJudge() === false);
-    const fakeController = new AbortController();
-    JUDGE_RUN = { id: "aitr", token: {}, controller: fakeController };
-    ok("运行中取消返回 true", cancelJudge() === true);
-    ok("取消后 signal 已置 aborted", fakeController.signal.aborted === true);
-    ok("取消后运行态清空", JUDGE_RUN === null);
+    // 批量判定互斥与结果合并
+    ok("空闲时取消返回 false", cancelBatchJudge() === false);
+    BATCH_STATE.controller = new AbortController();
+    ok("运行中取消返回 true", cancelBatchJudge() === true);
+    ok("取消后运行态清空", BATCH_STATE.controller === null);
 
-    // 续判按 URI 去重：不能出现「同一批记忆被判三十遍」
-    const r1 = { judged: 2, judged_uris: ["u1", "u2"], by_stage: {}, to_pull: [], others: [], labelled: [], pending: 5, offset: 2 };
-    const r2 = { judged: 1, judged_uris: ["u2", "u3"], by_stage: {}, to_pull: [], others: [], labelled: [], pending: 3, offset: 3 };
-    const merged2 = mergeJudgeReports(mergeJudgeReports(null, r1), r2);
-    ok("已判 URI 会累积", merged2.judged_uris.length === 4);
-    ok("续判游标取最后一轮", merged2.offset === 3);
-
-    // 分轮续判：两轮结果要能正确合并
-    const merged = mergeJudgeReports(
-        { judged: 2, rejected: 1, errors: 0, wrote: 0, jev_calls: 2, elapsed_ms: 100,
-          to_pull: [{ title: "A" }], others: [], labelled: [],
-          by_stage: { l2: 2 }, pending: 5 },
-        { judged: 3, rejected: 0, errors: 1, wrote: 1, jev_calls: 3, elapsed_ms: 90,
-          to_pull: [{ title: "B" }], others: [], labelled: [], by_stage: { l2: 2, l1: 1 },
-          pending: 0 });
-    ok("续判计数累加", merged.judged === 5 && merged.errors === 1 && merged.wrote === 1);
-    ok("续判列表拼接", merged.to_pull.length === 2);
-    ok("续判阶段累加", merged.by_stage.l2 === 4 && merged.by_stage.l1 === 1);
-    ok("续判以最后一轮 pending 为准", merged.pending === 0);
-    ok("首轮无需合并", mergeJudgeReports(null, { judged: 1 }).judged === 1);
+    const b1 = { judged: 2, judged_uris: ["u1", "u2"], rejected: 1, wrote: 0, errors: 0,
+                 elapsed_ms: 100, pending: 5, filtered: 0, by_stage: { l2: 2 },
+                 groups: [{ project_id: "aitr", name: "AI陪练", to_pull: [{ title: "A" }] }],
+                 labelled: [] };
+    const b2 = { judged: 1, judged_uris: ["u3"], rejected: 0, wrote: 0, errors: 0,
+                 elapsed_ms: 90, pending: 0, filtered: 7, by_stage: { l2: 1, l1: 1 },
+                 groups: [{ project_id: "aitr", name: "AI陪练", to_pull: [{ title: "B" }] }],
+                 labelled: [{ title: "C" }] };
+    const bm = mergeBatchReports(mergeBatchReports(null, b1), b2);
+    ok("批量续判计数累加", bm.judged === 3 && bm.rejected === 1);
+    ok("批量续判按项目合并分组", bm.groups.length === 1 && bm.groups[0].to_pull.length === 2);
+    ok("批量续判累积已判 URI", bm.judged_uris.length === 3);
+    ok("批量续判阶段累加", bm.by_stage.l2 === 3 && bm.by_stage.l1 === 1);
+    ok("待归入统计正确", countToPull(bm) === 2);
 
     // 租户名单面板（从「记忆规则设置」页搬进项目记忆页）
     document.getElementById("whitelistHost").innerHTML = "";
