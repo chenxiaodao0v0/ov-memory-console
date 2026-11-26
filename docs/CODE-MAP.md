@@ -1,6 +1,6 @@
 # 代码地图（ov-memory-console）
 
-📌 **版本提示**：本页按 0.20.0 整理，当前代码已到 0.25.x，模块清单可能滞后。如有出入以源码为准。
+📌 **版本提示**：本页按 0.20.0 整理，当前代码已到 0.26.x（新增项目记忆与生成式大模型判定），模块清单可能滞后。如有出入以源码为准。
 
 > 面向"要梳理代码"的人。先看这页，再按第 4 节的顺序读，比从 `app.py` 顺着 import 往下翻快得多。
 > 版本：0.20.0 · 目录整理于 2026-11-16
@@ -48,7 +48,16 @@ ov-memory-console/
 │  │  ├─ arbitration.py    # 冲突裁决
 │  │  ├─ divergence.py     # 共享副本与源条目的分歧检查
 │  │  ├─ transfer.py       # 会话搬运：列会话、清洗成 specs、批量写、commit、轮询
-│  │  └─ jobs.py           # 后台任务台账（异步动作的进度）
+│  │  ├─ jobs.py           # 后台任务台账（异步动作的进度）
+│  │  └─ tenantmem/        # 项目记忆（v2）
+│  │     ├─ features.py        # 统一特征提取（标题/摘要/正文/类别/日期）
+│  │     ├─ projects.py        # 项目模型、项目卡读写、ID 校验、状态流转、收件箱统计
+│  │     ├─ project_service.py # 语义检索挑候选 → 并发判定 → 落点四象限 → 归集写盘
+│  │     ├─ semantic/          # 判定后端：genllm（默认，生成式大模型）/ genllm.judge
+│  │     │                     #   attribution（定位/标签/落点）、provider（Jev，已停用可切回）
+│  │     ├─ collector.py       # 旧租户归集，已停用（tenant_memory_enabled=false）
+│  │     ├─ localize.py        # 英文记忆中文化
+│  │     └─ store.py / spaces.py # 账本层 / ACL 幂等应用
 │  │
 │  ├─ views/               # 路由层（薄，只做参数解析与调用）
 │  │  ├─ api_routes.py     # ROUTES 总表 + 通用路由（health/teams/join/sync/identity/acl）
@@ -57,7 +66,9 @@ ov-memory-console/
 │  │  ├─ shareviews.py     # 共享清单、冲突
 │  │  ├─ composeviews.py   # 案例组装页
 │  │  ├─ transferviews.py  # 会话搬运页
-│  │  └─ jobviews.py       # 任务看板
+│  │  ├─ jobviews.py       # 任务看板
+│  │  ├─ projectviews.py   # 项目记忆：列表/详情/收件箱/判定/后端健康
+│  │  └─ tenantviews.py    # 租户名单（客户标签来源）+ 已停用的租户归集
 │  │
 │  └─ tools/version_index.py   # 从 CHANGELOG 生成 docs/VERSIONS.md 并校验版本一致性
 │
@@ -101,7 +112,7 @@ ov-memory-console/
 ```
 app.py
  → views/api_routes      （汇总 ROUTES，是唯一的"路由总入口"）
- → views/{mem,acl,share,compose,transfer,job}views → domain/*
+ → views/{mem,acl,share,compose,transfer,job,project,tenant}views → domain/*
 
 domain 内部的主要依赖边：
   teamsync    → transfer, ovclient

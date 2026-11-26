@@ -28,6 +28,7 @@
 | 现行 | [DESIGN-team-backflow.md](./DESIGN-team-backflow.md) | 团队回流：成员经验回灌主账号 |
 | 现行 | [DESIGN-pg-storage.md](./DESIGN-pg-storage.md) | 账本层 PostgreSQL 设计 |
 | 现行 | [IMPL-pg-storage.md](./IMPL-pg-storage.md) | PG 存储实现与迁移步骤 |
+| 现行 | [CODE-MAP.md](./CODE-MAP.md) | 代码地图：四层架构、模块依赖、推荐阅读顺序 |
 | 现行 | [ACCESS.md](./ACCESS.md) | 各环境访问地址与账号 |
 | 现行 | [DEPLOY-company.md](./DEPLOY-company.md) | 公司环境部署 |
 | 现行 | [部署到K8s.md](./部署到K8s.md) | K8s 部署 |
@@ -36,7 +37,8 @@
 | 现行 | [并发与容量梳理.md](./并发与容量梳理.md) | 并发/容量测算 |
 | 现行 | [CLIENT-RECIPES.md](./CLIENT-RECIPES.md) | 各 AI 客户端配置写法 |
 | 现行 | [GUIDE-workbuddy-company-openviking.md](./GUIDE-workbuddy-company-openviking.md) | WorkBuddy 接入公司 OpenViking 指南 |
-| 现行 | [VERSIONS.md](./VERSIONS.md) | 版本与能力对照 |
+| 现行 | [VERSIONS.md](./VERSIONS.md) | 版本速查（由 CHANGELOG 生成，勿手改） |
+| 现行 | [../CHANGELOG.md](./../CHANGELOG.md) | 变更记录全文 |
 | 现行 | [RELEASE.md](./RELEASE.md) | 控制台发版记录 |
 | 现行 | [RELEASE-app.md](./RELEASE-app.md) | 记忆代理 App 发版记录 |
 | 参考 | [RESEARCH-magpie-deep-dive.md](./RESEARCH-magpie-deep-dive.md) | 外部方案调研 |
@@ -58,8 +60,11 @@
 |---|---|
 | 记忆分类 | **项目为主角**，客户/产品是标签（v2） |
 | 落点 | `viking://resources/projects/<项目ID>/`；`resources/tenants/` **已删除** |
-| 判定后端 | **生成式大模型**（内网 doubao）；Jev 实测不可用，已放弃 |
-| 阈值 | 命中即归，但置信度饱和，一律标「待复核」 |
-| 未实施 | `decide_memory` 的 `judge_provider` 切换（代码仍是 Jev 版） |
+| 判定后端 | **生成式大模型**（内网 doubao）；Jev 实测不可用，已弃用（保留可切回） |
+| 候选怎么挑 | **语义检索**（逐用户检索项目名称+目标，不设扫描上限）；字面关键词已移除 |
+| 判定粒度 | 并发 8 路、不设条数上限；单轮 50 秒预算 + 前端自动续判直到判完 |
+| 结果可信度 | 模型置信度饱和不可用 → 看**理由**，结果一律标「待复核」 |
+| 已实施 | `judge_provider`（默认 `genllm`）、语义检索预筛、并发判定、分轮续判 |
+| 未实施 | 聚类建议（从收件箱发现新项目）、后台任务化判定 |
 
 细节见 [DESIGN-project-memory-v2.md](./DESIGN-project-memory-v2.md)。
