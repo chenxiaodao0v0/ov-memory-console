@@ -46,6 +46,8 @@ from src.domain.tenantmem.semantic import (
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 
+from src.domain.tenantmem.rules import match_alias
+
 from src.paths import ROOT
 
 # 送模型判定的条数上限（按相似度取前 N）。这是延迟/成本的取舍，不是召回闸门：
@@ -97,6 +99,11 @@ class MemoryDecision:
     # 模型给每个项目的概率（project_id -> 概率）。界面展示分布、离线调阈值都要用。
     probabilities: tuple[tuple[str, float], ...] = ()
     reason: str = ""
+    # 项目内的干系人（客户），多值用「、」连接；空串 = 产品级/通用。
+    # 写进副本文件头的 tenant 字段。
+    stakeholder: str = ""
+    # 记忆里提到、但该项目卡片没配的客户 —— 用来提示管理员补配（漏配检查）
+    unlisted: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -109,7 +116,8 @@ class MemoryDecision:
             "landing_kind": self.landing_kind, "landing_uri": self.landing_uri,
             "narrowed": self.narrowed, "jev_called": self.jev_called,
             "probabilities": {k: round(v, 4) for k, v in self.probabilities},
-            "reason": self.reason,
+            "reason": self.reason, "stakeholder": self.stakeholder,
+            "unlisted": list(self.unlisted),
         }
 
 
@@ -178,6 +186,10 @@ def jev_settings() -> dict[str, Any]:
         "judge_limit": int(section.get("judge_limit", JUDGE_LIMIT)),
         # 相似度下限：低于它的候选本轮不判（会少判记忆，按需调低）
         "search_min_score": float(section.get("search_min_score", SEARCH_MIN_SCORE)),
+        # 预筛查询串是否带上干系人（客户）。默认关：
+        # 客户重叠的项目会互相拉候选（喜茶同时挂在 payment/signup），
+        # 需要按 A/B 结果决定开不开。
+        "search_with_customers": bool(section.get("search_with_customers", False)),
         # 不参与判定的记忆类别（默认空 = 全参与）。
         # events / trajectories 是「过程记录」，可复用性低于 cases / experiences；
         # 但实测它们与 cases/experiences 只有约 18% 同主题重复，砍掉会丢真实项目记录。
@@ -227,15 +239,24 @@ def _tenant_aliases() -> dict[str, list[str]]:
             for k, v in table.items() if str(k).strip()}
 
 
-def _search_query(project: dict[str, Any]) -> str:
-    """语义检索的查询串：项目名称 + 目标。
+def _search_query(project: dict[str, Any], with_customers: bool = False) -> str:
+    """语义检索的查询串：项目名称 + 目标（可选再加干系人）。
 
     **目标必须进来**：只拿名称（如「AI陪练」）搜，库里真正相关的记忆写的是
     「陪练时长接入」「人均陪练次数」，名称一个词都撞不上；目标里的
     「完善AI陪练功能」才是语义锚点。
+
+    `with_customers=True` 会把客户名也拼进去，用来捞那些**只提客户、不提业务**的记忆。
+    代价是客户重叠的项目之间检索会互相拉，候选池变大 —— 用
+    `jev.search_with_customers` 开关控制，默认关。
     """
     parts = [str(project.get("name") or "").strip(),
              str(project.get("goal") or "").strip()]
+    if with_customers:
+        for customer in project.get("customers") or ():
+            text = str(customer or "").strip()
+            if text:
+                parts.append(text)
     return " ".join(part for part in parts if part) or str(project.get("project_id") or "")
 
 
@@ -278,6 +299,53 @@ def _safe_search(client: OVClient, user: str, query: str,
     return hits
 
 
+def _mention(text: str, tenant: str, tenants: dict[str, list[str]]) -> bool:
+    """记忆正文里是否真的出现了这个客户（含别名）。
+
+    中文名直接子串匹配；**ASCII 别名必须走词边界**（`match_alias`）——
+    宝胜的别名里有 `ps` 这种两字母串，子串匹配会撞进 `maps`/`steps`/`apis`
+    之类的英文单词，批量误报「卡片漏配客户」。
+    """
+    body = text or ""
+    if tenant in body:
+        return True
+    for alias in tenants.get(tenant, []) or []:
+        if not alias:
+            continue
+        if alias.isascii():
+            if match_alias(body, alias):
+                return True
+        elif alias in body:
+            return True
+    return False
+
+
+def _verify_stakeholders(text: str, claimed: str,
+                         customers: tuple[str, ...],
+                         tenants: dict[str, list[str]]
+                         ) -> tuple[str, tuple[str, ...]]:
+    """模型报的干系人必须能在正文里找到证据；顺带找出「提到了但卡片没配」的客户。
+
+    实测模型有个坏习惯：不确定时就把该项目的**全部客户**都列出来
+    （一条本来没有客户的陪练记忆返回「乐高、喜茶、波司登」）。所以模型只当候选，
+    最终以「正文里真的出现这个名字」为准 —— 这也是支持多值的方式：
+    正文同时提到两个客户就两个都留。
+
+    返回 (确认的干系人串, 正文提到但不在卡片客户列表里的租户元组)。
+    """
+    keep: list[str] = []
+    for piece in str(claimed or "").replace(",", "、").split("、"):
+        name = piece.strip()
+        if not name or name in keep:
+            continue
+        if name in customers and _mention(text, name, tenants):
+            keep.append(name)
+    unlisted = tuple(sorted(
+        tenant for tenant in tenants
+        if tenant not in customers and _mention(text, tenant, tenants)))
+    return "、".join(keep), unlisted
+
+
 def _is_meta_memory(uri: str) -> bool:
     """OV 的元数据文件不是记忆，不能当候选。
 
@@ -303,7 +371,8 @@ def collect_candidates(client: OVClient, key: str, project: dict[str, Any],
                        per_user: int = SEARCH_PER_USER,
                        min_score: float = 0.0,
                        stats: dict[str, Any] | None = None,
-                       exclude_categories: list[str] | None = None) -> list[dict[str, Any]]:
+                       exclude_categories: list[str] | None = None,
+                       with_customers: bool = False) -> list[dict[str, Any]]:
     """语义检索挑候选：逐用户检索 → 合并去重 → 取 top-N 读正文。
 
     **不用关键词筛**。字面关键词是硬闸门：没命中就永远进不了 L2，
@@ -313,7 +382,7 @@ def collect_candidates(client: OVClient, key: str, project: dict[str, Any],
     语义检索不设扫描上限：每个用户都搜，搜到多少收多少，只在
     「送模型判定的条数」上受 `limit` 限制（那是延迟/成本的取舍，不是召回闸门）。
     """
-    query = _search_query(project)
+    query = _search_query(project, with_customers=with_customers)
     hidden = list(exclude_categories or [])
     dropped = 0
     existing = _existing_sources(client, key, project["project_id"])
@@ -519,6 +588,11 @@ def decide_memory(feature: Any, projects: list[dict[str, Any]],
         decision.probability = verdict.probability
         decision.confidence = verdict.confidence
         decision.decision = verdict.decision
+        chosen = next((p for p in projects if p.get("project_id") == decision.project_id), {})
+        decision.stakeholder, decision.unlisted = _verify_stakeholders(
+            f"{feature.title}\n{feature.summary}\n{feature.text}",
+            str(getattr(verdict, "stakeholder", "") or ""),
+            tuple(chosen.get("customers") or ()), tenants)
         decision.reason = (f"{narrow_note}；{backend_label}判定：{verdict.reason}"
                            if verdict.reason else f"{narrow_note}；{backend_label}选中项目")
         decision.landing_kind = "project"
@@ -531,7 +605,10 @@ def decide_memory(feature: Any, projects: list[dict[str, Any]],
     decision.products = products
     decision.labels = tuple({"label": e.label, "field": e.field, "matched": e.matched}
                             for e in (*customer_ev, *product_ev))
+    # 未命中也要记下分数：否则界面上 confidence 显示 0.00，
+    # 看起来像「模型完全没表态」，实际可能是 0.43 只差一点没到复核线。
     decision.probability = verdict.probability
+    decision.confidence = verdict.confidence
     decision.landing_kind = label_kind
     decision.landing_uri = label_uri
     decision.reason = (f"{narrow_note}；{backend_label}未命中（{verdict.reason or 'none'}）"
@@ -704,7 +781,7 @@ def _store(client: OVClient, key: str, project_id: str, item: dict[str, Any],
     """写进项目目录。ACL 在项目创建时已设好，新文件自动继承。"""
     uri = f"{project_uri(project_id, MEMORY_SUBDIR)}/{slug_for_memory(item['user'], feature.uri, feature.title)}"
     return _write_memory(client, key, uri, item, feature, decision,
-                         tenant="", matched=project_id)
+                         tenant=str(decision.stakeholder or ""), matched=project_id)
 
 
 def _store_to_landing(client: OVClient, key: str, admin: str, item: dict[str, Any],

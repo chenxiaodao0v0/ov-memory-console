@@ -83,6 +83,7 @@ def collect_all_candidates(client: OVClient, key: str, projects: list[dict[str, 
                            min_score: float = SEARCH_MIN_SCORE,
                            per_project: int = JUDGE_LIMIT,
                            exclude_categories: list[str] | None = None,
+                           with_customers: bool = False,
                            stats: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     """每个项目各检索一次，取并集。一条记忆只出现一次（分数取它在各项目里的最高分）。
 
@@ -98,7 +99,7 @@ def collect_all_candidates(client: OVClient, key: str, projects: list[dict[str, 
 
     for project in projects[:MAX_PROJECTS]:
         project_id = project.get("project_id")
-        query = _search_query(project)
+        query = _search_query(project, with_customers=with_customers)
         try:
             users = [str(u.get("user_id") or u.get("id") or "").strip()
                      for u in client.users()]
@@ -224,7 +225,8 @@ def judge_all_projects(client: OVClient, key: str, *,
     pool = collect_all_candidates(
         client, key, projects, per_user=per_user, min_score=min_score,
         per_project=per_project, stats=stats,
-        exclude_categories=excluded_categories)
+        exclude_categories=excluded_categories,
+        with_customers=bool(settings.get("search_with_customers")))
 
     if fresh is not None:
         before = len(pool)

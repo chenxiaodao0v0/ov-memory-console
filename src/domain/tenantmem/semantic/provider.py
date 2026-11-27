@@ -20,17 +20,37 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Protocol, Sequence
 
 
+# 公司网关（new-api）**强制要求**请求体带 model，缺了就返回
+#   400 "请求体缺少有效的 model 字段"
+# 本地 sidecar 不校验，所以这个问题在本地测不出来。
+# 默认值取公司端点的模型名；换部署时用 config 的 jev.model 覆盖。
+DEFAULT_MODEL = "laya-multilingual"
+
+
 class JevError(RuntimeError):
     """provider 调用失败。上层据此降级，不要当匹配结果处理。"""
 
 
 @dataclass(frozen=True)
 class ChoiceOutcome:
-    """一次 Choice 问句的结果。"""
+    """一次 Choice 问句的结果。
+
+    **`probability` 和 `confidence` 是两件事**（官方文档明确区分）：
+        probability = probabilities[选中项]，即「这条有多可能属于它」
+        confidence  = 由**概率分布的集中程度**算出，即「模型对自己的判断有多确定」
+
+    实测这两者对「判对/判错」的判别力差 5 倍：
+        判对组−判错组的均值差   probability +0.039，confidence +0.193
+        不该归的用例的最大值     probability 0.713（逼近阈值，危险），confidence 0.365（安全）
+
+    所以做「自动归集 vs 人工复核」的阈值，必须用 `confidence`。
+    用 probability 会让模型在犹豫时（分布平坦）仍给出高值，直接造成误归。
+    """
 
     choice: str
-    probability: float                                  # 选中项概率
+    probability: float                                  # probabilities[选中项]
     probabilities: tuple[tuple[str, float], ...] = ()    # 全部选项概率，降序
+    confidence: float = 0.0                             # 分布集中度（官方口径）
 
     def probability_of(self, label: str) -> float:
         for name, value in self.probabilities:
@@ -44,10 +64,14 @@ class Verdict:
     """一条记忆的归属结论。"""
 
     project_id: str = ""                                # 空串表示没有归属
-    probability: float = 0.0
+    probability: float = 0.0                            # probabilities[选中项]
+    confidence: float = 0.0                             # 分布集中度（分档依据）
     decision: str = "inbox"                             # auto / review / inbox
     probabilities: tuple[tuple[str, float], ...] = ()
     reason: str = ""
+    # 项目内的干系人（客户）。空串表示「产品级/通用」，不属于任何单一客户。
+    # 目前只有生成式大模型会给出；Jev 后端不产出这项。
+    stakeholder: str = ""
 
     @property
     def landed(self) -> bool:
@@ -67,16 +91,33 @@ class DecisionProvider(Protocol):
 
 
 def _parse_choice(answer: Mapping[str, Any]) -> ChoiceOutcome:
-    """按实测口径解析 Choice 答案。"""
+    """解析 Choice 答案，把「选中项概率」和「分布集中度」分开取。
+
+    字段来源（实测公司端点 laya-multilingual 同时返回三个）：
+        confidence        ← 官方定义：由 probabilities 的集中程度算出（主用这个）
+        answer_confidence ← = probabilities[choice]
+        x_jev_confidence  ← 介于两者之间，来源不明
+
+    若服务端不返回 confidence（只有 probability），就退回用 probability 当 confidence：
+    至少不会因为缺字段把结果全部判成低置信。
+    """
     probabilities = answer.get("probabilities") or {}
-    pairs = tuple(sorted(((str(k), float(v or 0)) for k, v in probabilities.items()),
-                         key=lambda kv: -kv[1]))
-    # 优先 answer_confidence；没有就用最大概率
+    pairs = tuple(sorted(((str(k), float(v if isinstance(v, (int, float)) else 0))
+                          for k, v in probabilities.items()), key=lambda kv: -kv[1]))
+    choice = str(answer.get("choice") or "")
+
     probability = answer.get("answer_confidence")
     if not isinstance(probability, (int, float)):
-        probability = pairs[0][1] if pairs else 0.0
-    return ChoiceOutcome(choice=str(answer.get("choice") or ""),
-                         probability=float(probability), probabilities=pairs)
+        probability = next((v for k, v in pairs if k == choice),
+                           pairs[0][1] if pairs else 0.0)
+
+    confidence = answer.get("confidence")
+    if not isinstance(confidence, (int, float)):
+        # 服务端没有这个字段时退回 probability，避免全被判成低置信
+        confidence = probability
+
+    return ChoiceOutcome(choice=choice, probability=float(probability),
+                         probabilities=pairs, confidence=float(confidence))
 
 
 class HttpJevProvider:
@@ -115,9 +156,8 @@ class HttpJevProvider:
             raise JevError(f"连不上 Jev：{type(exc).__name__} {exc}") from exc
 
     def _ask(self, state: Any, questions: dict[str, Any]) -> dict[str, Any]:
-        payload: dict[str, Any] = {"state": state, "questions": questions}
-        if self.model:
-            payload["model"] = self.model
+        payload: dict[str, Any] = {"state": state, "questions": questions,
+                                   "model": self.model or DEFAULT_MODEL}
         data = self._post(payload)
         answers = data.get("answers")
         if not isinstance(answers, dict) or not answers:
@@ -192,7 +232,10 @@ class StubProvider:
         probabilities = tuple(sorted(
             ((name, probability if name == label else (1 - probability) / max(len(criteria) - 1, 1))
              for name in criteria), key=lambda kv: -kv[1]))
-        return ChoiceOutcome(choice=label, probability=probability, probabilities=probabilities)
+        # 默认让 confidence 跟 probability 一致（模拟「服务端只返回选中项概率」的情形）；
+        # 要测「分布平坦」的场景，就把 ChoiceOutcome 直接传进 _choices 里。
+        return ChoiceOutcome(choice=label, probability=probability,
+                             probabilities=probabilities, confidence=probability)
 
     def ask_noul(self, state: Any, instructions: str) -> float:
         if self._fail:
@@ -213,6 +256,7 @@ def _key(state: Any) -> str:
 
 
 __all__ = [
-    "ChoiceOutcome", "DecisionProvider", "HttpJevProvider", "JevError",
+    "DEFAULT_MODEL", "ChoiceOutcome", "DecisionProvider",
+    "HttpJevProvider", "JevError",
     "StubProvider", "Verdict",
 ]

@@ -218,7 +218,9 @@ def _memories(client: OVClient, key: str, project_id: str) -> list[dict[str, Any
         out.append({"uri": uri, "title": title, "title_en": title_en,
                     "summary": str(meta.get("zh_summary") or "").strip(),
                     "owner": meta.get("owner", ""), "source": meta.get("source", ""),
-                    "collected_at": meta.get("collected_at", "")})
+                    "collected_at": meta.get("collected_at", ""),
+                    # 项目内干系人（客户），多值用「、」连接；空 = 产品级/通用
+                    "stakeholder": meta.get("tenant", "")})
     out.sort(key=lambda item: item.get("collected_at") or "", reverse=True)
     return out
 

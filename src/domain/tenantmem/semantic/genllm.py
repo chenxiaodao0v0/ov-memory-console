@@ -43,8 +43,13 @@ SYSTEM = """你是工程记忆归档助手。任务：判断一条工作记忆�
 
 规则：
 1. 只能从给定项目里选，或判 none（确实不属于任何一项时）
-2. confidence 取 0~1，反映你的把握
-3. 只输出 JSON，不要额外文字：{"project_id": "...", "confidence": 0.0, "reason": "不超过30字"}
+2. 选中项目后，判断这条记忆涉及该项目下的哪些**干系人（客户）**：
+   - 只能在所选项目的「干系人（客户）」列表里选，可以选多个
+   - 记忆属于产品级/通用工作、没有指向具体客户时，返回空数组 []
+   - 判 none 时也返回空数组
+3. confidence 取 0~1，反映你的把握
+4. 只输出 JSON，不要额外文字：
+   {"project_id": "...", "stakeholders": [], "confidence": 0.0, "reason": "不超过30字"}
 """
 
 
@@ -62,14 +67,33 @@ def available() -> tuple[bool, str]:
 
 
 def _cards_block(projects: Sequence[Any]) -> str:
+    """项目卡片 → 结构化提示词。
+
+    只用「名称 + 目标」也能判得不错；把**干系人（客户）/ 产品 / 周期**也写进来，
+    是为了让模型顺带判出「属于该项目下哪个干系人」，以及在客户重叠时能靠
+    "别的项目挂哪些客户" 做对比。
+    """
     lines = []
     for project in projects:
         pid = getattr(project, "project_id", "") or ""
-        name = (getattr(project, "name", "") or "").strip()
-        goal = (getattr(project, "goal", "") or "").strip()
         if not pid:
             continue
-        lines.append(f"- id: {pid}\n  名称：{name or pid}\n  目标：{goal or '（未填写）'}")
+        name = (getattr(project, "name", "") or "").strip()
+        goal = (getattr(project, "goal", "") or "").strip()
+        customers = tuple(getattr(project, "customers", ()) or ())
+        products = tuple(getattr(project, "products", ()) or ())
+        started = str(getattr(project, "started_at", "") or "").strip()
+        ended = str(getattr(project, "ended_at", "") or "").strip()
+
+        block = [f"- id: {pid}", f"  名称：{name or pid}",
+                 f"  目标：{goal or '（未填写）'}"]
+        if customers:
+            block.append(f"  干系人（客户）：{'、'.join(customers)}")
+        if products:
+            block.append(f"  产品：{'、'.join(products)}")
+        if started:
+            block.append(f"  周期：{started} ~ {ended or '进行中'}")
+        lines.append("\n".join(block))
     lines.append("- id: none\n  名称：不属于以上任何一项")
     return "\n".join(lines)
 
@@ -88,7 +112,7 @@ def _prompt(memory: Mapping[str, Any], projects: Sequence[Any]) -> str:
     return "\n\n".join(parts)
 
 
-def _parse(reply: str, valid_ids: set[str]) -> tuple[str, float, str] | None:
+def _parse(reply: str, valid_ids: set[str]) -> tuple[str, float, str, list[str]] | None:
     raw = (reply or "").strip()
     fenced = _FENCE.search(raw)
     if fenced:
@@ -108,7 +132,11 @@ def _parse(reply: str, valid_ids: set[str]) -> tuple[str, float, str] | None:
     except (TypeError, ValueError):
         confidence = 0.0
     reason = str(data.get("reason") or "").strip()[:60]
-    return pid, max(0.0, min(1.0, confidence)), reason
+    raw = data.get("stakeholders")
+    if isinstance(raw, str):
+        raw = [piece for piece in re.split(r"[,，、\s]+", raw) if piece]
+    stakeholders = [str(piece).strip()[:30] for piece in (raw or []) if str(piece).strip()]
+    return pid, max(0.0, min(1.0, confidence)), reason, stakeholders[:5]
 
 
 def judge(memory: Mapping[str, Any], projects: Sequence[Any], *,
@@ -134,19 +162,36 @@ def judge(memory: Mapping[str, Any], projects: Sequence[Any], *,
     if parsed is None:
         return Verdict(decision="inbox", reason="大模型返回无法解析")
 
-    project_id, confidence, reason = parsed
+    project_id, confidence, reason, raw_stakeholders = parsed
     if project_id == "none":
-        return Verdict(project_id="", probability=confidence, decision="inbox",
+        return Verdict(project_id="", probability=confidence, confidence=confidence,
+                       decision="inbox",
                        reason=reason or "大模型判定不属于任何项目")
 
     # 置信度饱和 → 默认一律待复核，不因分数高就自动归集
     decision = "review" if force_review else (
         "auto" if confidence >= auto else ("review" if confidence >= review else "inbox"))
     if decision == "inbox":
-        return Verdict(project_id="", probability=confidence, decision="inbox",
+        return Verdict(project_id="", probability=confidence, confidence=confidence,
+                       decision="inbox",
                        reason=reason or f"置信度 {confidence:.2f} 过低")
-    return Verdict(project_id=project_id, probability=confidence, decision=decision,
-                   reason=reason or "大模型判定命中项目")
+    # 干系人只认**所选项目的客户列表**：模型瞎填的、写「通用」的一律丢掉。
+    # 支持多值 —— 一条记忆同时涉及两个客户时两个都记。
+    chosen = next((p for p in usable if p.project_id == project_id), None)
+    allowed = tuple(getattr(chosen, "customers", ()) or ())
+    picked: list[str] = []
+    for raw in raw_stakeholders:
+        text = raw.strip()
+        if not text or text in ("通用", "产品级", "无", "none"):
+            continue
+        hit = next((c for c in allowed if c == text), "")
+        if not hit:
+            hit = next((c for c in allowed if c and (c in text or text in c)), "")
+        if hit and hit not in picked:
+            picked.append(hit)
+    return Verdict(project_id=project_id, probability=confidence, confidence=confidence,
+                   decision=decision, reason=reason or "大模型判定命中项目",
+                   stakeholder="、".join(picked))
 
 
 __all__ = ["BODY_LIMIT", "LLM_CONCURRENCY", "SYSTEM", "available", "judge"]

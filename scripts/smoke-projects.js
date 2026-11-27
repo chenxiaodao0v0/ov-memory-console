@@ -288,7 +288,8 @@ const TEST_BODY = `
                           force_review: true, auto_threshold: 0.9, review_threshold: 0.7 };
     const llmBar = jevStatusBar();
     ok("大模型状态条显示可用", llmBar.includes("大模型判定可用"));
-    ok("大模型状态条标注待复核", llmBar.includes("一律待复核"));
+    ok("大模型状态条标注待复核", llmBar.includes("待复核"));
+    ok("大模型状态条不暴露自动/复核阈值", !llmBar.includes("自动 ≥"));
     // 切回 jev 时文案要跟着变
     PROJECT_STATE.jev = { ok: true, backend: "jev", model: "laya", device: "cpu",
                           auto_threshold: 0.9, review_threshold: 0.7 };
@@ -299,6 +300,37 @@ const TEST_BODY = `
     const delCall = __calls.find((c) => c[0] === "api" && String(c[1]).includes("/delete"));
     ok("删除带 confirm 字段", delCall && delCall[2].confirm === "anta-peilian-01");
 
+
+    // 项目记忆表的干系人列与筛选
+    const detailWithStake = projectDetailHtml({
+        project_id: "aitr", name: "AI陪练", goal: "g", customers: ["乐高"],
+        products: [], members: [], admin: "alice", started_at: "2026-11-01",
+        ended_at: "", acl: {}, uri: "viking://resources/projects/aitr",
+        memories: [
+            { title: "喜茶的支付回调", owner: "u1", collected_at: "2026-11-26T10:00:00Z",
+              stakeholder: "喜茶" },
+            { title: "产品级方案", owner: "u2", collected_at: "2026-11-25T10:00:00Z",
+              stakeholder: "" },
+        ] });
+    ok("记忆表有意干系人列", detailWithStake.includes("<th>干系人</th>"));
+    ok("干系人列显示客户名", detailWithStake.includes("喜茶"));
+    ok("通用记忆显示通用", detailWithStake.includes("通用"));
+    ok("干系人筛选胶囊存在", detailWithStake.includes("data-stakeholder-filter"));
+    ok("筛选胶囊带全部与计数", detailWithStake.includes("全部 2"));
+    PROJECT_STATE.stakeholderFilter = "喜茶";
+    const filtered = projectDetailHtml({
+        project_id: "aitr", name: "AI陪练", goal: "g", customers: ["乐高"],
+        products: [], members: [], admin: "alice", started_at: "2026-11-01",
+        ended_at: "", acl: {}, uri: "viking://resources/projects/aitr",
+        memories: [
+            { title: "喜茶的支付回调", owner: "u1", collected_at: "2026-11-26T10:00:00Z",
+              stakeholder: "喜茶" },
+            { title: "产品级方案", owner: "u2", collected_at: "2026-11-25T10:00:00Z",
+              stakeholder: "" },
+        ] });
+    ok("按干系人筛选生效", filtered.includes("喜茶的支付回调")
+        && !filtered.includes("产品级方案"));
+    PROJECT_STATE.stakeholderFilter = "";
 
     // 关键回归：判定跑完后按钮必须绑上事件
     // （线上现象：判定完点了「全部归入」没反应 —— 收尾时 running 还是 true，

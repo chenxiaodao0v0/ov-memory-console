@@ -22,6 +22,8 @@ let PROJECT_STATE = {
     detail: null,
     // 表单内的暂存态：成员 user->level、管理员、客户标签（多选）
     formMembers: null, formAdmin: "", formCustomers: [],
+    // 项目记忆表的干系人筛选："" = 全部，__generic__ = 通用，其余为客户名
+    stakeholderFilter: "",
 };
 
 async function renderProjectsPage() {
@@ -183,12 +185,14 @@ function jevStatusBar() {
     const label = isLlm ? "大模型判定" : "语义判定";
     if (info.ok) {
         const where = isLlm
-            ? (info.force_review ? "· 结果一律待复核" : "")
+            ? (info.force_review ? "· 大模型自评置信度不可靠，结果一律标待复核" : "")
             : `on ${esc(info.device || "cpu")}`;
+        const thresholds = isLlm ? "判定后需人工确认" :
+            `自动 ≥${info.auto_threshold}，复核 ≥${info.review_threshold}`;
         return `<div class="jev-bar ok">
             <span class="jev-dot"></span>
             ${label}可用 · ${esc(info.model || "")} ${where}
-            <span class="hint">自动 ≥${info.auto_threshold}，复核 ≥${info.review_threshold}</span>
+            <span class="hint">${thresholds}</span>
         </div>`;
     }
     return `<div class="jev-bar err">
@@ -202,6 +206,8 @@ function jevStatusBar() {
 function selectProject(id) {
     // 注意：这里**不取消**正在跑的判定 —— 只是切面板看看。
     // 判定在后台继续，回到这个项目还能看到结果/进度。
+    // 干系人筛选跟着项目走，换项目就重置（否则会看到「空列表」以为没记忆）
+    if (PROJECT_STATE.open !== id) PROJECT_STATE.stakeholderFilter = "";
     PROJECT_STATE.open = PROJECT_STATE.open === id ? null : id;
     PROJECT_STATE.scrollToDetail = Boolean(PROJECT_STATE.open);
     PROJECT_STATE.detail = null;
@@ -254,6 +260,12 @@ function renderDetailPanel(scroll) {
         <div id="judgeResultHost"></div>
     </div>`;
     el("closeProjDetail").onclick = () => selectProject(id);
+    document.querySelectorAll("[data-stakeholder-filter]").forEach((btn) => {
+        btn.onclick = () => {
+            PROJECT_STATE.stakeholderFilter = btn.dataset.stakeholderFilter || "";
+            renderDetailPanel(false);
+        };
+    });
     el("editProjBtn").onclick = () => openProjectForm(id);
     el("finishProjBtn").onclick = () => toggleProjectStatus(id);
     el("deleteProjBtn").onclick = () => deleteProject(id);
@@ -334,8 +346,30 @@ function projectDetailHtml(project) {
            ${(acl.effective || []).map((e) => `<span class="proj-member">${esc(String(e.principal || "").replace("user:", ""))}<i>${esc(e.level)}</i></span>`).join("")}`;
 
     const memories = project.memories || [];
-    const memoryRows = memories.slice(0, 100).map((item) => `<tr>
+    // 干系人筛选：通用 = 文件头 tenant 为空；其余按客户名（多值用「、」连接，拆开都算）
+    const GENERIC = "__generic__";
+    const filter = PROJECT_STATE.stakeholderFilter;
+    const names = new Set();
+    memories.forEach((item) => {
+        (item.stakeholder || "").split("、").forEach((name) => {
+            if (name) names.add(name);
+        });
+    });
+    const hasGeneric = memories.some((item) => !item.stakeholder);
+    const matched = memories.filter((item) => {
+        if (!filter) return true;
+        const list = (item.stakeholder || "").split("、").filter(Boolean);
+        if (filter === GENERIC) return list.length === 0;
+        return list.includes(filter);
+    });
+    const chips = [["", `全部 ${memories.length}`]]
+        .concat(hasGeneric ? [[GENERIC, "通用"]] : [])
+        .concat([...names].sort().map((name) => [name, name]))
+        .map(([key, label]) => `<button class="proj-filter${filter === key ? " is-active" : ""}"
+            data-stakeholder-filter="${esc(key)}">${esc(label)}</button>`).join("");
+    const memoryRows = matched.slice(0, 100).map((item) => `<tr>
         <td class="mem-title">${esc(item.title)}${item.title_en ? `<div class="mem-title-en">${esc(item.title_en)}</div>` : ""}</td>
+        <td>${esc((item.stakeholder || "").trim() || "通用")}</td>
         <td>${esc(item.owner || "—")}</td>
         <td>${esc(fmtTime(item.collected_at))}</td>
     </tr>`).join("");
@@ -369,11 +403,12 @@ function projectDetailHtml(project) {
         </div>
         <div class="proj-section">
             <div class="proj-label">关联记忆（${memories.length}）</div>
-            ${memories.length ? `<table class="mem-table">
-                <thead><tr><th>标题</th><th>来源</th><th>归集时间</th></tr></thead>
+            ${memories.length ? `<div class="proj-filters">${chips}</div>
+            <table class="mem-table">
+                <thead><tr><th>标题</th><th>干系人</th><th>来源</th><th>归集时间</th></tr></thead>
                 <tbody>${memoryRows}</tbody></table>`
-                : '<div class="empty">还没有归集记忆。Jev 判定接入后会自动归入；在此之前可用规则引擎按关键词归集。</div>'}
-            ${memories.length > 100 ? '<div class="hint">只显示前 100 条</div>' : ""}
+                : '<div class="empty">还没有归集记忆。点上方「判定全部项目」把候选记忆归入本项目。</div>'}
+            ${matched.length > 100 ? '<div class="hint">只显示前 100 条</div>' : ""}
         </div>
         <div class="proj-section">
             <div class="proj-label">目录</div>
