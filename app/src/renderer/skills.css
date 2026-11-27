@@ -333,3 +333,83 @@
     color: var(--text-2);
     white-space: nowrap;
 }
+
+/* ---------- TeamAI 未接入时的引导卡片 ---------- */
+
+.teamai-guide {
+    border: 1px solid #f0d9b5;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #fffdf8 0%, #fff9ef 100%);
+    padding: 18px 20px;
+}
+
+.teamai-guide-head {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    margin-bottom: 16px;
+}
+.teamai-guide-icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: #e8a33d;
+    color: #fff;
+    font-weight: 700;
+    font-size: 15px;
+}
+.teamai-guide-title {
+    font-size: var(--fs-md, 13px);
+    font-weight: 600;
+    color: var(--text-1);
+    margin-bottom: 3px;
+}
+.teamai-guide-sub {
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    line-height: 1.6;
+}
+
+.teamai-guide-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 16px;
+}
+.guide-step-title {
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    margin-bottom: 4px;
+}
+.guide-step-body {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.guide-step-body code {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 10px;
+    border: 1px solid var(--border-1);
+    border-radius: 7px;
+    background: var(--bg-1);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-1);
+    white-space: pre-wrap;
+    word-break: break-all;
+    user-select: text;
+}
+.guide-step-body .btn { flex: 0 0 auto; }
+
+.teamai-guide-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.teamai-guide-actions .btn:disabled { opacity: 0.6; cursor: wait; }

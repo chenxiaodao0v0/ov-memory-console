@@ -16,7 +16,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 
-const TEAMAI_HOME = path.join(os.homedir(), ".teamai");
+const TEAMAI_HOME = process.env.OV_TEAMAI_HOME || path.join(os.homedir(), ".teamai");
 const CONFIG_FILE = path.join(TEAMAI_HOME, "config.yaml");
 const CLI_CMD = path.join(TEAMAI_HOME, "bin", "teamai.cmd");
 
@@ -338,6 +338,140 @@ async function applyToClients() {
  * 注册 IPC。放在这里而不是 main.js：main.js 已经接近行数上限，
  * 而且这些 handler 只跟 teamai 有关，内聚在本模块更合理。
  */
+/* ---------- 安装状态检测与引导安装 ---------- */
+
+const GITLAB_URL = "https://git.exexm.com";
+const TEAM_REPO = "https://git.exexm.com/org-develop/team-ai";
+
+/** 全局 teamai 命令是否存在（Windows 上可能在 PATH 而不是 ~/.teamai/bin） */
+function findGlobalCli() {
+    const candidates = [
+        path.join(os.homedir(), "AppData", "Roaming", "npm", "teamai.cmd"),
+        path.join(TEAMAI_HOME, "bin", "teamai.cmd"),
+        path.join(os.homedir(), ".teamai", "bin", "teamai.cmd"),
+    ];
+    for (const p of candidates) if (fs.existsSync(p)) return p;
+    try {
+        const { execFileSync } = require("node:child_process");
+        const found = execFileSync(process.platform === "win32" ? "where" : "which", ["teamai"],
+            { encoding: "utf8", timeout: 5000, windowsHide: true }).trim().split(/\r?\n/)[0];
+        return found || "";
+    } catch (error) {
+        return "";
+    }
+}
+
+/**
+ * 安装状态：
+ *   not-installed  = 没有 teamai 命令
+ *   not-initialized = 有命令但没有团队仓库（没跑过 init）
+ *   ready          = 都齐了，技能页可以正常显示
+ */
+function installState() {
+    const hasCli = Boolean(findGlobalCli()) || fs.existsSync(CLI_CMD);
+    const repo = repoPath();
+    const skillsDir = path.join(repo, "skills");
+    const hasConfig = fs.existsSync(CONFIG_FILE);
+    const hasSkills = fs.existsSync(skillsDir);
+    let state = "ready";
+    if (!hasCli) state = "not-installed";
+    else if (!hasConfig || !hasSkills) state = "not-initialized";
+    return {
+        ok: true,
+        state,
+        teamaiHome: TEAMAI_HOME,
+        cliPath: CLI_CMD,
+        repoPath: repo,
+        steps: installSteps(),
+    };
+}
+
+/** 按平台给出可直接复制的安装命令（bash 的 export 在 Windows 上要转 $env:） */
+function installSteps() {
+    const envLine = process.platform === "win32"
+        ? `$env:GITLAB_URL = "${GITLAB_URL}"`
+        : `export GITLAB_URL=${GITLAB_URL}`;
+    const initCmd = `teamai init ${TEAM_REPO} --provider git --scope user --agent dsh --agent axon`;
+    return [
+        { title: "1. 安装 CLI", cmd: "npm install -g teamai-cli@latest" },
+        { title: "2. 指向公司 GitLab", cmd: envLine },
+        { title: "3. 初始化（整机范围）", cmd: initCmd },
+    ];
+}
+
+/**
+ * 一键安装：分步跑三条命令。
+ *
+ * 不能用 runCli：它的参数过滤会把 URL 里的 : / 抹掉，而且安装时 teamai 还不存在。
+ * 这里直接 execFile + shell:false，参数作为数组传递，天然没有 shell 注入风险。
+ */
+function runInstall() {
+    return new Promise((resolve) => {
+        const steps = installSteps();
+        const isWin = process.platform === "win32";
+        const npmCmd = isWin ? "npm.cmd" : "npm";
+        const results = [];
+
+        function runOne(index) {
+            if (index >= steps.length) {
+                resolve({ ok: true, results, state: installState().state });
+                return;
+            }
+            const step = steps[index];
+            let command, args, env;
+
+            if (index === 0) {
+                command = npmCmd;
+                args = ["install", "-g", "teamai-cli@latest"];
+                env = { ...process.env };
+            } else if (index === 1) {
+                // 只是设置环境变量，对当前进程无效（子进程独立），但保留步骤记录；
+                // 真正的 GITLAB_URL 在步骤 3 的 env 里传。
+                results.push({ title: step.title, ok: true, output: "将在下一步注入", cmd: step.cmd });
+                runOne(index + 1);
+                return;
+            } else {
+                const cli = findGlobalCli();
+                if (!cli) {
+                    results.push({ title: step.title, ok: false, error: "CLI 安装后仍找不到 teamai 命令，请重启 App 再试", cmd: step.cmd });
+                    resolve({ ok: false, results, error: "CLI 安装后仍找不到 teamai 命令" });
+                    return;
+                }
+                const initArgs = ["init", TEAM_REPO, "--provider", "git", "--scope", "user",
+                                  "--agent", "dsh", "--agent", "axon"];
+                // 解析 .cmd 里的 node+script（避开 execFile 跑 .cmd 的 shell 问题）
+                const cmdText = readSafe(cli);
+                const hit = /^\s*"([^"]+)"\s+"([^"]+)"\s*%\*/m.exec(cmdText);
+                if (hit && fs.existsSync(hit[1]) && fs.existsSync(hit[2])) {
+                    command = hit[1];
+                    args = [hit[2], ...initArgs];
+                } else if (isWin) {
+                    command = process.env.ComSpec || "cmd.exe";
+                    args = ["/c", `"${cli}"`, ...initArgs];
+                } else {
+                    command = cli;
+                    args = initArgs;
+                }
+                env = { ...process.env, GITLAB_URL };
+            }
+
+            const { execFile } = require("node:child_process");
+            const options = { cwd: os.homedir(), env, timeout: 300000, windowsHide: true,
+                              shell: false, maxBuffer: 4 * 1024 * 1024 };
+            execFile(command, args, options, (error, stdout, stderr) => {
+                const output = `${stdout || ""}${stderr || ""}`.trim().slice(-1200);
+                results.push({ title: step.title, ok: !error, output: error ? undefined : output,
+                               error: error ? (output || error.message) : undefined, cmd: step.cmd });
+                if (error) {
+                    resolve({ ok: false, results, error: `${step.title} 失败：${output || error.message}` });
+                    return;
+                }
+                runOne(index + 1);
+            });
+        }
+        runOne(0);
+    });
+}
 function registerIpc(ipcMain) {
     ipcMain.handle("ov:skills:list", () => listSkills());
     ipcMain.handle("ov:skills:read", (_event, payload) =>
@@ -348,8 +482,10 @@ function registerIpc(ipcMain) {
         return setSkillEnabled(name, enabled);
     });
     ipcMain.handle("ov:skills:apply", () => applyToClients());
+    ipcMain.handle("ov:skills:installState", () => installState());
+    ipcMain.handle("ov:skills:install", () => runInstall());
 }
 
 module.exports = {
-    listSkills, readSkill, setSkillEnabled, applyToClients, runCli, registerIpc,
+    listSkills, readSkill, setSkillEnabled, applyToClients, runCli, registerIpc, installState, runInstall,
 };

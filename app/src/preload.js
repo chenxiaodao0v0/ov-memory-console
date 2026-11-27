@@ -61,4 +61,7 @@ contextBridge.exposeInMainWorld("ovAgent", {
     readSkill: (name) => ipcRenderer.invoke("ov:skills:read", { name }),
     setSkillEnabled: (payload) => ipcRenderer.invoke("ov:skills:setEnabled", payload),
     applySkills: () => ipcRenderer.invoke("ov:skills:apply"),
+    // TeamAI 安装状态检测与引导安装
+    teamaiInstallState: () => ipcRenderer.invoke("ov:skills:installState"),
+    teamaiInstall: () => ipcRenderer.invoke("ov:skills:install"),
 });

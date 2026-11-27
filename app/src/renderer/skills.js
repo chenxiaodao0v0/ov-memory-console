@@ -103,6 +103,77 @@
         }
     }
 
+    /**
+     * TeamAI 未接入时的引导卡片。
+     * 不再只丢一句"读不到团队技能目录：<路径>"——同事看不懂，也不知道怎么办。
+     */
+    function renderInstallGuide(state) {
+        const box = $("skillList");
+        if (!box) return;
+        const steps = (state.steps || []).map((s) => `
+            <div class="guide-step">
+                <div class="guide-step-title">${esc(s.title)}</div>
+                <div class="guide-step-body">
+                    <code>${esc(s.cmd)}</code>
+                    <button class="btn btn-sm guide-copy" data-cmd="${esc(s.cmd)}">复制</button>
+                </div>
+            </div>`).join("");
+        const notInstalled = state.state === "not-installed";
+        box.innerHTML = `
+            <div class="teamai-guide">
+                <div class="teamai-guide-head">
+                    <span class="teamai-guide-icon">!</span>
+                    <div>
+                        <div class="teamai-guide-title">这台电脑还没接入 TeamAI</div>
+                        <div class="teamai-guide-sub">${notInstalled
+                            ? "技能由 TeamAI 统一分发，没有它技能页无法使用。按下面三步接入即可。"
+                            : "TeamAI 命令在，但团队仓库还没初始化。执行第 3 步即可。"}</div>
+                    </div>
+                </div>
+                <div class="teamai-guide-steps">${steps}</div>
+                <div class="teamai-guide-actions">
+                    <button class="btn btn-primary" id="teamaiInstallBtn">一键安装</button>
+                    <span class="hint" id="teamaiInstallHint">安装会执行上面的命令，可能需要几分钟；请确保已连公司内网。</span>
+                </div>
+            </div>`;
+
+        box.querySelectorAll("[data-cmd]").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+                const cmd = btn.dataset.cmd || "";
+                try {
+                    await navigator.clipboard.writeText(cmd);
+                    btn.textContent = "已复制";
+                    setTimeout(() => { btn.textContent = "复制"; }, 1500);
+                } catch (error) {
+                    btn.textContent = "复制失败";
+                }
+            });
+        });
+        const installBtn = $("teamaiInstallBtn");
+        if (installBtn) installBtn.addEventListener("click", runInstall);
+    }
+
+    /** 一键安装：调主进程跑三条命令，逐条反馈结果 */
+    async function runInstall() {
+        const btn = $("teamaiInstallBtn");
+        const hint = $("teamaiInstallHint");
+        if (!btn || btn.disabled) return;
+        btn.disabled = true;
+        btn.textContent = "安装中…";
+        try {
+            const result = await window.ovAgent.teamaiInstall();
+            if (hint) {
+                hint.textContent = result.ok
+                    ? "安装完成，正在刷新技能列表…"
+                    : `安装失败：${result.error || "未知原因"}`;
+            }
+            if (result.ok) await load();
+        } catch (error) {
+            if (hint) hint.textContent = `安装失败：${error.message}`;
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = "一键安装"; }
+        }
+    }
     async function load() {
         const box = $("skillList");
         // 首次进入才显示「加载中」；刷新时保留旧列表（否则每次切换开关都会闪白）
@@ -113,6 +184,17 @@
                 box.classList.add("is-loading");
             }
         }
+        // 先检测 TeamAI 是否接入；没接入就显示引导卡片，不去读技能目录
+        try {
+            const install = await window.ovAgent.teamaiInstallState();
+            if (install && install.state && install.state !== "ready") {
+                if (box) box.classList.remove("is-loading");
+                renderInstallGuide(install);
+                if ($("skillSummary")) $("skillSummary").innerHTML = "";
+                return;
+            }
+        } catch (error) { /* 检测接口不可用时继续走老逻辑 */ }
+
         try {
             cached = await window.ovAgent.listSkills();
         } catch (error) {
