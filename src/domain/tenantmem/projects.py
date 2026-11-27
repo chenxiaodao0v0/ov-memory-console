@@ -35,6 +35,9 @@ PROJECTS_ROOT = "viking://resources/projects"
 PRODUCTS_ROOT = "viking://resources/products"
 INBOX_NAME = "_inbox"
 PROJECT_FILE = "_project.md"
+# 里程碑段：由提炼任务填充，编辑项目时**必须原样保留**（build_card 整篇重建）
+MILESTONE_HEADING = "## 关键里程碑"
+MILESTONE_PLACEHOLDER = "（由提炼任务填充）"
 MEMORY_SUBDIR = "memory"
 CARDS_SUBDIR = "cards"
 
@@ -68,6 +71,9 @@ class Project:
     products: tuple[str, ...] = ()
     members: tuple[tuple[str, str], ...] = ()   # (user, level)
     admin: str = ""
+    # 里程碑提炼的水位：界面上判断「距上次提炼新增了多少条记忆」
+    milestones_updated_at: str = ""
+    milestones_source_count: int = 0
 
     def acl_entries(self) -> list[dict[str, str]]:
         """成员表转 ACL 条目；管理员兜底 manage，防成员全离职后目录锁死。"""
@@ -87,6 +93,8 @@ class Project:
             "customers": list(self.customers), "products": list(self.products),
             "members": [{"user": u, "level": lv} for u, lv in self.members],
             "admin": self.admin,
+            "milestones_updated_at": self.milestones_updated_at,
+            "milestones_source_count": self.milestones_source_count,
         }
 
 
@@ -187,7 +195,29 @@ def compile_project(record: dict[str, Any]) -> Project:
     )
 
 
-def build_card(project: Project) -> str:
+def extract_section(card: str, heading: str = MILESTONE_HEADING) -> str:
+    """从项目卡里取出某一段（含标题行），取不到返回空串。
+
+    用于「编辑项目时保留里程碑」——build_card 是整篇重建，不先捞出来就丢了。
+    """
+    text = card or ""
+    index = text.find(heading)
+    if index < 0:
+        return ""
+    # 兼容旧格式：元数据注释曾放在标题上一行，取段时一并带上，
+    # 否则重建会丢掉它 → 内容永远"不一致" → 反复重写撞 409
+    line_start = text.rfind("\n", 0, index) + 1
+    previous = text.rfind("\n", 0, max(line_start - 1, 0)) + 1
+    before = text[previous:line_start].strip()
+    if before.startswith("<!-- milestones"):
+        index = previous
+    tail = text[index + len(heading):]
+    stop = tail.find("\n## ")
+    body = tail if stop < 0 else tail[:stop]
+    return (heading + body).rstrip() + "\n"
+
+
+def build_card(project: Project, milestones: str = "") -> str:
     """生成 _project.md。
 
     frontmatter 是机器读的（登录取证、Jev 判据来源），
@@ -205,6 +235,8 @@ def build_card(project: Project) -> str:
         f"products: {', '.join(project.products)}",
         f"members: {', '.join(f'{u}:{lv}' for u, lv in project.members)}",
         f"admin: {project.admin}",
+        f"milestones_updated_at: {project.milestones_updated_at}",
+        f"milestones_source_count: {project.milestones_source_count}",
         "---",
         "",
         f"# {project.name}",
@@ -212,8 +244,8 @@ def build_card(project: Project) -> str:
         "## 目标",
         project.goal or "（未填）",
         "",
-        "## 关键里程碑",
-        "（由提炼任务填充）",
+        # 里程碑段：传进来就原样写回，没传就留占位
+        (milestones.rstrip() if milestones.strip() else MILESTONE_HEADING + "\n" + MILESTONE_PLACEHOLDER),
         "",
     ]
     return "\n".join(lines)
@@ -263,6 +295,8 @@ def card_to_project(record: dict[str, Any]) -> Project:
         products=tuple(split("products")),
         members=tuple(members),
         admin=str(record.get("admin") or "").strip(),
+        milestones_updated_at=str(record.get("milestones_updated_at") or "").strip(),
+        milestones_source_count=int(str(record.get("milestones_source_count") or "0").strip() or 0),
     )
 
 
@@ -315,12 +349,22 @@ def _write_card_if_changed(client: OVClient, key: str, project: Project) -> None
     也省掉一次无意义的索引重建。
     """
     uri = project_uri(project.project_id, PROJECT_FILE)
-    card = build_card(project)
+    existing = ""
     try:
-        if client.read_uri(key, uri) == card:
-            return
+        existing = client.read_uri(key, uri)
     except OVError:
-        pass                                    # 读不到说明还没写过，照写
+        existing = ""                           # 读不到说明还没写过，照写
+    # 里程碑的元数据也是提炼产物，编辑表单里没有这两项 —— 传空就沿用卡里已有的，
+    # 否则「点完提炼再改项目名」会把 updated_at 抹掉，界面上的「新增 N 条」提示就废了
+    if existing and not project.milestones_updated_at:
+        record = parse_card(existing)
+        project.milestones_updated_at = str(record.get("milestones_updated_at") or "").strip()
+        project.milestones_source_count = int(
+            str(record.get("milestones_source_count") or "0").strip() or 0)
+    # 里程碑是提炼产物，不归编辑表单管 —— 重建卡片时必须原样带回去
+    card = build_card(project, extract_section(existing))
+    if existing == card:
+        return
     _write_with_retry(client, key, uri, card)
 
 
@@ -514,3 +558,9 @@ def _days_since(stamp: str) -> int:
         return max(0, (datetime.now(timezone.utc) - moment).days)
     except (ValueError, OSError):
         return 0
+
+def write_card(client: OVClient, key: str, project: Project,
+               milestones: str = "") -> None:
+    """写项目卡（可带里程碑段）。"""
+    uri = project_uri(project.project_id, PROJECT_FILE)
+    _write_with_retry(client, key, uri, build_card(project, milestones))

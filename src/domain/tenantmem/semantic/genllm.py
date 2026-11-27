@@ -195,3 +195,112 @@ def judge(memory: Mapping[str, Any], projects: Sequence[Any], *,
 
 
 __all__ = ["BODY_LIMIT", "LLM_CONCURRENCY", "SYSTEM", "available", "judge"]
+
+MILESTONE_SYSTEM = """你是项目复盘助手。任务：从项目记忆时间线里提炼「关键里程碑」。
+
+里程碑是：决策、结论、交付节点、口径确定、方案定稿、故障定界。
+不是：做了某件活、开了个会、普通进展、写了一份文档、敲定了某个细节。
+
+硬性要求：
+1. 每条必须有日期，取该里程碑相关记忆里最早的事件日期，格式 YYYY-MM-DD
+2. 每条必须给出 evidence：时间线清单里的编号数组（1~3 个），编号必须真实存在
+3. 条目数量由内容决定，**不设上限**；宁可少而准，不要凑数
+4. title 不超过 20 字（是「里程碑名」，不是事情全称）；summary 不超过 60 字（一句话结论）
+5. 材料不足以支撑任何里程碑时，输出 []
+6. 只输出 JSON 数组，不要任何额外文字：
+   [{"date":"2026-11-24","title":"方案定稿","summary":"一句话结论","evidence":[3,7]}]
+"""
+
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _milestone_reply(reply: str) -> list[dict[str, Any]] | None:
+    """从模型回复里抠出 JSON 数组（容忍 ```json 围栏与前后废话）。"""
+    raw = (reply or "").strip()
+    raw = re.sub(r"^```\w*\s*", "", raw)
+    raw = re.sub(r"\s*```$", "", raw)
+    start, end = raw.find("["), raw.rfind("]")
+    if start < 0 or end <= start:
+        return None
+    try:
+        data = json.loads(raw[start:end + 1])
+    except (ValueError, TypeError):
+        return None
+    return data if isinstance(data, list) else None
+
+
+def extract_milestones(project: Mapping[str, Any],
+                       timeline: Sequence[Mapping[str, Any]],
+                       settings: Mapping[str, Any] | None = None
+                       ) -> tuple[list[dict[str, Any]], int, str]:
+    """时间线 → 里程碑。返回 (milestones, dropped, error)。
+
+    模型只负责挑和概括；**编号校验在代码里做** —— evidence 指向不存在的编号
+    说明模型在编，整条丢弃。这是唯一防得住幻觉的手段。
+    """
+    if not timeline:
+        return [], 0, "项目里还没有记忆，无法提炼"
+    model_settings = settings if settings is not None else vlm_settings()
+    lines = []
+    for item in timeline:
+        lines.append(
+            f"{item['index']}. {item['date'] or '日期未知'} "
+            f"[{item.get('category') or '未分类'}] {item.get('title') or ''}"
+            + (f"：{item['summary']}" if item.get("summary") else ""))
+    prompt = "\n".join([
+        "【项目】" + str(project.get("name") or project.get("project_id") or ""),
+        "【目标】" + (str(project.get("goal") or "") or "（未填写）"),
+        "【干系人】" + ("、".join(project.get("customers") or ()) or "（未配置）"),
+        "【时间线】",
+        *lines,
+    ])
+    try:
+        with _LLM_GATE:
+            reply = _chat([{"role": "system", "content": MILESTONE_SYSTEM},
+                           {"role": "user", "content": prompt}],
+                          model_settings, timeout=180)
+    except Exception as exc:                                 # noqa: BLE001
+        return [], 0, f"大模型调用失败：{type(exc).__name__}"
+
+    data = _milestone_reply(reply)
+    if data is None:
+        return [], 0, "大模型返回无法解析为 JSON 数组"
+
+    by_index = {int(item["index"]): item for item in timeline}
+    milestones: list[dict[str, Any]] = []
+    dropped = 0
+    seen: set[tuple[str, str]] = set()
+    for row in data:
+        if not isinstance(row, dict):
+            dropped += 1
+            continue
+        date = str(row.get("date") or "").strip()
+        title = str(row.get("title") or "").strip()[:40]
+        summary = str(row.get("summary") or "").strip()[:200]
+        evidence = row.get("evidence")
+        indices: list[int] = []
+        for piece in (evidence if isinstance(evidence, list) else []):
+            try:
+                value = int(piece)
+            except (TypeError, ValueError):
+                continue
+            if value in by_index and value not in indices:
+                indices.append(value)
+        # 没日期 / 没标题 / 证据编号全对不上 → 丢弃（模型在编）
+        if not _ISO_DATE.match(date) or not title or not indices:
+            dropped += 1
+            continue
+        key = (date, title)
+        if key in seen:
+            dropped += 1
+            continue
+        seen.add(key)
+        milestones.append({
+            "date": date, "title": title, "summary": summary,
+            "evidence": indices,
+            "evidence_files": [str(by_index[i].get("file") or "") for i in indices],
+        })
+    for item in milestones:
+        item["summary"] = item["summary"][:120]
+    milestones.sort(key=lambda item: (item["date"], item["title"]))
+    return milestones, dropped, ""

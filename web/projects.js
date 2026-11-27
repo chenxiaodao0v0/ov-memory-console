@@ -248,6 +248,13 @@ function renderDetailPanel(scroll) {
         return;
     }
     const meta = PROJ_STATUS_META[project.status] || PROJ_STATUS_META.active;
+    // 「距上次提炼新增了几条记忆」——只在详情已加载时才算得出来
+    const detail = PROJECT_STATE.detail && PROJECT_STATE.detail.project_id === id
+        ? PROJECT_STATE.detail : null;
+    const freshCount = detail
+        ? (detail.memories || []).filter((item) => (item.collected_at || "")
+            > (project.milestones_updated_at || "")).length
+        : 0;
     panel.hidden = false;
     panel.innerHTML = `<div class="panel">
         <div class="panel-head">
@@ -258,6 +265,8 @@ function renderDetailPanel(scroll) {
             <button class="btn btn-sm" id="closeProjDetail">收起</button>
             <button class="btn btn-sm" id="finishProjBtn">${project.status === "done" ? "重新打开" : "结项"}</button>
             <button class="btn btn-sm" id="deleteProjBtn">删除</button>
+            <button class="btn btn-sm" id="milestoneBtn">提炼里程碑${freshCount
+                ? '<i class="dot"></i>' : ""}</button>
             <button class="btn btn-sm" id="backfillStakeholderBtn">回填干系人</button>
             <button class="btn btn-sm btn-primary" id="editProjBtn">编辑</button>
         </div>
@@ -266,6 +275,7 @@ function renderDetailPanel(scroll) {
     </div>`;
     el("closeProjDetail").onclick = () => selectProject(id);
     el("backfillStakeholderBtn").onclick = () => backfillStakeholders(id);
+    el("milestoneBtn").onclick = () => refineMilestones(id);
     el("editProjBtn").onclick = () => openProjectForm(id);
     el("finishProjBtn").onclick = () => toggleProjectStatus(id);
     el("deleteProjBtn").onclick = () => deleteProject(id);
@@ -339,6 +349,44 @@ function bindStakeholderChips() {
     });
 }
 
+/** 提炼关键里程碑：一次模型调用，整段覆盖写回 _project.md */
+async function refineMilestones(id) {
+    const button = el("milestoneBtn");
+    if (button) {
+        button.disabled = true;
+        button.textContent = "提炼中…";
+    }
+    setStatus("正在提炼里程碑（单次模型调用，约 10~20 秒）…");
+    try {
+        const res = await api("/api/projects/milestones", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id }),
+        });
+        if (res.error) {
+            setStatus(`提炼失败：${res.error}`, "err");
+            return;
+        }
+        const count = (res.milestones || []).length;
+        const dropped = res.dropped || 0;
+        setStatus(`提炼完成：${count} 条里程碑`
+            + `（源 ${res.source_count} 条记忆${dropped ? `，丢弃 ${dropped} 条证据无效` : ""}）`,
+            count ? "ok" : "warn");
+        await loadProjectDetail(id);
+        // 按钮在面板头部，loadProjectDetail 只刷新正文 —— 重渲染整个面板才能
+        // 把按钮文字从「提炼中…」恢复、并按新的 updated_at 更新「有新增」小圆点
+        renderDetailPanel(false);
+    } catch (error) {
+        setStatus(`提炼失败：${error.message}`, "err");
+    } finally {
+        const fresh = el("milestoneBtn");
+        if (fresh) {
+            fresh.disabled = false;
+            if (fresh.textContent.includes("提炼中")) fresh.textContent = "提炼里程碑";
+        }
+    }
+}
+
 /** 按客户名回填存量记忆的干系人（纯字面匹配，不调模型） */
 async function backfillStakeholders(id) {
     setStatus("按客户名回填干系人…");
@@ -402,6 +450,32 @@ function projectDetailHtml(project) {
         .concat([...names].sort().map((name) => [name, name]))
         .map(([key, label]) => `<button class="proj-filter${filter === key ? " is-active" : ""}"
             data-stakeholder-filter="${esc(key)}">${esc(label)}</button>`).join("");
+    // 关键里程碑：由「提炼里程碑」按钮生成，整段覆盖写回 _project.md
+    const milestones = project.milestones || [];
+    const milestoneAt = project.milestones_updated_at || "";
+    const freshCount = memories.filter((item) => (item.collected_at || "") > milestoneAt).length;
+    const milestoneItems = milestones.map((item) => {
+        const files = item.evidence_files || [];
+        return `<li class="milestone-item">
+            <div class="milestone-head">
+                <span class="milestone-date">${esc(item.date)}</span>
+                <span class="milestone-title">${esc(item.title)}</span>
+            </div>
+            ${item.summary ? `<div class="milestone-summary">${esc(item.summary)}</div>` : ""}
+            ${files.length ? `<details class="milestone-ev">
+                <summary>证据 ${files.length} 条</summary>
+                <ul>${files.map((f) => `<li class="mono">${esc(f)}</li>`).join("")}</ul>
+            </details>` : ""}
+        </li>`;
+    }).join("");
+    const milestoneHtml = `<div class="proj-section">
+        <div class="proj-label">关键里程碑${milestoneAt
+            ? ` <span class="hint">${esc(fmtTime(milestoneAt))} 提炼${project.milestones_source_count
+                ? `（源 ${project.milestones_source_count} 条记忆）` : ""}</span>` : ""}</div>
+        ${milestones.length ? `<ol class="milestone-list">${milestoneItems}</ol>`
+            : '<div class="empty">还没有提炼里程碑。点右上角「提炼里程碑」，用项目记忆生成时间线。</div>'}
+    </div>`;
+
     const memoryRows = matched.slice(0, 100).map((item) => `<tr class="pmem-row"
         data-mem-uri="${esc(item.uri)}" title="点击展开详情">
         <td class="mem-title"><span class="mem-caret">▸</span>${esc(item.title)}${item.title_en ? `<div class="mem-title-en">${esc(item.title_en)}</div>` : ""}</td>
@@ -437,6 +511,7 @@ function projectDetailHtml(project) {
                 <div class="proj-value">${aclLine}</div>
             </div>
         </div>
+        ${milestoneHtml}
         <div class="proj-section">
             <div class="proj-label">关联记忆（${memories.length}）</div>
             ${memories.length ? `<div class="proj-filters">${chips}</div>

@@ -743,3 +743,29 @@
     color: var(--text-3);
     word-break: break-all;
 }
+
+/* ---------- 关键里程碑 ---------- */
+.milestone-list { margin: 0; padding: 0 0 0 18px; }
+.milestone-item { margin-bottom: 10px; }
+.milestone-head { display: flex; align-items: baseline; gap: 8px; }
+.milestone-date {
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    flex-shrink: 0;
+}
+.milestone-title { font-weight: 600; color: var(--text-1); font-size: var(--fs-sm); }
+.milestone-summary {
+    margin: 2px 0 4px 0;
+    color: var(--text-2);
+    font-size: var(--fs-sm);
+    line-height: 1.6;
+}
+.milestone-ev > summary {
+    cursor: pointer;
+    font-size: 11px;
+    color: var(--text-3);
+    user-select: none;
+}
+.milestone-ev ul { margin: 4px 0 0; padding-left: 16px; font-size: 11px; color: var(--text-3); }
+.milestone-ev li { word-break: break-all; }

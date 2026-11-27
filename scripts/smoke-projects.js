@@ -314,6 +314,38 @@ const TEST_BODY = `
     ok("删除带 confirm 字段", delCall && delCall[2].confirm === "anta-peilian-01");
 
 
+    // 关键里程碑：时间线渲染 + 空态 + 按钮 + 新增小圆点
+    const withMilestones = projectDetailHtml({
+        project_id: "aitr", name: "AI陪练", goal: "g", customers: ["乐高"], products: [],
+        members: [], admin: "alice", started_at: "2026-11-01", ended_at: "",
+        acl: { tight: true, effective: [] }, uri: "viking://resources/projects/aitr",
+        milestones_updated_at: "2026-11-27T10:00:00+08:00", milestones_source_count: 6,
+        milestones: [
+            { date: "2026-11-24", title: "方案定稿", summary: "走 ePaaS 直连",
+              evidence_files: ["a.md", "b.md"] },
+            { date: "2026-11-26", title: "故障定界", summary: "空过滤导致不可见",
+              evidence_files: [] },
+        ],
+        memories: [{ uri: "u1", title: "t", stakeholder: "", owner: "u",
+                     collected_at: "2026-11-20T10:00:00Z" }],
+    });
+    ok("里程碑段渲染出条目", (withMilestones.match(/milestone-item/g) || []).length === 2);
+    ok("里程碑显示日期", withMilestones.includes("2026-11-24"));
+    ok("里程碑显示标题与结论", withMilestones.includes("方案定稿")
+        && withMilestones.includes("走 ePaaS 直连"));
+    ok("里程碑证据可展开", withMilestones.includes("milestone-ev")
+        && withMilestones.includes("证据 2 条"));
+    ok("里程碑显示提炼时间与源条数",
+        withMilestones.includes("提炼") && withMilestones.includes("源 6 条记忆"));
+
+    const noMilestones = projectDetailHtml({
+        project_id: "aitr", name: "AI陪练", goal: "g", customers: [], products: [],
+        members: [], admin: "alice", started_at: "", ended_at: "",
+        acl: { tight: true, effective: [] }, uri: "viking://x",
+        milestones: [], memories: [],
+    });
+    ok("没有里程碑时给引导", noMilestones.includes("还没有提炼里程碑"));
+
     // 项目记忆表的干系人列与筛选
     const detailWithStake = projectDetailHtml({
         project_id: "aitr", name: "AI陪练", goal: "g", customers: ["乐高"],

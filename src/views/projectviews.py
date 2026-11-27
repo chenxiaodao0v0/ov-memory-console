@@ -40,6 +40,17 @@ def _project_view(client: OVClient, key: str, project_id: str) -> dict[str, Any]
     item = project.to_dict()
     item["uri"] = project_uri(project_id)
     item["errors"] = validate_project(item)
+    # 里程碑段单独取出来给前端渲染（卡片正文不整体下发，避免重复）
+    from src.domain.tenantmem.milestones import parse_section
+    from src.domain.tenantmem.projects import PROJECT_FILE, extract_section
+
+    try:
+        card = client.read_uri(key, f"{project_uri(project_id)}/{PROJECT_FILE}")
+    except OVError:
+        card = ""
+    section = extract_section(card)
+    item["milestones_section"] = section
+    item["milestones"] = parse_section(section)
     return item
 
 
@@ -325,3 +336,21 @@ def route_project_memory(client: OVClient, query: dict[str, list[str]],
         "matched_in": meta.get("matched_in", ""),
         "content": content,
     }
+
+def route_project_milestones(client: OVClient, query: dict[str, list[str]],
+                             body: dict[str, Any] | None) -> dict[str, Any]:
+    """提炼一个项目的关键里程碑，写回 `_project.md` 的「关键里程碑」段。
+
+    body {id, dry_run}。整段覆盖（幂等），不追加。
+    """
+    from src.domain.tenantmem.milestones import refine
+
+    payload = body or {}
+    project_id = str(payload.get("id") or _param(query, "id") or "").strip()
+    if not project_id:
+        raise OVError(HTTP_BAD_REQUEST, "缺少项目 id")
+    key, _ = _require_admin(client)
+    # settings 传 None：走 compose.vlm_settings()（模型连接参数）。
+    # 判定用的 jev_settings() 是「判什么、怎么判」的参数，不是连接参数，别混用。
+    return refine(client, key, project_id,
+                  dry_run=bool(payload.get("dry_run", False)))
