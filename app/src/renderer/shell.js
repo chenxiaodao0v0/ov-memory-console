@@ -39,6 +39,7 @@ const NAV = [
     { id: "providers", label: "供应商" },
     { id: "skills", label: "技能" },
     { id: "identity", label: "身份" },
+    { id: "guide", label: "使用说明" },
     { id: "settings", label: "设置" },
 ];
 
@@ -165,6 +166,7 @@ function switchView(name, save = true) {
 
     // 技能页首次进入才拉数据：teamai 的列表要读几十个目录，不该在启动时付这个成本
     if (name === "skills" && window.OVSkills) window.OVSkills.mount();
+    if (name === "guide" && window.OVGuide) window.OVGuide.render();
 }
 
 /* ---------- 顶栏 ---------- */

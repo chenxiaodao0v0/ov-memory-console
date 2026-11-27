@@ -156,17 +156,19 @@ function parseHeaderLines(text) {
 }
 
 function buildHeaderText(existing, upstreamKey) {
-    if (!upstreamKey) return String(existing || "");
     const entries = parseHeaderLines(existing);
+    // 先无条件删掉我们那条旧的，再加新的（有就加、没有就不加）。
+    // 之前 upstreamKey 为空时直接返回原文，导致换绑后旧钥匙残留 -> 401。
     const kept = entries.filter(([name]) => name.toLowerCase() !== HEADER_NAME.toLowerCase());
-    kept.push([HEADER_NAME, upstreamKey]);
+    if (upstreamKey) kept.push([HEADER_NAME, upstreamKey]);
     return kept.map(([name, value]) => `${name}: ${value}`).join("\n");
 }
 
 /** 这次要动哪些 env 键（模型档位按实际下发的来，没下发的不碰）。 */
 function targetEnvKeys(desired) {
-    const keys = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN"];
-    if (desired.upstreamKey) keys.push("ANTHROPIC_CUSTOM_HEADERS");
+    // HEADER 必须无条件纳入比对：换绑/重开时若新凭据没有 upstreamKey，
+    // 旧的那条 X-OpenViking-Upstream-Key 会留在文件里，导致网关 401。
+    const keys = ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS"];
     for (const slot of Object.keys(desired.models || {})) {
         const envKey = SLOT_TO_ENV[slot];
         if (envKey && desired.models[slot]) keys.push(envKey);
@@ -316,10 +318,10 @@ function apply(desired, baseDir, options) {
 
     root.env.ANTHROPIC_BASE_URL = desired.baseUrl;
     root.env.ANTHROPIC_AUTH_TOKEN = desired.authToken;
-    if (desired.upstreamKey) {
-        root.env.ANTHROPIC_CUSTOM_HEADERS = buildHeaderText(
-            root.env.ANTHROPIC_CUSTOM_HEADERS, desired.upstreamKey);
-    }
+    // 无条件重写 header：有新的就替换那条、保留其它；没有就删掉那条，
+    // 避免换绑后旧 upstream key 残留（网关会 401 Upstream API key is missing）。
+    root.env.ANTHROPIC_CUSTOM_HEADERS = buildHeaderText(
+        root.env.ANTHROPIC_CUSTOM_HEADERS, desired.upstreamKey || "");
     for (const [slot, model] of Object.entries(desired.models || {})) {
         const envKey = SLOT_TO_ENV[slot];
         if (envKey && model) root.env[envKey] = model;

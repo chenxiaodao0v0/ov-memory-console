@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="shell-layout.css">
     <link rel="stylesheet" href="detail.css">
     <link rel="stylesheet" href="skills.css">
+    <link rel="stylesheet" href="guide.css">
 </head>
 <body>
     <div class="shell" id="shell" data-layout="topbar" data-view="providers">
@@ -210,6 +211,16 @@
         </div>
     </section>
 
+    <!-- 视图五：使用说明 -->
+    <section class="view" id="viewGuide" hidden>
+        <div class="block">
+            <div class="block-head">
+                <h2>使用说明</h2>
+                <p>按下面 7 步操作，即可把 AI 客户端接入 OpenViking 记忆。</p>
+            </div>
+            <div id="guideSteps"></div>
+        </div>
+    </section>
     <!-- 通用确认弹窗（换绑等破坏性操作前用） -->
     <div class="modal-mask" id="confirmModal" hidden>
         <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
@@ -227,6 +238,7 @@
     <script src="skills.js"></script>
     <script src="detail.js"></script>
     <script src="identity.js"></script>
+    <script src="guide.js"></script>
     <script src="shell.js"></script>
 </body>
 </html>
