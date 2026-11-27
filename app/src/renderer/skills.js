@@ -14,6 +14,7 @@
     const $ = (id) => document.getElementById(id);
 
     let cached = null;          // 最近一次 listSkills 结果
+    let lastInstall = null;     // 最近一次一键安装的结果（重建引导卡片时保留）
     let keyword = "";
 
     function esc(value) {
@@ -135,6 +136,7 @@
                     <button class="btn btn-primary" id="teamaiInstallBtn">一键安装</button>
                     <span class="hint" id="teamaiInstallHint">安装会执行上面的命令，可能需要几分钟；请确保已连公司内网。</span>
                 </div>
+                <div class="teamai-install-result" id="teamaiInstallResult"></div>
             </div>`;
 
         box.querySelectorAll("[data-cmd]").forEach((btn) => {
@@ -151,25 +153,53 @@
         });
         const installBtn = $("teamaiInstallBtn");
         if (installBtn) installBtn.addEventListener("click", runInstall);
+        renderInstallResult();
     }
 
-    /** 一键安装：调主进程跑三条命令，逐条反馈结果 */
+    /** 把安装结果按步骤列出来——之前只改一句 hint，界面看不出发生了什么 */
+    function renderInstallResult() {
+        const box = $("teamaiInstallResult");
+        if (!box) return;
+        if (!lastInstall) { box.innerHTML = ""; return; }
+        const rows = (lastInstall.results || []).map((r) => {
+            const detail = r.ok ? (r.output || "完成") : (r.error || "失败");
+            const short = detail.length > 220 ? detail.slice(0, 220) + "…" : detail;
+            return `<div class="install-row${r.ok ? "" : " is-err"}">
+                <span class="install-flag">${r.ok ? "✓" : "✗"}</span>
+                <span class="install-name">${esc(r.title || r.cmd || "")}</span>
+                <span class="install-detail">${esc(short)}</span>
+            </div>`;
+        }).join("");
+        box.innerHTML = `<div class="install-summary${lastInstall.ok ? " is-ok" : " is-err"}">
+                ${lastInstall.ok ? "全部步骤执行完成" : "安装未完成：" + esc(lastInstall.error || "有步骤失败")}
+            </div>${rows}`;
+    }
+
+    /** 一键安装：调主进程跑三条命令，逐步展示结果 */
     async function runInstall() {
         const btn = $("teamaiInstallBtn");
         const hint = $("teamaiInstallHint");
         if (!btn || btn.disabled) return;
         btn.disabled = true;
         btn.textContent = "安装中…";
+        if (hint) hint.textContent = "正在执行安装命令，可能需要几分钟，请不要关闭 App…";
+        lastInstall = null;
+        const resultBox = $("teamaiInstallResult");
+        if (resultBox) resultBox.innerHTML = '<div class="install-running">正在安装…</div>';
         try {
             const result = await window.ovAgent.teamaiInstall();
+            lastInstall = result || { ok: false, error: "没有收到安装结果" };
+            renderInstallResult();
             if (hint) {
-                hint.textContent = result.ok
-                    ? "安装完成，正在刷新技能列表…"
-                    : `安装失败：${result.error || "未知原因"}`;
+                hint.textContent = lastInstall.ok
+                    ? "安装完成，正在检查技能仓库…"
+                    : "安装未完成，请看下面的逐步结果";
             }
-            if (result.ok) await load();
+            if (lastInstall.ok) await load();
         } catch (error) {
-            if (hint) hint.textContent = `安装失败：${error.message}`;
+            lastInstall = { ok: false, error: error.message, results: [] };
+            renderInstallResult();
+            if (hint) hint.textContent = "安装失败：" + error.message;
         } finally {
             if (btn) { btn.disabled = false; btn.textContent = "一键安装"; }
         }
