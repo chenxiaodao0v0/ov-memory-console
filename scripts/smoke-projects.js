@@ -123,6 +123,16 @@ const sandbox = {
             return { tenants: { "星巴克": ["starbucks"], "福耀": ["fuyao"],
                                 "安踏": ["anta"], "喜茶": ["heytea"] } };
         }
+        if (url.indexOf("/api/projects/memory") === 0) {
+            return {
+                uri: "viking://resources/projects/aitr/memory/a.md",
+                title: "中文标题", stakeholder: "星巴克", category: "cases",
+                owner: "alice", collected_at: "2026-11-26T10:00:00Z",
+                source: "viking://user/alice/memories/cases/a.md",
+                content: ["# 中文标题", "> 摘要", "## Task Signature", "做了一件事"]
+                    .join(String.fromCharCode(10)),
+            };
+        }
         if (url === "/api/users") {
             return { users: [
                 { user_id: "alice", role: "admin" },
@@ -344,6 +354,50 @@ const TEST_BODY = `
     ok("按干系人筛选生效", filtered.includes("喜茶的支付回调")
         && !filtered.includes("产品级方案"));
     PROJECT_STATE.stakeholderFilter = "";
+
+    // 点击展开：用最小 DOM 桩验证 toggleMemoryDetail 真的插入了详情行
+    const fakeRows = [];
+    const inserted = [];
+    const fakeTable = {
+        parentNode: {
+            insertBefore: (node, ref) => {
+                inserted.push({ node, ref });
+            },
+        },
+    };
+    const makeRow = (uri) => {
+        const row = {
+            dataset: { memUri: uri },
+            className: "",
+            onclick: null,
+            classList: { add() {}, remove() {} },
+            nextElementSibling: null,
+            closest: () => fakeTable,
+        };
+        row.parentNode = fakeTable.parentNode;
+        return row;
+    };
+    const row1 = makeRow("viking://resources/projects/aitr/memory/a.md");
+    fakeRows.push(row1);
+    document.querySelectorAll = (selector) => {
+        if (selector === "tr.mem-row") return fakeRows;
+        return [];
+    };
+    document.createElement = (tag) => ({
+        tagName: tag,
+        className: "",
+        colSpan: 0,
+        innerHTML: "",
+        appendChild(child) { this.firstChild = child; },
+    });
+    bindMemoryRows();
+    ok("记忆行绑上了点击事件", typeof row1.onclick === "function");
+    row1.onclick();
+    await flush();
+    ok("点击后插入了详情行", inserted.length === 1);
+    const cellHtml = inserted.length && inserted[0].node.firstChild
+        ? inserted[0].node.firstChild.innerHTML : "";
+    ok("详情内容渲染出了摘要块", cellHtml.includes("mem-detail-summary"));
 
     // 记忆详情：结构化拆分 + JSON 美化 + ChatLog 折叠
     const NL = String.fromCharCode(10);

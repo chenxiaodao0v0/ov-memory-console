@@ -225,6 +225,10 @@ async function loadProjectDetail(id) {
         PROJECT_STATE.detail = data;
         const body = el("projDetailBody");
         if (body) body.innerHTML = projectDetailHtml(data);
+        // 详情是**这里**渲染的，不走 renderDetailPanel —— 绑定必须跟着放这儿，
+        // 否则记忆行和干系人胶囊都没事件（点了没反应）
+        bindStakeholderChips();
+        bindMemoryRows();
     } catch (error) {
         const body = el("projDetailBody");
         if (body) body.innerHTML = `<div class="notice err">加载失败：${esc(error.message)}</div>`;
