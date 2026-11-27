@@ -254,18 +254,14 @@ function renderDetailPanel(scroll) {
             <button class="btn btn-sm" id="closeProjDetail">收起</button>
             <button class="btn btn-sm" id="finishProjBtn">${project.status === "done" ? "重新打开" : "结项"}</button>
             <button class="btn btn-sm" id="deleteProjBtn">删除</button>
+            <button class="btn btn-sm" id="backfillStakeholderBtn">回填干系人</button>
             <button class="btn btn-sm btn-primary" id="editProjBtn">编辑</button>
         </div>
         <div class="proj-detail-body" id="projDetailBody"></div>
         <div id="judgeResultHost"></div>
     </div>`;
     el("closeProjDetail").onclick = () => selectProject(id);
-    document.querySelectorAll("[data-stakeholder-filter]").forEach((btn) => {
-        btn.onclick = () => {
-            PROJECT_STATE.stakeholderFilter = btn.dataset.stakeholderFilter || "";
-            renderDetailPanel(false);
-        };
-    });
+    el("backfillStakeholderBtn").onclick = () => backfillStakeholders(id);
     el("editProjBtn").onclick = () => openProjectForm(id);
     el("finishProjBtn").onclick = () => toggleProjectStatus(id);
     el("deleteProjBtn").onclick = () => deleteProject(id);
@@ -273,6 +269,9 @@ function renderDetailPanel(scroll) {
     const body = el("projDetailBody");
     if (body && PROJECT_STATE.detail && PROJECT_STATE.detail.project_id === id) {
         body.innerHTML = projectDetailHtml(PROJECT_STATE.detail);
+        // 胶囊要等详情 HTML 插进去之后才存在；之前在 panel.innerHTML 之后绑，
+        // 那时元素还没生成 → 点了没反应（线上就是这个现象）
+        bindStakeholderChips();
     }
     if (scroll) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -322,6 +321,37 @@ async function deleteProject(id) {
         await loadProjects();
     } catch (error) {
         setStatus(`删除失败：${error.message}`, "err");
+    }
+}
+
+/** 干系人筛选胶囊：必须等详情 HTML 插进去之后再绑，否则拿到的是空集合 */
+function bindStakeholderChips() {
+    document.querySelectorAll("[data-stakeholder-filter]").forEach((btn) => {
+        btn.onclick = () => {
+            PROJECT_STATE.stakeholderFilter = btn.dataset.stakeholderFilter || "";
+            renderDetailPanel(false);
+        };
+    });
+}
+
+/** 按客户名回填存量记忆的干系人（纯字面匹配，不调模型） */
+async function backfillStakeholders(id) {
+    setStatus("按客户名回填干系人…");
+    try {
+        const res = await api("/api/projects/stakeholder-backfill", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id }),
+        });
+        if (res.error) {
+            setStatus(`回填失败：${res.error}`, "err");
+            return;
+        }
+        setStatus(`回填完成：扫描 ${res.scanned} 条，命中客户 ${res.hit} 条，`
+            + `改动 ${res.changed} 条`, "ok");
+        await loadProjectDetail(id);
+    } catch (error) {
+        setStatus(`回填失败：${error.message}`, "err");
     }
 }
 

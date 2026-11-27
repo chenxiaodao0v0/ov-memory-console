@@ -316,6 +316,16 @@ const TEST_BODY = `
     ok("干系人列显示客户名", detailWithStake.includes("喜茶"));
     ok("通用记忆显示通用", detailWithStake.includes("通用"));
     ok("干系人筛选胶囊存在", detailWithStake.includes("data-stakeholder-filter"));
+    // 回填按钮在详情面板头部（不在 projectDetailHtml 里），得走 renderDetailPanel 验
+    PROJECT_STATE.projects = [{ project_id: "aitr", name: "AI陪练", status: "active",
+        goal: "g", started_at: "2026-11-01", ended_at: "", customers: ["乐高"],
+        products: [], members: [], admin: "alice", memory_count: 1,
+        uri: "viking://resources/projects/aitr" }];
+    PROJECT_STATE.open = "aitr";
+    PROJECT_STATE.detail = null;
+    renderDetailPanel(false);
+    ok("详情面板有回填干系人按钮",
+        document.getElementById("projDetailPanel").innerHTML.includes("backfillStakeholderBtn"));
     ok("筛选胶囊带全部与计数", detailWithStake.includes("全部 2"));
     PROJECT_STATE.stakeholderFilter = "喜茶";
     const filtered = projectDetailHtml({

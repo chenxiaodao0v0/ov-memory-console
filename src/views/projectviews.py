@@ -260,3 +260,20 @@ def route_projects_judge_all(client: OVClient, query: dict[str, list[str]],
     report = judge_all_projects(client, key, limit=limit, apply=apply,
                                 skip=skip, min_score=min_score)
     return report.to_dict()
+
+def route_project_stakeholder_backfill(client: OVClient, query: dict[str, list[str]],
+                                       body: dict[str, Any] | None) -> dict[str, Any]:
+    """按客户名回填一个项目里所有记忆的干系人（纯字面匹配，不调模型）。
+
+    body {id, dry_run}。存量记忆是旧逻辑写的、tenant 字段为空，
+    这个接口按「正文是否出现客户名/别名」把它们补上。
+    """
+    from src.domain.tenantmem.stakeholder import backfill_project
+
+    payload = body or {}
+    project_id = str(payload.get("id") or _param(query, "id") or "").strip()
+    if not project_id:
+        raise OVError(HTTP_BAD_REQUEST, "缺少项目 id")
+    key, _ = _require_admin(client)
+    return backfill_project(client, key, project_id,
+                            dry_run=bool(payload.get("dry_run", False)))

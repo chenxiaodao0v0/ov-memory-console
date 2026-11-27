@@ -40,6 +40,7 @@ from src.views.tenantviews import (init_tenant_scheduler, route_tenant_batches,
 from src.views.projectviews import (route_jev_health, route_project_delete,
                                     route_project_detail, route_project_inbox,
                                     route_project_judge, route_projects,
+                                    route_project_stakeholder_backfill,
                                     route_projects_judge_all)
 from src.domain.arbitration import (route_arbitration_decide, route_arbitration_detail,
                           route_arbitration_list, route_arbitration_stats)
@@ -594,6 +595,8 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("POST", "/api/projects/judge"): route_project_judge,
     # 批量判定：一次检索预筛 → 每条记忆对全部项目卡片判一次（定时调度用这个）
     ("POST", "/api/projects/judge-all"): route_projects_judge_all,
+    # 按客户名回填存量记忆的干系人（字面匹配，不调模型）
+    ("POST", "/api/projects/stakeholder-backfill"): route_project_stakeholder_backfill,
     ("GET", "/api/jev/health"): route_jev_health,
     ("GET", "/api/content"): route_content,
     ("POST", "/api/publish"): route_publish,
