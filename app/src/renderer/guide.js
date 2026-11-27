@@ -55,11 +55,20 @@
                 </div>
                 <p class="guide-text">${esc(s.text)}</p>
                 <figure class="guide-figure">
-                    <img src="${esc(s.img)}" alt="${esc(s.title)}"
-                         loading="lazy" onclick="window.open(this.src)">
+                    <img src="${esc(s.img)}" alt="${esc(s.title)}" loading="lazy">
                     <figcaption>点击图片可放大查看</figcaption>
                 </figure>
             </section>`).join("");
+        // CSP 是 script-src 'self'，内联 onclick 会被拦，必须用 addEventListener
+        box.querySelectorAll(".guide-figure img").forEach((img) => {
+            img.addEventListener("click", () => {
+                const viewer = document.createElement("div");
+                viewer.className = "guide-viewer";
+                viewer.innerHTML = `<img src="${img.getAttribute("src")}" alt="放大预览">`;
+                viewer.addEventListener("click", () => viewer.remove());
+                document.body.appendChild(viewer);
+            });
+        });
         box.dataset.rendered = "1";
     }
 
