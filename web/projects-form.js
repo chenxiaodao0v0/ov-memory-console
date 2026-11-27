@@ -11,16 +11,18 @@
  * 成员不再手输名字：从控制台已有的用户列表里勾选。ACL 认的是 user_id，
  * 手输拼错等于给了一个不存在的人，目录建完谁都进不去。
  */
-async function openProjectForm(id) {
+async function openProjectForm(id, preset) {
     PROJECT_STATE.editing = id;
     const source = id ? (PROJECT_STATE.projects.find((p) => p.project_id === id) || {}) : {};
-    const customers = (source.customers || []).join(", ");
+    // 从收件箱「建新项目」时把客户标签带进来，省得再造一遍名字对不上
+    const seed = (preset && preset.customers) || [];
+    const customers = (source.customers || seed).join(", ");
     const products = (source.products || []).join(", ");
     PROJECT_STATE.formMembers = new Map(
         (source.members || []).map((m) => [m.user, (m.level || "read").toLowerCase()]));
     PROJECT_STATE.formAdmin = source.admin || "";
     // 客户标签也改成从白名单选，避免手打出的名字和租户词表对不上
-    PROJECT_STATE.formCustomers = [...(source.customers || [])];
+    PROJECT_STATE.formCustomers = [...(source.customers || seed)];
 
     el("projectFormHost").innerHTML = `<div class="panel proj-form">
         <div class="panel-head">
@@ -29,14 +31,15 @@ async function openProjectForm(id) {
             <button class="btn btn-sm" id="cancelProject">取消</button>
         </div>
         <div class="panel-note">
-            项目 ID 建后不可改（ACL 挂在目录上，改名不能重配）。目标字段同时是 Jev 的判定依据。
+            项目 ID 建后不可改（ACL 挂在目录上，改名不能重配）。目标里写明「<b>不包含哪些工作</b>」很关键：实测能正确排除同客户的其他业务线（准确率 5/10 → 9/10）。
         </div>
         <div class="proj-form-grid">
             <label>项目 ID<input id="pId" value="${esc(source.project_id || "")}" placeholder="anta-peilian-01" ${id ? "readonly" : ""}></label>
             <label>项目名称<input id="pName" value="${esc(source.name || "")}" placeholder="安踏AI陪练一期上线"></label>
             <label>开始时间<input id="pStart" value="${esc(source.started_at || "")}" placeholder="2026-11-01"></label>
-            <label class="proj-wide">目标（要交付什么 + 给谁用 + 涉及哪些模块）
-                <input id="pGoal" value="${esc(source.goal || "")}" placeholder="12月前完成陪练功能上线，覆盖销售话术训练场景"></label>
+            <label class="proj-wide">目标（这次交付要达成什么 + 不包含哪些工作）
+                <input id="pGoal" value="${esc(source.goal || "")}"
+                       placeholder="12月前让课程学习数据在报表里完整可见，修复学时重复计算；不含待办、会员积分等其他业务线"></label>
             <label>客户标签（逗号分隔，≤3）<input id="pCustomers" value="${esc(customers)}" placeholder="安踏, 福耀"></label>
             <label>产品标签（逗号分隔，≤2）<input id="pProducts" value="${esc(products)}" placeholder="AI陪练"></label>
             <div class="proj-wide proj-customers">
@@ -63,7 +66,7 @@ async function openProjectForm(id) {
         </div>
         <div class="proj-form-actions">
             <button class="btn btn-primary" id="saveProject">保存</button>
-            <span class="hint" id="projFormHint">保存后即可看到卡片；判定在 Jev 接入后自动执行。</span>
+            <span class="hint" id="projFormHint">保存后即可看到卡片；判定由大模型执行，结果默认标「待复核」，确认后转正。</span>
         </div>
     </div>`;
     el("projectFormHost").scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -79,6 +82,27 @@ async function openProjectForm(id) {
 }
 
 /** 拉一次客户白名单并缓存（来源：/api/tenant/whitelist 的 tenant_tenants） */
+/** 从收件箱「建新项目」后，把当时勾选的记忆归入新项目 */
+async function movePendingInbox(projectId) {
+    const pending = PROJECT_STATE.pendingInboxMove;
+    PROJECT_STATE.pendingInboxMove = null;
+    if (!pending || !(pending.uris || []).length) return;
+    try {
+        const res = await api("/api/projects/inbox/move", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ customer: pending.customer, uris: pending.uris,
+                                   project_id: projectId }),
+        });
+        setStatus(`项目已创建，并归入 ${(res.moved || []).length} 条收件箱记忆`
+            + ((res.failed || []).length ? `（失败 ${res.failed.length} 条）` : ""), "ok");
+        PROJECT_STATE.inboxCustomer = pending.customer;
+        await loadProjects();
+    } catch (error) {
+        setStatus(`项目已创建，但归入收件箱记忆失败：${error.message}`, "err");
+    }
+}
+
 async function ensureTenants() {
     if (PROJECT_STATE.tenants && PROJECT_STATE.tenants.length) return;
     try {
@@ -276,6 +300,7 @@ async function saveProjectForm() {
             PROJECT_STATE.open = id;
             paintProjects();
             loadProjectDetail(id);
+            await movePendingInbox(id);
         } else if (PROJECT_STATE.open === id) {
             loadProjectDetail(id);
         }

@@ -785,6 +785,18 @@ events/trajectories 的入选量从 147 涨到 205。
 - `GET /api/projects/memory` 现在也允许读 `_inbox/` 下的副本（原来只允许项目 memory 目录）
 - 收件箱副本没有中文导读块，标题要能从正文兜底，否则详情头是空的
 
+**收件箱的处理动作**：光能看不能动等于没有，所以补了三个动作：
+
+| 动作 | 做了什么 |
+|---|---|
+| **归入项目** | 复制到 `projects/<项目>/memory/`，改归属头（`matched_alias` 指向新项目、`matched_in: manual:inbox-move`），**成功后再删源文件** |
+| **建新项目** | 打开新建表单并预置客户标签；项目创建成功后自动把勾选的记忆归入 |
+| **丢弃** | 删副本（二次确认） |
+
+**先写后删**是关键：OV 没有 rename/move，只能 read → write（带 409 重试）→ delete。
+写失败就保留源文件，不会出现「源删了、目标没写成」的丢数据；单条失败不影响其它条，
+结果里逐条报 `failed`。
+
 **踩过的两个坑**：
 
 1. `.proj-placeholder { display: flex }` 会盖掉浏览器默认的 `[hidden] { display: none }`，

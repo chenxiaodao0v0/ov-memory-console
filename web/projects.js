@@ -27,6 +27,8 @@ let PROJECT_STATE = {
     // 左栏收件箱：当前展开的客户 + 它的记忆列表
     inboxCustomer: "",
     inboxMemories: [],
+    // 从收件箱「建新项目」时暂存勾选项，项目建好后自动归入
+    pendingInboxMove: null,
 };
 
 async function renderProjectsPage() {
@@ -185,14 +187,114 @@ function closeInbox() {
 function inboxTableHtml(items) {
     const rows = items.map((item) => `<tr class="pmem-row" data-mem-uri="${esc(item.uri)}"
         title="点击展开详情">
+        <td class="mem-check"><input type="checkbox" data-inbox-uri="${esc(item.uri)}"></td>
         <td class="mem-title"><span class="mem-caret">▸</span>${esc(item.title)}</td>
         <td>${esc(item.category || "—")}</td>
         <td>${esc(item.owner || "—")}</td>
         <td>${esc(fmtTime(item.collected_at))}</td>
     </tr>`).join("");
     return `<table class="mem-table">
-        <thead><tr><th>标题</th><th>类别</th><th>归属人</th><th>归集时间</th></tr></thead>
+        <thead><tr>
+            <th class="mem-check"><input type="checkbox" id="inboxCheckAll" title="全选"></th>
+            <th>标题</th><th>类别</th><th>归属人</th><th>归集时间</th>
+        </tr></thead>
         <tbody>${rows}</tbody></table>`;
+}
+
+/** 收件箱里的勾选集合 */
+function inboxCheckedUris() {
+    return [...document.querySelectorAll("#projectDetailHost input[data-inbox-uri]")]
+        .filter((box) => box.checked)
+        .map((box) => box.dataset.inboxUri);
+}
+
+/** 收件箱处理动作：归入项目 / 建新项目 / 丢弃 */
+function bindInboxActions(customer) {
+    const boxes = () => [...document.querySelectorAll("#projectDetailHost input[data-inbox-uri]")];
+    const refresh = () => {
+        const count = inboxCheckedUris().length;
+        const label = el("inboxSelCount");
+        if (label) label.textContent = count ? `已选 ${count}` : "勾选后操作";
+        const select = el("inboxTargetProject");
+        if (select) select.disabled = !count;
+        ["inboxMoveBtn", "inboxNewProjectBtn", "inboxDiscardBtn"].forEach((id) => {
+            const button = el(id);
+            if (button) button.disabled = !count;
+        });
+    };
+    const checkAll = el("inboxCheckAll");
+    if (checkAll) {
+        checkAll.onchange = () => {
+            boxes().forEach((box) => { box.checked = checkAll.checked; });
+            refresh();
+        };
+    }
+    boxes().forEach((box) => { box.onchange = refresh; });
+    refresh();
+
+    const moveBtn = el("inboxMoveBtn");
+    if (moveBtn) {
+        moveBtn.onclick = async () => {
+            const uris = inboxCheckedUris();
+            const projectId = (el("inboxTargetProject") || {}).value || "";
+            if (!uris.length) return setStatus("先勾选要归入的记忆", "warn");
+            if (!projectId) return setStatus("先选择要归入的项目", "warn");
+            moveBtn.disabled = true;
+            setStatus(`正在归入 ${uris.length} 条…`);
+            try {
+                const res = await api("/api/projects/inbox/move", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ customer, uris, project_id: projectId }),
+                });
+                const failed = (res.failed || []).length;
+                setStatus(`已归入 ${(res.moved || []).length} 条`
+                    + (failed ? `，失败 ${failed} 条` : ""), failed ? "warn" : "ok");
+                await loadProjects();
+                await openInbox(customer);
+            } catch (error) {
+                setStatus(`归入失败：${error.message}`, "err");
+                moveBtn.disabled = false;
+            }
+        };
+    }
+
+    const newBtn = el("inboxNewProjectBtn");
+    if (newBtn) {
+        newBtn.onclick = () => {
+            const uris = inboxCheckedUris();
+            if (!uris.length) return setStatus("先勾选要带进新项目的记忆", "warn");
+            PROJECT_STATE.pendingInboxMove = { customer, uris };
+            openProjectForm(null, { customers: [customer] });
+        };
+    }
+
+    const discardBtn = el("inboxDiscardBtn");
+    if (discardBtn) {
+        discardBtn.onclick = async () => {
+            const uris = inboxCheckedUris();
+            if (!uris.length) return setStatus("先勾选要丢弃的记忆", "warn");
+            if (!window.confirm(`丢弃选中的 ${uris.length} 条记忆副本？
+`
+                + "副本会从收件箱删除，原始记忆不受影响，但项目记忆里不会再有这几条。")) return;
+            discardBtn.disabled = true;
+            try {
+                const res = await api("/api/projects/inbox/discard", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ customer, uris }),
+                });
+                const failed = (res.failed || []).length;
+                setStatus(`已丢弃 ${(res.removed || []).length} 条`
+                    + (failed ? `，失败 ${failed} 条` : ""), failed ? "warn" : "ok");
+                await loadProjects();
+                await openInbox(customer);
+            } catch (error) {
+                setStatus(`丢弃失败：${error.message}`, "err");
+                discardBtn.disabled = false;
+            }
+        };
+    }
 }
 
 function inboxBanner(inbox, total) {
@@ -316,6 +418,8 @@ function renderDetailPanel(scroll) {
         const customer = PROJECT_STATE.inboxCustomer;
         const items = PROJECT_STATE.inboxMemories || [];
         if (hint) hint.textContent = `收件箱 · ${customer}`;
+        const options = (PROJECT_STATE.projects || [])
+            .map((p) => `<option value="${esc(p.project_id)}">${esc(p.name)}</option>`).join("");
         host.innerHTML = `<div class="panel">
             <div class="panel-head">
                 <span class="panel-title">收件箱 · ${esc(customer)}</span>
@@ -323,6 +427,15 @@ function renderDetailPanel(scroll) {
                 <span class="grow"></span>
                 <button class="btn btn-sm" id="closeInboxBtn">收起</button>
             </div>
+            ${items.length ? `<div class="col-toolbar inbox-actions">
+                <span class="hint" id="inboxSelCount">勾选后操作</span>
+                <select class="select-sm" id="inboxTargetProject" disabled>
+                    <option value="">归入项目…</option>${options}
+                </select>
+                <button class="btn btn-sm" id="inboxMoveBtn" disabled>归入</button>
+                <button class="btn btn-sm" id="inboxNewProjectBtn" disabled>建新项目</button>
+                <button class="btn btn-sm" id="inboxDiscardBtn" disabled>丢弃</button>
+            </div>` : ""}
             <div class="proj-detail-body">
                 ${items.length ? inboxTableHtml(items)
                     : '<div class="empty">这个客户的收件箱是空的（可能刚被判定归入项目）。</div>'}
@@ -330,6 +443,7 @@ function renderDetailPanel(scroll) {
         </div>`;
         el("closeInboxBtn").onclick = () => closeInbox();
         bindMemoryRows();
+        if (items.length) bindInboxActions(customer);
         return;
     }
     if (!project) {

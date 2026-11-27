@@ -137,6 +137,42 @@ def route_project_inbox(client: OVClient, query: dict[str, list[str]],
     return inbox_summary(client, key)
 
 
+def route_inbox_move(client: OVClient, query: dict[str, list[str]],
+                     body: dict[str, Any] | None) -> dict[str, Any]:
+    """把收件箱里选中的记忆归入某个项目。
+
+    body {customer, uris: [...], project_id}。先写后删，单条失败不影响其它条。
+    """
+    from src.domain.tenantmem.inbox_ops import move_to_project
+
+    payload = body or {}
+    customer = str(payload.get("customer") or "").strip()
+    project_id = str(payload.get("project_id") or "").strip()
+    uris = payload.get("uris")
+    if not customer or not project_id:
+        raise OVError(HTTP_BAD_REQUEST, "缺少 customer 或 project_id")
+    if not isinstance(uris, list) or not uris:
+        raise OVError(HTTP_BAD_REQUEST, "没有选中任何记忆")
+    key, _ = _require_admin(client)
+    return move_to_project(client, key, customer, [str(uri) for uri in uris], project_id)
+
+
+def route_inbox_discard(client: OVClient, query: dict[str, list[str]],
+                        body: dict[str, Any] | None) -> dict[str, Any]:
+    """丢弃收件箱里选中的记忆副本。body {customer, uris: [...]}。"""
+    from src.domain.tenantmem.inbox_ops import discard
+
+    payload = body or {}
+    customer = str(payload.get("customer") or "").strip()
+    uris = payload.get("uris")
+    if not customer:
+        raise OVError(HTTP_BAD_REQUEST, "缺少 customer")
+    if not isinstance(uris, list) or not uris:
+        raise OVError(HTTP_BAD_REQUEST, "没有选中任何记忆")
+    key, _ = _require_admin(client)
+    return discard(client, key, customer, [str(uri) for uri in uris])
+
+
 def route_project_judge(client: OVClient, query: dict[str, list[str]],
                         body: dict[str, Any] | None) -> dict[str, Any]:
     """判定「哪些记忆属于这个项目」，可选直接归入。

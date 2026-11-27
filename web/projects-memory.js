@@ -237,5 +237,9 @@ async function toggleMemoryDetail(uri, row) {
 function bindMemoryRows() {
     document.querySelectorAll("tr.pmem-row").forEach((row) => {
         row.onclick = () => toggleMemoryDetail(row.dataset.memUri || "", row);
+        // 行里有勾选框（收件箱）时，点勾选框只勾选，不要顺带展开详情
+        row.querySelectorAll("input").forEach((input) => {
+            input.onclick = (event) => event.stopPropagation();
+        });
     });
 }

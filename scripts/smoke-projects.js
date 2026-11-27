@@ -415,6 +415,7 @@ const TEST_BODY = `
             classList: { add() {}, remove() {} },
             nextElementSibling: null,
             closest: () => fakeTable,
+            querySelectorAll: () => [],
         };
         row.parentNode = fakeTable.parentNode;
         return row;
@@ -468,6 +469,27 @@ const TEST_BODY = `
         source: "", content: ["# cross_app_relation", "", "- Domain: 模型关系"].join(NLINES) });
     ok("trajectory 详情不显示没有正文", !trajHtml.includes("这条记忆没有正文"));
     ok("trajectory 详情渲染出正文", trajHtml.includes("mem-section-body"));
+
+    // 收件箱处理动作：勾选列 + 勾选集合
+    const inboxHtml = inboxTableHtml([
+        { uri: "viking://x/_inbox/星巴克/a.md", title: "记忆A", category: "cases",
+          owner: "alice", collected_at: "2026-11-27T10:00:00Z" },
+        { uri: "viking://x/_inbox/星巴克/b.md", title: "记忆B", category: "events",
+          owner: "bob", collected_at: "2026-11-26T10:00:00Z" },
+    ]);
+    ok("收件箱表有勾选列", inboxHtml.includes('data-inbox-uri="viking://x/_inbox/星巴克/a.md"'));
+    ok("收件箱表有全选框", inboxHtml.includes('id="inboxCheckAll"'));
+    // 注意 <thead 也匹配 /<th/，要用 /<th[ >]/
+    ok("收件箱表五列", (inboxHtml.match(/<th[ >]/g) || []).length === 5);
+    ok("收件箱行仍可展开", inboxHtml.includes('class="pmem-row"'));
+
+    const originalQuerySelectorAll = document.querySelectorAll;
+    document.querySelectorAll = (selector) => (String(selector).includes("data-inbox-uri")
+        ? [{ checked: true, dataset: { inboxUri: "u1" } },
+           { checked: false, dataset: { inboxUri: "u2" } }]
+        : []);
+    ok("勾选集合只取勾中的", inboxCheckedUris().join(",") === "u1");
+    document.querySelectorAll = originalQuerySelectorAll;
 
     // 记忆详情：结构化拆分 + JSON 美化 + ChatLog 折叠
     const NL = String.fromCharCode(10);

@@ -39,6 +39,7 @@ from src.views.tenantviews import (init_tenant_scheduler, route_tenant_batches,
                                    route_tenant_schedule_run)
 from src.views.projectviews import (route_jev_health, route_project_delete,
                                     route_project_detail, route_project_inbox,
+                                    route_inbox_discard, route_inbox_move,
                                     route_project_judge, route_project_memory,
                                     route_project_milestones,
                                     route_projects, route_project_stakeholder_backfill,
@@ -596,6 +597,9 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("POST", "/api/projects/judge"): route_project_judge,
     # 批量判定：一次检索预筛 → 每条记忆对全部项目卡片判一次（定时调度用这个）
     ("POST", "/api/projects/judge-all"): route_projects_judge_all,
+    # 收件箱处理：归入项目 / 丢弃
+    ("POST", "/api/projects/inbox/move"): route_inbox_move,
+    ("POST", "/api/projects/inbox/discard"): route_inbox_discard,
     # 提炼项目关键里程碑（写回 _project.md，整段覆盖）
     ("POST", "/api/projects/milestones"): route_project_milestones,
     # 读一条项目记忆副本的正文（点记忆展开详情）

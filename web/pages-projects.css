@@ -961,3 +961,20 @@
 .inbox-cust:hover { background: var(--bg-hover); }
 .inbox-cust.is-active { border-color: var(--brand); background: var(--brand-light); }
 .inbox-cust b { color: var(--text-1); font-size: var(--fs-sm); }
+
+/* ---------- 收件箱：勾选与处理动作 ---------- */
+.mem-table .mem-check {
+    width: 34px;
+    text-align: center;
+    padding-left: 8px;
+    padding-right: 0;
+}
+.mem-table .mem-check input { cursor: pointer; margin: 0; }
+.pmem-row td.mem-check { cursor: default; }
+
+.inbox-actions {
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+}
+.inbox-actions .select-sm { max-width: 160px; }
+.inbox-actions .hint { min-width: 72px; }
