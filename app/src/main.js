@@ -401,8 +401,7 @@ async function poll() {
     const bundle = result.body || {};
     applyState({
         connected: true,
-        text: `已连接 · v${bundle.config_version ?? "?"}`,
-        version: bundle.config_version ?? 0,
+        text: "已连接",
         detail: "",
         bundle,
         clients: inspectClients(bundle),
