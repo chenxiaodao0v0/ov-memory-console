@@ -73,12 +73,20 @@
 
 .mem-table tr:last-child td { border-bottom: none; }
 
+/* 固定列宽：内容再长也不会把列撑歪，表头与数据行必然对齐。
+ * 之前用 table-layout:auto + .mem-title 的 max-width/nowrap 撞运气，
+ * 长标题会把第一列撑开、其余列被挤压。 */
+.mem-table { table-layout: fixed; }
+.mem-table .col-stakeholder { width: 110px; }
+.mem-table .col-owner { width: 110px; }
+.mem-table .col-time { width: 130px; }
+.mem-table th,
+.mem-table td { overflow: hidden; }
+
 .mem-title {
     color: var(--text-1);
-    max-width: 420px;
-    overflow: hidden;
-    text-overflow: ellipsis;
     white-space: nowrap;
+    text-overflow: ellipsis;
 }
 
 /* ---------- 状态筛选 ---------- */

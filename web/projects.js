@@ -441,6 +441,10 @@ function projectDetailHtml(project) {
             <div class="proj-label">关联记忆（${memories.length}）</div>
             ${memories.length ? `<div class="proj-filters">${chips}</div>
             <table class="mem-table">
+                <colgroup>
+                    <col><col class="col-stakeholder">
+                    <col class="col-owner"><col class="col-time">
+                </colgroup>
                 <thead><tr><th>标题</th><th>干系人</th><th>来源</th><th>归集时间</th></tr></thead>
                 <tbody>${memoryRows}</tbody></table>`
                 : '<div class="empty">还没有归集记忆。点上方「判定全部项目」把候选记忆归入本项目。</div>'}
