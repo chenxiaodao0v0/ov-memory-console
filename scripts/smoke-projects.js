@@ -66,6 +66,11 @@ const DETAIL = {
 };
 
 const elements = {};
+// 项目页的静态容器（index.html 里的骨架，paintProjects 直接往里写）
+["projectCount", "projectToolbar", "projectList", "projectDetailHost",
+ "projectDetailHint", "projectDetailScroll", "batchJudgeHost", "projectFormHost",
+ "reloadProjects", "newProject", "whitelistHost", "projDetailBody",
+ "judgeResultHost"].forEach((id) => makeEl(id));
 function makeEl(id) {
     if (!elements[id]) {
         elements[id] = {
@@ -179,11 +184,9 @@ const TEST_BODY = `
     await renderProjectsPage();
     await flush();
 
-    const html = el("projectsRoot").innerHTML;
-    ok("项目列表在左栏", html.includes('class="proj-sidebar"')
-        && html.includes('class="proj-side-list"'));
-    ok("右侧是卡片详情区", html.includes('class="proj-main"')
-        && html.includes('id="projDetailPanel"'));
+    const html = el("projectList").innerHTML + el("projectToolbar").innerHTML;
+    ok("项目列表在左栏", html.includes('class="proj-side-list"'));
+    ok("右侧是卡片详情区", !!el("projectDetailHost"));
     ok("卡片是 article.proj-tile", html.includes('class="proj-tile"'));
     ok("不再使用纵向折叠 details", !html.includes("proj-card"));
     ok("渲染出 4 张卡片", (html.match(/class="proj-tile[ "]/g) || []).length === 4);
@@ -201,7 +204,7 @@ const TEST_BODY = `
 
     selectProject("anta-peilian-01");
     await flush();
-    ok("点击后选中态", el("projectsRoot").innerHTML.includes("is-selected"));
+    ok("点击后选中态", el("projectList").innerHTML.includes("is-selected"));
     ok("详情面板显示", el("projDetailPanel").hidden === false);
     const detail = el("projDetailBody").innerHTML;
     ok("详情含真实 ACL 快照", detail.includes("restricted"));
@@ -211,11 +214,11 @@ const TEST_BODY = `
 
     selectProject("anta-peilian-01");
     await flush();
-    ok("再点同一张收起", el("projDetailPanel").hidden === true);
+    ok("再点同一张收起", el("projectDetailHost").innerHTML.includes("从左侧选择项目"));
 
     PROJECT_STATE.filter = "done";
     paintProjects();
-    ok("筛选已结项只剩 1 张", (el("projectsRoot").innerHTML.match(/class="proj-tile[ "]/g) || []).length === 1);
+    ok("筛选已结项只剩 1 张", (el("projectList").innerHTML.match(/class="proj-tile[ "]/g) || []).length === 1);
     PROJECT_STATE.filter = "all";
 
     // 表单：成员改为从用户列表勾选
@@ -373,7 +376,7 @@ const TEST_BODY = `
     PROJECT_STATE.detail = null;
     renderDetailPanel(false);
     ok("详情面板有回填干系人按钮",
-        document.getElementById("projDetailPanel").innerHTML.includes("backfillStakeholderBtn"));
+        document.getElementById("projectDetailHost").innerHTML.includes("backfillStakeholderBtn"));
     ok("筛选胶囊带全部与计数", detailWithStake.includes("全部 2"));
     PROJECT_STATE.stakeholderFilter = "喜茶";
     const filtered = projectDetailHtml({

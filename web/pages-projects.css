@@ -863,3 +863,40 @@
  * 导致占位块/详情面板明明 hidden 了还占着高度（实测占位块占 260px）。 */
 .proj-placeholder[hidden],
 .proj-detail-panel[hidden] { display: none !important; }
+
+/* ---------- 项目页：两栏工作台（复用记忆库的 .col 骨架） ---------- */
+.page-projects {
+    min-height: 0;
+    background: var(--bg-panel);
+}
+
+.col-projects { flex: 0 0 300px; }
+.col-project-detail { flex: 1; background: var(--bg-subtle); }
+
+/* 列内滚动由 .col-body 负责，列表不要再自带高度/滚动条 */
+#projectList {
+    padding: 8px;
+}
+#projectList .proj-side-list {
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+    margin-top: 8px;
+}
+#projectList .jev-bar,
+#projectList .inbox-banner { margin-bottom: 8px; }
+
+#projectDetailScroll { padding: 10px; }
+.col-project-detail .panel { margin-bottom: 0; }
+
+.proj-whitelist { margin: 10px 0 0; }
+.proj-whitelist > details > summary {
+    cursor: pointer;
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+    padding: 4px 2px;
+    user-select: none;
+}
+.proj-whitelist .hint { font-size: var(--fs-xs); }
+
+.proj-placeholder { min-height: 220px; }

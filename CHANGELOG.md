@@ -8,6 +8,22 @@
 
 ---
 
+## 0.33.0 — 2026-11-27
+
+- **项目记忆页改成整页两栏工作台**（和记忆库同一套 `.col` 骨架）：左栏 300px 项目列表，
+  右栏项目卡片，两栏各自 head/toolbar/body 独立滚动，页面本身不滚。
+  - 骨架写进 `index.html`（`<section class="page page-projects" data-page="projects">`），
+    `switchTab` 现在按 `data-page` 切换三块常驻容器：memory / projects / __generic。
+  - 左栏：项目/计数/刷新/新建 → 状态筛选 + 判定全部项目 → 判定状态条 · 收件箱 ·
+    项目卡片列表 · 租户名单（折叠）。
+  - 右栏：选中项目的卡片（目标、标签、周期、成员、ACL、关键里程碑、关联记忆）；
+    未选中显示占位提示。
+- 废弃上一版的「容器内 sticky 侧边栏」做法（`.proj-layout`），改为页面级分栏。
+- **修复：元素 id 写岔导致详情静默不渲染**（`projDetailHost` vs `projectDetailHost`），
+  以及 `.proj-placeholder` 的 `display:flex` 盖掉 `[hidden]`、占位块仍占 260px。
+
+---
+
 ## 0.32.0 — 2026-11-27
 
 - **项目记忆页改成「左侧项目列表 + 右侧卡片详情」布局**（按领导要求：项目卡片移到左端）。

@@ -27,7 +27,13 @@ let PROJECT_STATE = {
 };
 
 async function renderProjectsPage() {
-    renderPage("projects", '<div id="projectsRoot"><div class="empty">加载中…</div></div>');
+    // 项目页是整页分栏工作台（和记忆库同一套 .col 骨架），
+    // 骨架在 index.html 里，这里只负责绑工具栏并往两栏里填内容
+    el("newProject").onclick = () => openProjectForm(null);
+    el("reloadProjects").onclick = () => loadProjects();
+    if (!PROJECT_STATE.projects.length) {
+        el("projectList").innerHTML = '<div class="empty">加载中…</div>';
+    }
     await loadProjects();
 }
 
@@ -45,7 +51,7 @@ async function loadProjects() {
         }
         paintProjects();
     } catch (error) {
-        el("projectsRoot").innerHTML = `<div class="notice err">加载失败：${esc(error.message)}</div>`;
+        el("projectList").innerHTML = `<div class="notice err">加载失败：${esc(error.message)}</div>`;
     }
 }
 
@@ -66,51 +72,37 @@ function paintProjects() {
     const tiles = visible.map(projectTileHtml).join("")
         || '<div class="empty">这个筛选下还没有项目。</div>';
 
-    el("projectsRoot").innerHTML = `
-        ${total ? inboxBanner(inbox, total) : ""}
-        ${jevStatusBar()}
-        <div class="proj-layout">
-            <aside class="proj-sidebar">
-                <div class="proj-side-head">
-                    <span class="proj-side-title">项目</span>
-                    <span class="badge">${PROJECT_STATE.projects.length}</span>
-                    <span class="grow"></span>
-                    <button class="btn btn-sm btn-icon" id="reloadProjects" title="刷新">↻</button>
-                    <button class="btn btn-sm btn-primary" id="newProject">新建</button>
-                </div>
-                <div class="proj-side-actions">
-                    <button class="btn btn-sm" id="judgeAllBtn">判定全部项目</button>
-                </div>
-                <div class="proj-filters">${filters}</div>
-                <div class="proj-side-list" id="projectTiles">${tiles}</div>
-            </aside>
-            <div class="proj-main">
-                <div id="batchJudgeHost"></div>
-                <div id="projDetailPlaceholder" class="proj-placeholder">
-                    <div class="proj-placeholder-title">从左侧选择项目</div>
-                    <div class="hint">右侧显示该项目的卡片：目标、干系人、关键里程碑、关联记忆与目录权限。</div>
-                </div>
-                <div id="projDetailPanel" class="proj-detail-panel" hidden></div>
-                <div id="projectFormHost"></div>
-            </div>
-        </div>
-        <div class="panel" id="whitelistPanel">
-            <div class="panel-head">
-                <span class="panel-title">租户名单</span>
-                <span class="hint">客户已降级为标签，但标签候选仍取自这份名单</span>
-            </div>
-            <div id="whitelistHost"></div>
-        </div>`;
+    const countHost = el("projectCount");
+    if (countHost) countHost.textContent = String(PROJECT_STATE.projects.length);
 
-    el("newProject").onclick = () => openProjectForm(null);
-    el("reloadProjects").onclick = () => loadProjects();
+    // 左栏工具条：状态筛选 + 批量判定
+    const toolbar = el("projectToolbar");
+    if (toolbar) {
+        toolbar.innerHTML = `<div class="proj-filters">${filters}</div>
+            <button class="btn btn-sm" id="judgeAllBtn">判定全部项目</button>`;
+    }
+
+    // 左栏正文：判定服务状态 → 收件箱 → 项目卡片列表 → 租户名单（折叠）
+    const list = el("projectList");
+    if (list) {
+        list.innerHTML = `${jevStatusBar()}
+            ${total ? inboxBanner(inbox, total) : ""}
+            <div class="proj-side-list" id="projectTiles">${tiles}</div>
+            <div class="panel proj-whitelist">
+                <details>
+                    <summary>租户名单 <span class="hint">客户已降级为标签，但标签候选仍取自这份名单</span></summary>
+                    <div id="whitelistHost"></div>
+                </details>
+            </div>`;
+    }
+
     const buildBtn = el("buildFromInbox");
     if (buildBtn) buildBtn.onclick = () => openProjectForm(null);
 
     document.querySelectorAll(".proj-filter").forEach((btn) => {
         btn.onclick = () => { PROJECT_STATE.filter = btn.dataset.filter; paintProjects(); };
     });
-    document.querySelectorAll(".proj-tile").forEach((tile) => {
+    document.querySelectorAll(".proj-side-list .proj-tile").forEach((tile) => {
         const id = tile.dataset.project;
         tile.onclick = () => selectProject(id);
         tile.onkeydown = (event) => {
@@ -120,9 +112,8 @@ function paintProjects() {
             }
         };
     });
-    // 只有点了卡片才滚到详情；筛选/刷新时保持当前位置
-    renderDetailPanel(PROJECT_STATE.scrollToDetail);
-    PROJECT_STATE.scrollToDetail = false;
+
+    renderDetailPanel(false);
 
     const judgeAllBtn = el("judgeAllBtn");
     if (judgeAllBtn) judgeAllBtn.onclick = () => judgeAllProjects(false);
@@ -243,20 +234,22 @@ async function loadProjectDetail(id) {
 
 /** 详情面板：放在卡片网格下方，占满整行，不打断网格排布 */
 function renderDetailPanel(scroll) {
-    const panel = el("projDetailPanel");
-    if (!panel) return;
+    const host = el("projectDetailHost");
+    if (!host) return;
     const id = PROJECT_STATE.open;
     const project = id ? PROJECT_STATE.projects.find((p) => p.project_id === id) : null;
-    const placeholder = el("projDetailPlaceholder");
+    const hint = el("projectDetailHint");
     if (!project) {
         PROJECT_STATE.open = null;
-        panel.hidden = true;
-        panel.innerHTML = "";
-        if (placeholder) placeholder.hidden = false;
+        if (hint) hint.textContent = "";
+        host.innerHTML = `<div class="proj-placeholder">
+            <div class="proj-placeholder-title">从左侧选择项目</div>
+            <div class="hint">右侧显示该项目的卡片：目标、干系人、关键里程碑、关联记忆与目录权限。</div>
+        </div>`;
         return;
     }
-    if (placeholder) placeholder.hidden = true;
     const meta = PROJ_STATUS_META[project.status] || PROJ_STATUS_META.active;
+    if (hint) hint.textContent = `${project.name} · ${meta.text}`;
     // 「距上次提炼新增了几条记忆」——只在详情已加载时才算得出来
     const detail = PROJECT_STATE.detail && PROJECT_STATE.detail.project_id === id
         ? PROJECT_STATE.detail : null;
@@ -264,8 +257,7 @@ function renderDetailPanel(scroll) {
         ? (detail.memories || []).filter((item) => (item.collected_at || "")
             > (project.milestones_updated_at || "")).length
         : 0;
-    panel.hidden = false;
-    panel.innerHTML = `<div class="panel">
+    host.innerHTML = `<div class="panel">
         <div class="panel-head">
             <span class="panel-title">${esc(project.name)}</span>
             <span class="badge ${meta.cls}">${meta.text}</span>
@@ -292,12 +284,14 @@ function renderDetailPanel(scroll) {
     const body = el("projDetailBody");
     if (body && PROJECT_STATE.detail && PROJECT_STATE.detail.project_id === id) {
         body.innerHTML = projectDetailHtml(PROJECT_STATE.detail);
-        // 胶囊和记忆行都要等详情 HTML 插进去之后才存在；之前在 panel.innerHTML
-        // 之后绑，那时元素还没生成 → 点了没反应（线上就是这个现象）
+        // 胶囊和记忆行都要等详情 HTML 插进去之后才存在
         bindStakeholderChips();
         bindMemoryRows();
     }
-    if (scroll) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    if (scroll) {
+        const scroller = el("projectDetailScroll");
+        if (scroller) scroller.scrollTo({ top: 0, behavior: "smooth" });
+    }
 }
 
 /** 结项 / 重新打开：项目状态由人决定，不按最后一条记忆时间自动判 */

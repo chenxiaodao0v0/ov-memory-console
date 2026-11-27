@@ -144,18 +144,22 @@ async function switchTab(tab) {
     document.querySelectorAll(".nav-item").forEach((btn) => {
         btn.classList.toggle("is-active", btn.dataset.tab === tab);
     });
+    // 三个常驻页面：记忆库、项目记忆各自是整页分栏工作台，其余走通用容器
     const memoryPage = document.querySelector('[data-page="memory"]');
+    const projectsPage = document.querySelector('[data-page="projects"]');
     const genericPage = document.querySelector('[data-page="__generic"]');
     const isMemory = tab === "memory";
-    memoryPage.hidden = !isMemory;
-    genericPage.hidden = isMemory;
-    if (!isMemory) {
+    const isProjects = tab === "projects";
+    if (memoryPage) memoryPage.hidden = !isMemory;
+    if (projectsPage) projectsPage.hidden = !isProjects;
+    genericPage.hidden = isMemory || isProjects;
+    if (!isMemory && !isProjects) {
         el("genericBody").innerHTML = '<div class="empty">加载中…</div>';
     }
     try {
         await PAGES[tab]();
     } catch (error) {
-        if (isMemory) return;
+        if (isMemory || isProjects) return;
         el("genericBody").innerHTML = `<div class="notice err">加载失败：${esc(error.message)}</div>`;
     }
 }

@@ -208,6 +208,32 @@
         </section>
 
         <!-- 其余页面由 JS 渲染到 #genericPage -->
+        <section class="page page-projects" data-page="projects" hidden>
+            <aside class="col col-projects">
+                <div class="col-head">
+                    <span>项目</span>
+                    <span class="count" id="projectCount"></span>
+                    <span class="grow"></span>
+                    <button class="btn btn-sm btn-icon" id="reloadProjects" title="刷新">↻</button>
+                    <button class="btn btn-sm btn-primary" id="newProject">新建</button>
+                </div>
+                <div class="col-toolbar" id="projectToolbar"></div>
+                <div class="col-body" id="projectList"></div>
+            </aside>
+            <section class="col col-project-detail">
+                <div class="col-head">
+                    <span>项目卡片</span>
+                    <span class="grow"></span>
+                    <span class="hint" id="projectDetailHint"></span>
+                </div>
+                <div class="col-body" id="projectDetailScroll">
+                    <div id="batchJudgeHost"></div>
+                    <div id="projectDetailHost"></div>
+                    <div id="projectFormHost"></div>
+                </div>
+            </section>
+        </section>
+
         <section class="page page-generic" data-page="__generic" hidden>
             <div class="generic-body" id="genericBody"></div>
         </section>

@@ -754,24 +754,35 @@ events/trajectories 的入选量从 147 涨到 205。
 过程型绑在具体会话上、天然带项目锚点；知识型被提炼时就去掉了项目特有名词。
 所以「项目记忆」这个场景，过程型才是主体。
 
-### 11.4.2.1 项目记忆页布局：左侧列表 + 右侧卡片
+### 11.4.2.1 项目记忆页：整页两栏工作台（与记忆库同一套骨架）
+
+和记忆库一样是**页面级分栏**，不是「一个容器里塞侧边栏」：
 
 ```
-┌─────────────┬──────────────────────────────┐
-│ 项目（侧栏） │  项目卡片                    │
-│  · aitr     │  目标 / 干系人 / 产品 / 周期  │
-│  · payment  │  目录权限 / 关键里程碑        │
-│  · signup   │  关联记忆（可点开详情）        │
-└─────────────┴──────────────────────────────┘
+<section class="page page-projects">        ← 撑满页面高度
+  <aside class="col col-projects">          ← 300px：项目列表
+      .col-head   项目 / 计数 / 刷新 / 新建
+      .col-toolbar 状态筛选 / 判定全部项目
+      .col-body   判定状态条 · 收件箱 · 项目卡片列表 · 租户名单（折叠）
+  <section class="col col-project-detail">  ← flex:1：项目卡片
+      .col-head   当前项目名 + 状态
+      .col-body   项目卡片（目标/标签/周期/ACL/关键里程碑/关联记忆）
 ```
 
-- 侧栏：状态筛选 + 项目列表（紧凑一行块：名称/状态/ID/一行目标/标签/记忆数），
-  `position: sticky`，列表可滚动。
-- 右栏：选中项目的卡片详情；未选中时显示占位提示。
-- 窄屏（<1000px）退化为上下堆叠。
-- **踩坑**：`.proj-placeholder { display: flex }` 会把浏览器默认的
-  `[hidden] { display: none }` 盖掉，占位块明明 hidden 还占 260px 高度 ——
-  必须显式补 `.proj-placeholder[hidden] { display: none !important }`。
+- 骨架写在 `index.html` 里（和 `page-memory` 并列），`switchTab` 按 `data-page`
+  切换三块常驻容器：`memory` / `projects` / `__generic`（其余页面走通用容器）。
+- 每栏各自 `.col-head / .col-toolbar / .col-body`，滚动发生在 `.col-body` 内，
+  页面本身不滚 —— 和记忆库完全一致。
+- 与记忆库的区别：**两栏**（不是三栏）；左栏是项目卡片列表（名称/状态/ID/一行目标/
+  标签/记忆数），右栏是项目卡片而不是纯预览。
+
+**踩过的两个坑**：
+
+1. `.proj-placeholder { display: flex }` 会盖掉浏览器默认的 `[hidden] { display: none }`，
+   已隐藏的占位块仍占 260px，把详情顶下去 —— 必须显式
+   `.proj-placeholder[hidden] { display: none !important }`。
+2. 元素 id 写岔（`projDetailHost` vs `projectDetailHost`）时，`el()` 拿到 null 就静默返回，
+   页面看着"没报错但什么都不显示"。冒烟桩按 id 缓存元素，必须和 `index.html` 逐个对齐。
 
 ### 11.4.3 记忆详情：点行展开，按结构美化
 
