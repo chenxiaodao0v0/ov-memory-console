@@ -23,7 +23,18 @@
 
 const MEM_DETAIL_CACHE = new Map();
 
-/** 把正文拆成 { title, summary, originTitle, sections: [{label, body}] } */
+/** 把正文拆成 { title, summary, body, originTitle, sections: [{label, body}] }
+ *
+ * 记忆副本有三种真实形态，都要吃得下（实测公司 145 条里 127 条没有 `##`）：
+ *
+ *   ① English trajectories：`# name` + `- Domain: …` `- Trigger: …` 列表式字段
+ *   ② events：`# 标题` + `# Summary` + 段落（**用 H1 当字段名，不是 H2**）
+ *   ③ 中文化记忆：`# 中文标题` + `> 摘要` + `---` + `（以下为原文，未改动）` + 原文
+ *
+ * 早期版本只认 `##` 和 `>`，其余行被直接丢掉 —— ①② 就成了「这条记忆没有正文」。
+ * 现在：H1（标题之外的）和 H2 都当字段边界，边界之前的内容拆成摘要（`>` 引用）
+ * 与正文（其余行）两部分。
+ */
 function splitMemoryContent(content) {
     const text = String(content || "").replace(/\r\n/g, "\n");
     const marker = "（以下为原文，未改动）";
@@ -38,34 +49,60 @@ function splitMemoryContent(content) {
     const parse = (source) => {
         const lines = source.split("\n");
         let title = "";
-        const summary = [];
+        const body = [];        // 字段边界之前的非引用行
+        const summary = [];     // 字段边界之前的 `>` 引用行
         const sections = [];
         let current = null;
         let inFence = false;
         for (const line of lines) {
             if (/^\s*```/.test(line)) inFence = !inFence;
-            if (!inFence && /^#\s+/.test(line) && !title) {
-                title = line.replace(/^#\s+/, "").trim();
-                continue;
-            }
-            if (!inFence && /^##\s+/.test(line)) {
+            // 第一个 H1 是标题；之后的 H1/H2 都当字段名（events 用 `# Summary`）
+            if (!inFence && /^#{1,2}\s+/.test(line)) {
+                let label = line.replace(/^#{1,2}\s+/, "").trim();
+                if (!title && /^#\s+/.test(line)) {
+                    // 有些记忆的 H1 把整段字段挤在同一行（`# 标题 - Domain: … - Trigger: …`），
+                    // 不截断的话整篇正文会被当成标题吃掉
+                    const cut = label.search(/\s-\s/);
+                    if (cut > 0) {
+                        const rest = label.slice(cut).trim();
+                        label = label.slice(0, cut).trim();
+                        title = label;
+                        body.push(rest.startsWith("-") ? rest : `- ${rest}`);
+                        continue;
+                    }
+                    title = label;
+                    continue;
+                }
+                // 与标题同名的 H1（trajectories 常见）不算字段名，正文续写
+                if (label === title && !current) {
+                    continue;
+                }
                 if (current) sections.push(current);
-                current = { label: line.replace(/^##\s+/, "").trim(), body: [] };
+                current = { label, body: [] };
                 continue;
             }
             if (current) {
                 current.body.push(line);
-            } else if (!title || summary.length || /^>/.test(line)) {
+            } else if (/^>/.test(line)) {
                 summary.push(line);
+            } else if (line.trim() && !/^-{3,}$/.test(line.trim())) {
+                body.push(line);
             }
         }
         if (current) sections.push(current);
-        const summaryText = summary.join("\n")
-            .split("\n")
-            .map((line) => line.replace(/^>\s?/, "").trim())
-            .filter((line) => line && !/^-{3,}$/.test(line))
-            .join(" ");
-        return { title, summary: summaryText, sections };
+        const clean = (list) => list.join("\n")
+            .replace(/\n{3,}/g, "\n\n")
+            .trim();
+        return {
+            title,
+            summary: summary.map((line) => line.replace(/^>\s?/, "").trim())
+                .filter(Boolean).join(" "),
+            body: clean(body),
+            sections: sections.map((section) => ({
+                label: section.label,
+                body: clean(section.body),
+            })).filter((section) => section.body),
+        };
     };
 
     const head = parse(guide);
@@ -73,6 +110,7 @@ function splitMemoryContent(content) {
     return {
         title: head.title || tail.title,
         summary: head.summary || tail.summary,
+        body: head.body || tail.body,
         originTitle: guide.trim() ? tail.title : "",
         sections: [...head.sections, ...tail.sections],
     };
@@ -126,7 +164,7 @@ function memoryDetailHtml(data) {
 
     const sections = parsed.sections.map((section) => {
         const isChat = /chatlog|对话/i.test(section.label);
-        const body = section.body.join("\n").trim();
+        const body = String(section.body || "").trim();
         if (!body) return "";
         const json = isChat ? null : renderJsonSection(body);
         const inner = json !== null ? json : renderMarkdown(body);
@@ -142,6 +180,10 @@ function memoryDetailHtml(data) {
         </div>`;
     }).join("");
 
+    const bodyHtml = parsed.body
+        ? `<div class="mem-section"><div class="mem-section-body">${renderMarkdown(parsed.body)}</div></div>`
+        : "";
+    const empty = !bodyHtml && !sections;
     return `<div class="mem-detail">
         <div class="mem-detail-head">
             <div class="mem-detail-title">${esc(parsed.title || data.title || "")}</div>
@@ -149,7 +191,8 @@ function memoryDetailHtml(data) {
             <div class="mem-detail-chips">${chips.join("")}</div>
         </div>
         ${parsed.summary ? `<div class="mem-detail-summary">${esc(parsed.summary)}</div>` : ""}
-        <div class="mem-sections">${sections || '<div class="empty">这条记忆没有正文。</div>'}</div>
+        <div class="mem-sections">${bodyHtml}${sections}${empty
+            ? '<div class="empty">这条记忆没有正文。</div>' : ""}</div>
         <div class="mem-detail-foot">
             <span class="hint mono">${esc(data.source || "")}</span>
         </div>

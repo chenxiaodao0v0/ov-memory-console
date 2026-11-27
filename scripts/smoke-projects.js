@@ -399,6 +399,34 @@ const TEST_BODY = `
         ? inserted[0].node.firstChild.innerHTML : "";
     ok("详情内容渲染出了摘要块", cellHtml.includes("mem-detail-summary"));
 
+    // 三种真实正文形态都要能渲染（实测公司 145 条里 127 条没有 ##）
+    const NLINES = String.fromCharCode(10);
+    // ① English trajectories：# name 重复 + 列表式字段（- Domain: …）
+    const traj = splitMemoryContent(
+        ["# cross_app_relation", "", "# cross_app_relation",
+         "- Domain: 模型关系", "- Trigger: 用户提问"].join(NLINES));
+    ok("trajectory 标题只取一次", traj.title === "cross_app_relation");
+    ok("trajectory 正文不丢", traj.body.includes("- Domain: 模型关系"));
+    ok("trajectory 不误判字段段", traj.sections.length === 0);
+    // ② events：# 标题 + # Summary + 段落（H1 当字段名）
+    const evt = splitMemoryContent(
+        ["# 默认值核对", "", "# Summary", "2026-11-16 确认默认值为 10 分钟。"].join(NLINES));
+    ok("events 标题正确", evt.title === "默认值核对");
+    ok("events 把 # Summary 当字段段", evt.sections.length === 1
+        && evt.sections[0].label === "Summary");
+    ok("events 正文不丢", evt.sections[0].body.includes("10 分钟"));
+    // ③ 标题行里混了字段（整段挤在一行）—— 不能把全文当标题
+    const inline = splitMemoryContent(
+        "# 环节四态全量展示 - Domain: 报表流程 - Trigger: 复盘需要展示全部环节" + NLINES + NLINES);
+    ok("行内字段标题被截断", inline.title === "环节四态全量展示");
+    ok("行内字段进正文", inline.body.startsWith("- Domain:"));
+
+    const trajHtml = memoryDetailHtml({ uri: "u", title: "cross_app_relation",
+        stakeholder: "", category: "trajectories", owner: "u", collected_at: "",
+        source: "", content: ["# cross_app_relation", "", "- Domain: 模型关系"].join(NLINES) });
+    ok("trajectory 详情不显示没有正文", !trajHtml.includes("这条记忆没有正文"));
+    ok("trajectory 详情渲染出正文", trajHtml.includes("mem-section-body"));
+
     // 记忆详情：结构化拆分 + JSON 美化 + ChatLog 折叠
     const NL = String.fromCharCode(10);
     const sample = [
