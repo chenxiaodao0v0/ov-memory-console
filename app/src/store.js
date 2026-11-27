@@ -121,7 +121,11 @@ function createStore(baseDir) {
                     (payload && payload.personalGatewayKey) ?? current.personalGatewayKey).trim(),
                 vendorKey: String((payload && payload.vendorKey) ?? current.vendorKey).trim(),
                 ovUserKey: String((payload && payload.ovUserKey) ?? current.ovUserKey).trim(),
-                teamKeys: current.teamKeys || {},
+                // 换绑/解绑时必须能显式清空（传 {}）；没传才沿用旧值。
+                // 旧逻辑写死 current.teamKeys，导致换绑后残留旧身份的团队钥匙，
+                // 写进客户端后就是"API 密钥无效"（实测踩过）。
+                teamKeys: (payload && payload.teamKeys && typeof payload.teamKeys === "object")
+                    ? payload.teamKeys : (current.teamKeys || {}),
             };
             writeJsonPrivate(credPath, next);
             return {

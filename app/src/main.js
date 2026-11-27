@@ -424,8 +424,13 @@ async function applyIdentitySwitch(identity) {
     const config = readConfig();
     if (!config.applyToken) return { ok: false, error: "还没绑定身份" };
 
-    // 团队钥匙统一由 App 本地代管：切之前先跟控制台对齐一次
-    await syncTeamKeys();
+    // 团队钥匙统一由 App 本地代管：切之前先跟控制台对齐一次。
+    // 拉失败不能静默继续——否则会用本地残留的旧团队钥匙去校验/写入，
+    // 结果是切完身份后客户端拿着一把无效钥匙（"API 密钥无效"）。
+    const teamSync = await syncTeamKeys();
+    if (!teamSync.ok) {
+        return { ok: false, error: `同步团队钥匙失败，已取消切换：${teamSync.error}` };
+    }
     await poll();
 
     // 钥匙能不能连上、认不认我们要写的模型——不通过就不动任何东西
@@ -702,7 +707,13 @@ if (!app.requestSingleInstanceLock()) {
             if (!body.apply_token) return { ok: false, error: "控制台没有下发令牌" };
 
             writeConfig({ consoleUrl: BUILTIN_CONSOLE_URL, applyToken: body.apply_token, userId: body.user_id || "" });
-            store.writeCredentials({ personalGatewayKey: gatewayKey, vendorKey });
+            // 换绑 = 换了一个身份：先清掉上一个身份派生出来的团队钥匙与 OV 用户钥匙，
+            // 再按新身份重新拉。否则旧的团队钥匙会残留，切到团队归属时写进客户端
+            // 就是一把无效钥匙（DSH 报"API 密钥无效"，实测踩过）。
+            store.writeCredentials({
+                personalGatewayKey: gatewayKey, vendorKey,
+                ovUserKey: "", teamKeys: {},
+            });
             await poll();
             // 绑定完顺手把团队钥匙、OV 用户钥匙拉到本地
             const teams = await syncTeamKeys();
@@ -745,7 +756,10 @@ if (!app.requestSingleInstanceLock()) {
         // 换绑：清掉令牌和两把钥匙，回到绑定页
         ipcMain.handle("ov:agent:unbind", async () => {
             writeConfig({ applyToken: "", userId: "" });
-            store.writeCredentials({ personalGatewayKey: "", vendorKey: "" });
+            // 解绑要连团队钥匙和 OV 用户钥匙一起清干净，避免下次绑定时残留
+            store.writeCredentials({
+                personalGatewayKey: "", vendorKey: "", ovUserKey: "", teamKeys: {},
+            });
             await poll();
             return { ok: true };
         });
