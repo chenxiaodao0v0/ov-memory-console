@@ -257,3 +257,59 @@ class CategoryFilterTests(unittest.TestCase):
         self.assertEqual(len(got), 1)
         self.assertIn("cases", got[0]["uri"])
         self.assertEqual(stats["category_dropped"], 1)
+
+class IncrementalTests(unittest.TestCase):
+    """增量模式：按 modTime 水位挑新记忆，不再走语义检索。"""
+
+    def test_pick_new_filters_by_watermark(self):
+        from src.domain.tenantmem.incremental import pick_new
+
+        index = {
+            "viking://user/u1/memories/events/2026/11/26/新.md": ("events", "2026-11-26T10:00:00Z"),
+            "viking://user/u1/memories/events/2026/11/20/旧.md": ("events", "2026-11-20T10:00:00Z"),
+        }
+        new = pick_new(index, since="2026-11-25T00:00:00Z")
+        self.assertEqual(len(new), 1)
+        self.assertIn("新.md", new[0]["entry"]["uri"])
+        self.assertEqual(new[0]["user"], "u1")
+
+    def test_pick_new_respects_allowed_categories(self):
+        from src.domain.tenantmem.incremental import pick_new
+
+        index = {
+            "viking://user/u1/memories/events/2026/11/26/a.md": ("events", "2026-11-26T10:00:00Z"),
+            "viking://user/u1/memories/cases/2026/11/26/b.md": ("cases", "2026-11-26T10:00:00Z"),
+        }
+        new = pick_new(index, since="", allowed_categories={"events"})
+        self.assertEqual(len(new), 1)
+        self.assertIn("a.md", new[0]["entry"]["uri"])
+
+    def test_pick_new_skips_meta_and_uncategorized(self):
+        from src.domain.tenantmem.incremental import pick_new
+
+        index = {
+            "viking://user/u1/memories/events/2026/11/26/.overview.md":
+                ("events", "2026-11-26T10:00:00Z"),
+            "viking://user/u1/memories/profile.md": ("", "2026-11-26T10:00:00Z"),
+        }
+        self.assertEqual(pick_new(index, since=""), [])
+
+    def test_pick_new_sorted_by_time_desc(self):
+        from src.domain.tenantmem.incremental import pick_new
+
+        index = {
+            "viking://user/u1/memories/events/2026/11/20/a.md": ("events", "2026-11-20T10:00:00Z"),
+            "viking://user/u1/memories/events/2026/11/26/b.md": ("events", "2026-11-26T10:00:00Z"),
+        }
+        new = pick_new(index, since="")
+        self.assertIn("b.md", new[0]["entry"]["uri"])
+
+    def test_watermark_roundtrip(self):
+        from src.domain.tenantmem import incremental as inc
+
+        original = inc.load_watermark()
+        try:
+            inc.save_watermark("2026-11-26T12:00:00Z")
+            self.assertEqual(inc.load_watermark(), "2026-11-26T12:00:00Z")
+        finally:
+            inc.save_watermark(original)

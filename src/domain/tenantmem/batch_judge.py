@@ -52,6 +52,8 @@ class BatchJudgeReport:
     groups: list[dict[str, Any]] = field(default_factory=list)  # 每个项目：id/name/to_pull
     labelled: list[dict[str, Any]] = field(default_factory=list)  # 落收件箱/产品空间
     judged_uris: list[str] = field(default_factory=list)          # 续判用
+    mode: str = ""                   # full / incremental(since=...)
+    watermark: str = ""              # 本轮扫到的最大 modTime，成功后写回水位
     backend: str = ""
     elapsed_ms: int = 0
     message: str = ""
@@ -68,6 +70,8 @@ class BatchJudgeReport:
             "groups": self.groups,
             "labelled": self.labelled[:20],
             "judged_uris": self.judged_uris,
+            "mode": self.mode,
+            "watermark": self.watermark,
             "backend": self.backend,
             "elapsed_ms": self.elapsed_ms,
             "message": self.message,
@@ -144,8 +148,16 @@ def judge_all_projects(client: OVClient, key: str, *,
                        apply: bool = False,
                        skip: set[str] | None = None,
                        max_seconds: int | None = None,
-                       workers: int | None = None) -> BatchJudgeReport:
-    """跑一次批量判定。`skip` 传上一轮返回的 judged_uris 即可续跑。"""
+                       workers: int | None = None,
+                       incremental: bool = False,
+                       since: str | None = None) -> BatchJudgeReport:
+    """跑一次批量判定。`skip` 传上一轮返回的 judged_uris 即可续跑。
+
+    `incremental=True` 走**增量模式**：按记忆目录树的 modTime 水位挑「上次之后新增/变更」
+    的记忆，不再做语义检索。定时任务该用这个 —— 一天新增往往只有几十条，
+    全量跑一次要 8~14 分钟，绝大部分时间是白跑。
+    `since` 显式指定水位（缺省读 data/judge_watermark.json）。
+    """
     report = BatchJudgeReport()
     started = time.time()
     settings = jev_settings()
@@ -184,15 +196,49 @@ def judge_all_projects(client: OVClient, key: str, *,
                  else float(settings.get("search_min_score") or 0))
 
     stats: dict[str, Any] = {}
+    excluded_categories = list(settings.get("exclude_categories") or [])
+    report.mode = "full"
+    report.watermark = ""
+
+    # 增量 = **检索结果 ∩ 时间水位**，不是「拿全部新记忆去判」。
+    # 实测公司环境每天新增 ~715 条过程型记忆，比检索出的 205 条候选还多 ——
+    # 直接判新记忆反而更贵。检索负责「相关性」，水位负责「只处理上次之后的」。
+    fresh: set[str] | None = None
+    if incremental:
+        from src.domain.tenantmem import incremental as inc
+
+        watermark = since if since is not None else inc.load_watermark()
+        index, latest = inc.scan_memory_index(client)
+        report.watermark = latest
+        report.mode = f"incremental(since={watermark or '首次'})"
+        if watermark:
+            fresh = {uri for uri, (_cat, mod) in index.items() if mod > watermark}
+            if not fresh:
+                # 没有新记忆就别浪费 15 秒做检索了
+                report.message = f"没有新增记忆（水位 {watermark}），无需判定"
+                report.elapsed_ms = int((time.time() - started) * 1000)
+                if latest:
+                    inc.save_watermark(latest)
+                return report
+
     pool = collect_all_candidates(
         client, key, projects, per_user=per_user, min_score=min_score,
         per_project=per_project, stats=stats,
-        exclude_categories=list(settings.get("exclude_categories") or []))
-    report.filtered = int(stats.get("below_threshold") or 0)
+        exclude_categories=excluded_categories)
 
-    # skip 在**归入模式下同样必须生效**：被判「不属于任何项目」的记忆不会被写盘，
-    # 只靠 _existing_sources 去重的话它们每轮都会重新回到候选池，
-    # 于是 pending 永远降不到 0、归入任务原地空转。
+    if fresh is not None:
+        before = len(pool)
+        pool = [item for item in pool
+                if str(item["entry"].get("uri") or "") in fresh]
+        stats["not_new"] = before - len(pool)
+        if not pool:
+            report.message = (f"检索命中的候选里没有新增记忆"
+                              f"（水位 {report.mode}）")
+            report.elapsed_ms = int((time.time() - started) * 1000)
+            if report.watermark:
+                inc.save_watermark(report.watermark)
+            return report
+
     skipped = {str(uri) for uri in (skip or set())}
     if skipped:
         pool = [item for item in pool if str(item["entry"].get("uri") or "") not in skipped]
@@ -270,6 +316,10 @@ def judge_all_projects(client: OVClient, key: str, *,
     report.judged = len(done)
     report.pending = max(0, len(pool) - report.judged - len(unreadable))
     report.groups = [groups[p["project_id"]] for p in projects if p["project_id"] in groups]
+    if incremental and report.watermark and not report.pending:
+        from src.domain.tenantmem import incremental as inc
+
+        inc.save_watermark(report.watermark)
     report.elapsed_ms = int((time.time() - started) * 1000)
     if report.pending:
         report.message = (f"本轮判 {report.judged} 条，还有 {report.pending} 条未判"
