@@ -13,7 +13,8 @@ const vm = require("vm");
 const WEB = path.join(__dirname, "..", "web");
 const src = fs.readFileSync(path.join(WEB, "projects.js"), "utf8");
 // 表单与租户名单面板已从 projects.js 拆出，冒烟测试要把它们装进同一个 context
-const extraSrc = ["projects-form.js", "projects-tenants.js", "projects-judge.js"]
+const extraSrc = ["projects-form.js", "projects-tenants.js", "projects-judge.js",
+                  "projects-memory.js"]
     .map((name) => fs.readFileSync(path.join(WEB, name), "utf8"))
     .join("\n");
 
@@ -106,6 +107,8 @@ const sandbox = {
         return head + " " + pad(date.getHours()) + ":" + pad(date.getMinutes());
     },
     CSS: { escape: (s) => s },
+    // 详情渲染用真实的 markdown 渲染器；冒烟里用朴素包装即可
+    renderMarkdown: (source) => String(source || ""),
     AbortController: class {
         constructor() { this.signal = { aborted: false }; }
         abort() { this.signal.aborted = true; }
@@ -342,6 +345,44 @@ const TEST_BODY = `
         && !filtered.includes("产品级方案"));
     PROJECT_STATE.stakeholderFilter = "";
 
+    // 记忆详情：结构化拆分 + JSON 美化 + ChatLog 折叠
+    const NL = String.fromCharCode(10);
+    const sample = [
+        "# 中文标题", "", "> 这是摘要", "", "---", "",
+        "（以下为原文，未改动）",
+        "# english_title", "",
+        "## Task Signature", "做了一件事", "",
+        "## Input", '{"summary":"s","preconditions":["p1","p2"]}', "",
+        "## Rubric", '{"criteria":[{"name":"c1","weight":1}]}', "",
+        "## ChatLog", "user: hi",
+    ].join(NL);
+    const parts = splitMemoryContent(sample);
+    ok("拆分出中文标题", parts.title === "中文标题");
+    ok("拆分出摘要", parts.summary === "这是摘要");
+    ok("拆分出英文原标题", parts.originTitle === "english_title");
+    ok("拆分出全部字段段", parts.sections.length === 4);
+    ok("字段名正确", parts.sections.map((s) => s.label).join("|")
+        === "Task Signature|Input|Rubric|ChatLog");
+
+    const jsonHtml = renderJsonSection('{"summary":"s","preconditions":["p1"]}');
+    ok("JSON 渲染成定义列表", jsonHtml && jsonHtml.includes("mem-json"));
+    ok("JSON 数组渲染成列表", jsonHtml && jsonHtml.includes("p1"));
+    ok("非 JSON 返回 null", renderJsonSection("普通文本") === null);
+
+    const detailHtml = memoryDetailHtml({
+        uri: "viking://resources/projects/aitr/memory/x.md",
+        title: "中文标题", stakeholder: "星巴克", category: "cases",
+        owner: "alice", collected_at: "2026-11-26T10:00:00Z",
+        source: "viking://user/alice/memories/cases/x.md", content: sample,
+    });
+    ok("详情含标题", detailHtml.includes("中文标题"));
+    ok("详情含干系人标签", detailHtml.includes("星巴克"));
+    ok("详情含摘要块", detailHtml.includes("mem-detail-summary"));
+    ok("详情含字段卡片", detailHtml.includes("Task Signature"));
+    ok("ChatLog 折叠成 details", detailHtml.includes("mem-chat")
+        && detailHtml.includes("<details"));
+    ok("详情含来源", detailHtml.includes("viking://user/alice"));
+
     // 关键回归：判定跑完后按钮必须绑上事件
     // （线上现象：判定完点了「全部归入」没反应 —— 收尾时 running 还是 true，
     //   重绘走"运行中"分支只塞 HTML 不绑 handler）
@@ -427,5 +468,6 @@ vm.runInContext(extraSrc, sandbox, { filename: "projects-extra.js" });
         });
 } catch (error) {
     console.error("FAIL 运行异常:", error.message);
+    if (error && error.stack) console.error(error.stack.split("\n").slice(0, 8).join("\n"));
     process.exit(1);
 }

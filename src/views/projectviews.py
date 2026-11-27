@@ -277,3 +277,51 @@ def route_project_stakeholder_backfill(client: OVClient, query: dict[str, list[s
     key, _ = _require_admin(client)
     return backfill_project(client, key, project_id,
                             dry_run=bool(payload.get("dry_run", False)))
+
+def route_project_memory(client: OVClient, query: dict[str, list[str]],
+                         body: dict[str, Any] | None) -> dict[str, Any]:
+    """读一条**项目记忆副本**的正文（含结构化元信息）。
+
+    副本在 `viking://resources/projects/<id>/memory/` 下，要走 `read_uri`
+    （`read_content` 只允许读用户自己的记忆空间）。只允许读项目记忆目录，
+    防止拿这个接口当任意文件读取用。
+    """
+    from src.domain.tenantmem.collector import parse_header, sanitize_title, strip_header
+    from src.domain.tenantmem.projects import PROJECTS_ROOT, MEMORY_SUBDIR
+
+    uri = str(_param(query, "uri") or "").strip()
+    if not uri:
+        raise OVError(HTTP_BAD_REQUEST, "缺少 uri")
+    prefix = f"{PROJECTS_ROOT}/"
+    if not uri.startswith(prefix) or f"/{MEMORY_SUBDIR}/" not in uri:
+        raise OVError(HTTP_BAD_REQUEST, "只能读项目记忆目录下的副本")
+    key, _ = _require_admin(client)
+    try:
+        raw = client.read_uri(key, uri)
+    except OVError as exc:
+        raise OVError(exc.status, f"读取失败：{exc.message}") from exc
+
+    meta = parse_header(raw)
+    content = strip_header(raw)
+    # 中文导读块后面的英文原文标题：`（以下为原文，未改动）` 之后第一个 H1
+    title_en = ""
+    marker = "（以下为原文，未改动）"
+    if marker in content:
+        tail = content[content.find(marker) + len(marker):]
+        for line in tail.splitlines():
+            if line.startswith("# "):
+                title_en = sanitize_title(line[2:].strip())
+                break
+    return {
+        "uri": uri,
+        "title": sanitize_title(str(meta.get("zh_title") or "")),
+        "title_en": title_en,
+        "summary": str(meta.get("zh_summary") or ""),
+        "owner": meta.get("owner", ""),
+        "category": meta.get("category", ""),
+        "stakeholder": meta.get("tenant", ""),
+        "source": meta.get("source", ""),
+        "collected_at": meta.get("collected_at", ""),
+        "matched_in": meta.get("matched_in", ""),
+        "content": content,
+    }

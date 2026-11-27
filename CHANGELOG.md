@@ -8,6 +8,23 @@
 
 ---
 
+## 0.30.0 — 2026-11-27
+
+- **项目记忆可以点开看详情**：点击记忆行展开内联详情，再点收起。
+  内容按结构美化，不摊原始 markdown：
+  - 标题 + 英文原标题（灰色副行）
+  - 元信息 chips：干系人 / 类别 / 判定来源 / 归属人 / 归集时间
+  - 摘要渲染成左侧高亮竖线的引用块
+  - `## Task Signature` / `Input` / `Rubric` 等渲染成独立字段卡片
+  - **JSON 字段渲染成定义列表**（`summary` / `preconditions` / `criteria` 逐项展开），
+    不再原样露出 `{"summary":"..."}`
+  - `## ChatLog` 默认折叠，点开才看长对话
+- 新增 `GET /api/projects/memory?uri=`：只允许读 `resources/projects/<id>/memory/`
+  下的副本（`read_content` 只允许读用户自己的记忆空间，副本要走 `read_uri`）。
+- 新增 `web/projects-memory.js`（渲染器），`projects.js` 保持 425 行。
+
+---
+
 ## 0.29.1 — 2026-11-27
 
 - **新增「回填干系人」**：存量记忆是旧逻辑写的、`tenant:` 为空，界面上一片「通用」。

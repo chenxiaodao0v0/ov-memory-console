@@ -269,9 +269,10 @@ function renderDetailPanel(scroll) {
     const body = el("projDetailBody");
     if (body && PROJECT_STATE.detail && PROJECT_STATE.detail.project_id === id) {
         body.innerHTML = projectDetailHtml(PROJECT_STATE.detail);
-        // 胶囊要等详情 HTML 插进去之后才存在；之前在 panel.innerHTML 之后绑，
-        // 那时元素还没生成 → 点了没反应（线上就是这个现象）
+        // 胶囊和记忆行都要等详情 HTML 插进去之后才存在；之前在 panel.innerHTML
+        // 之后绑，那时元素还没生成 → 点了没反应（线上就是这个现象）
         bindStakeholderChips();
+        bindMemoryRows();
     }
     if (scroll) panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -397,8 +398,9 @@ function projectDetailHtml(project) {
         .concat([...names].sort().map((name) => [name, name]))
         .map(([key, label]) => `<button class="proj-filter${filter === key ? " is-active" : ""}"
             data-stakeholder-filter="${esc(key)}">${esc(label)}</button>`).join("");
-    const memoryRows = matched.slice(0, 100).map((item) => `<tr>
-        <td class="mem-title">${esc(item.title)}${item.title_en ? `<div class="mem-title-en">${esc(item.title_en)}</div>` : ""}</td>
+    const memoryRows = matched.slice(0, 100).map((item) => `<tr class="mem-row"
+        data-mem-uri="${esc(item.uri)}" title="点击展开详情">
+        <td class="mem-title"><span class="mem-caret">▸</span>${esc(item.title)}${item.title_en ? `<div class="mem-title-en">${esc(item.title_en)}</div>` : ""}</td>
         <td>${esc((item.stakeholder || "").trim() || "通用")}</td>
         <td>${esc(item.owner || "—")}</td>
         <td>${esc(fmtTime(item.collected_at))}</td>

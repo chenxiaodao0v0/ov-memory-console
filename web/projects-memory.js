@@ -1,0 +1,198 @@
+/* 项目记忆 · 点击展开详情
+ *
+ * 项目记忆副本的正文是**结构化的**（中文化的记忆会先有一段中文导读，然后
+ * `（以下为原文，未改动）` 接英文原文）：
+ *
+ *     # 中文标题
+ *     > 摘要
+ *     ---
+ *     （以下为原文，未改动）
+ *     # 英文原标题
+ *     ## Task Signature
+ *     文本…
+ *     ## Input
+ *     {"summary": "...", "preconditions": [...]}
+ *     ## Rubric
+ *     {"criteria": [...]}
+ *     ## ChatLog
+ *     长对话…
+ *
+ * 直接丢 renderMarkdown 会把 JSON 原样摊出来，很难看。这里按结构拆成「字段卡片」，
+ * JSON 字段渲染成定义列表，ChatLog 默认折叠。
+ */
+
+const MEM_DETAIL_CACHE = new Map();
+
+/** 把正文拆成 { title, summary, originTitle, sections: [{label, body}] } */
+function splitMemoryContent(content) {
+    const text = String(content || "").replace(/\r\n/g, "\n");
+    const marker = "（以下为原文，未改动）";
+    let guide = "";
+    let origin = text;
+    if (text.includes(marker)) {
+        const index = text.indexOf(marker);
+        guide = text.slice(0, index);
+        origin = text.slice(index + marker.length);
+    }
+
+    const parse = (source) => {
+        const lines = source.split("\n");
+        let title = "";
+        const summary = [];
+        const sections = [];
+        let current = null;
+        let inFence = false;
+        for (const line of lines) {
+            if (/^\s*```/.test(line)) inFence = !inFence;
+            if (!inFence && /^#\s+/.test(line) && !title) {
+                title = line.replace(/^#\s+/, "").trim();
+                continue;
+            }
+            if (!inFence && /^##\s+/.test(line)) {
+                if (current) sections.push(current);
+                current = { label: line.replace(/^##\s+/, "").trim(), body: [] };
+                continue;
+            }
+            if (current) {
+                current.body.push(line);
+            } else if (!title || summary.length || /^>/.test(line)) {
+                summary.push(line);
+            }
+        }
+        if (current) sections.push(current);
+        const summaryText = summary.join("\n")
+            .split("\n")
+            .map((line) => line.replace(/^>\s?/, "").trim())
+            .filter((line) => line && !/^-{3,}$/.test(line))
+            .join(" ");
+        return { title, summary: summaryText, sections };
+    };
+
+    const head = parse(guide);
+    const tail = parse(origin);
+    return {
+        title: head.title || tail.title,
+        summary: head.summary || tail.summary,
+        originTitle: guide.trim() ? tail.title : "",
+        sections: [...head.sections, ...tail.sections],
+    };
+}
+
+/** JSON 字段 → 定义列表；解析不了返回 null */
+function renderJsonSection(body) {
+    const text = String(body || "").trim();
+    if (!text.startsWith("{")) return null;
+    let data;
+    try {
+        data = JSON.parse(text);
+    } catch (error) {
+        return null;
+    }
+    const render = (value, depth) => {
+        if (value === null || value === undefined) return '<span class="hint">—</span>';
+        if (typeof value === "string" || typeof value === "number"
+            || typeof value === "boolean") {
+            return esc(String(value));
+        }
+        if (Array.isArray(value)) {
+            if (!value.length) return '<span class="hint">（空）</span>';
+            if (value.every((item) => typeof item !== "object" || item === null)) {
+                return `<ul class="mem-json-list">${value
+                    .map((item) => `<li>${esc(String(item))}</li>`).join("")}</ul>`;
+            }
+            return value.map((item) => `<div class="mem-json-item">${render(item, depth + 1)}</div>`).join("");
+        }
+        if (depth > 3) return '<span class="hint">…</span>';
+        return `<dl class="mem-json">${Object.entries(value).map(([key, item]) => `
+            <dt>${esc(key)}</dt><dd>${render(item, depth + 1)}</dd>`).join("")}</dl>`;
+    };
+    return render(data, 0);
+}
+
+function memoryDetailHtml(data) {
+    const parsed = splitMemoryContent(data.content);
+    const chips = [];
+    if (data.stakeholder) {
+        chips.push(`<span class="proj-tag cust">${esc(data.stakeholder)}</span>`);
+    } else {
+        chips.push('<span class="proj-tag">通用</span>');
+    }
+    if (data.category) chips.push(`<span class="badge">${esc(data.category)}</span>`);
+    if (data.matched_in) chips.push(`<span class="badge">${esc(data.matched_in)}</span>`);
+    if (data.owner) chips.push(`<span class="proj-member">${esc(data.owner)}</span>`);
+    if (data.collected_at) {
+        chips.push(`<span class="hint">归集于 ${esc(fmtTime(data.collected_at))}</span>`);
+    }
+
+    const sections = parsed.sections.map((section) => {
+        const isChat = /chatlog|对话/i.test(section.label);
+        const body = section.body.join("\n").trim();
+        if (!body) return "";
+        const json = isChat ? null : renderJsonSection(body);
+        const inner = json !== null ? json : renderMarkdown(body);
+        if (isChat) {
+            return `<details class="mem-section mem-chat">
+                <summary>${esc(section.label)}（点开看完整对话）</summary>
+                <div class="mem-section-body">${inner}</div>
+            </details>`;
+        }
+        return `<div class="mem-section">
+            <div class="mem-section-label">${esc(section.label)}</div>
+            <div class="mem-section-body">${inner}</div>
+        </div>`;
+    }).join("");
+
+    return `<div class="mem-detail">
+        <div class="mem-detail-head">
+            <div class="mem-detail-title">${esc(parsed.title || data.title || "")}</div>
+            ${parsed.originTitle ? `<div class="mem-title-en">${esc(parsed.originTitle)}</div>` : ""}
+            <div class="mem-detail-chips">${chips.join("")}</div>
+        </div>
+        ${parsed.summary ? `<div class="mem-detail-summary">${esc(parsed.summary)}</div>` : ""}
+        <div class="mem-sections">${sections || '<div class="empty">这条记忆没有正文。</div>'}</div>
+        <div class="mem-detail-foot">
+            <span class="hint mono">${esc(data.source || "")}</span>
+        </div>
+    </div>`;
+}
+
+/** 点一行展开/收起详情；内容懒加载并缓存 */
+async function toggleMemoryDetail(uri, row) {
+    const table = row.closest("table");
+    if (!table) return;
+    const existing = row.nextElementSibling;
+    if (existing && existing.classList.contains("mem-detail-row")) {
+        existing.remove();
+        row.classList.remove("is-open");
+        return;
+    }
+    document.querySelectorAll(".mem-detail-row").forEach((node) => node.remove());
+    document.querySelectorAll(".mem-row.is-open").forEach((node) => node.classList.remove("is-open"));
+
+    const detailRow = document.createElement("tr");
+    detailRow.className = "mem-detail-row";
+    const cell = document.createElement("td");
+    cell.colSpan = 4;
+    cell.innerHTML = '<div class="empty">加载中…</div>';
+    detailRow.appendChild(cell);
+    row.parentNode.insertBefore(detailRow, row.nextSibling);
+    row.classList.add("is-open");
+
+    try {
+        let data = MEM_DETAIL_CACHE.get(uri);
+        if (!data) {
+            data = await api(`/api/projects/memory?uri=${encodeURIComponent(uri)}`);
+            MEM_DETAIL_CACHE.set(uri, data);
+        }
+        cell.innerHTML = memoryDetailHtml(data);
+    } catch (error) {
+        cell.innerHTML = `<div class="notice err">读取失败：${esc(error.message)}</div>`;
+    }
+}
+
+/** 给记忆表的每一行绑展开事件（详情渲染后统一调用） */
+function bindMemoryRows() {
+    document.querySelectorAll("tr.mem-row").forEach((row) => {
+        row.onclick = () => toggleMemoryDetail(row.dataset.memUri || "", row);
+    });
+}
