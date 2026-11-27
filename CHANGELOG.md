@@ -8,6 +8,22 @@
 
 ---
 
+## 0.30.3 — 2026-11-27
+
+- **修复：项目记忆表列错位的真正原因 —— CSS 类名撞车**。
+  `memory.css` 里 `.mem-row { display: flex }` 是记忆库页面**div 列表**用的样式，
+  而项目记忆表格的行也叫 `mem-row`，于是每个 `<tr>` 被设成 `display: flex`、
+  `<td>` 变成 `display: block` —— 数据行彻底脱离表格列布局，挤在中间，
+  而表头仍在表列里，表现为「表头和数据对不上」。
+  真机实测（CDP 读计算样式）：错位时 `tr.display = flex`、`td.display = block`；
+  改名后恢复 `table-row` / `table-cell`，表头与数据行坐标完全一致
+  （451 / 1018 / 1128 / 1238，宽度 567 / 110 / 110 / 130）。
+- 类名统一加前缀：`.mem-row` → `.pmem-row`、`.mem-detail-row` → `.pmem-detail-row`，
+  避免再与记忆库的 div 列表样式互相污染。
+- 真机验证：点击记忆行展开正常（详情行 colspan=4、摘要块、4 个字段卡片、左边界与表格对齐）。
+
+---
+
 ## 0.30.2 — 2026-11-27
 
 - **记忆表改用固定列宽**：`table-layout: fixed` + `<colgroup>`（标题自动、干系人 110px、

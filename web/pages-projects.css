@@ -629,17 +629,17 @@
  * 注意：项目是**浅色主题**，变量是 --border / --bg-panel / --text-1~3 / --brand，
  * 不是 --line / --surface / --accent（那套不存在，写了会全掉默认值 → 错版）。
  */
-.mem-row { cursor: pointer; }
-.mem-row:hover > td { background: var(--bg-hover); }
-.mem-row.is-open > td { background: var(--brand-light); }
+.pmem-row { cursor: pointer; }
+.pmem-row:hover > td { background: var(--bg-hover); }
+.pmem-row.is-open > td { background: var(--brand-light); }
 .mem-caret {
     display: inline-block;
     width: 14px;
     color: var(--text-3);
     transition: transform var(--dur) var(--ease);
 }
-.mem-row.is-open .mem-caret { transform: rotate(90deg); }
-.mem-detail-row > td {
+.pmem-row.is-open .mem-caret { transform: rotate(90deg); }
+.pmem-detail-row > td {
     padding: 0 !important;
     background: var(--bg-subtle);
     border-bottom: 1px solid var(--border);

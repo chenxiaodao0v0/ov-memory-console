@@ -161,16 +161,16 @@ async function toggleMemoryDetail(uri, row) {
     const table = row.closest("table");
     if (!table) return;
     const existing = row.nextElementSibling;
-    if (existing && existing.classList.contains("mem-detail-row")) {
+    if (existing && existing.classList.contains("pmem-detail-row")) {
         existing.remove();
         row.classList.remove("is-open");
         return;
     }
-    document.querySelectorAll(".mem-detail-row").forEach((node) => node.remove());
-    document.querySelectorAll(".mem-row.is-open").forEach((node) => node.classList.remove("is-open"));
+    document.querySelectorAll(".pmem-detail-row").forEach((node) => node.remove());
+    document.querySelectorAll(".pmem-row.is-open").forEach((node) => node.classList.remove("is-open"));
 
     const detailRow = document.createElement("tr");
-    detailRow.className = "mem-detail-row";
+    detailRow.className = "pmem-detail-row";
     const cell = document.createElement("td");
     cell.colSpan = 4;
     cell.innerHTML = '<div class="empty">加载中…</div>';
@@ -192,7 +192,7 @@ async function toggleMemoryDetail(uri, row) {
 
 /** 给记忆表的每一行绑展开事件（详情渲染后统一调用） */
 function bindMemoryRows() {
-    document.querySelectorAll("tr.mem-row").forEach((row) => {
+    document.querySelectorAll("tr.pmem-row").forEach((row) => {
         row.onclick = () => toggleMemoryDetail(row.dataset.memUri || "", row);
     });
 }

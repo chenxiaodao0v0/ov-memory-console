@@ -402,7 +402,7 @@ function projectDetailHtml(project) {
         .concat([...names].sort().map((name) => [name, name]))
         .map(([key, label]) => `<button class="proj-filter${filter === key ? " is-active" : ""}"
             data-stakeholder-filter="${esc(key)}">${esc(label)}</button>`).join("");
-    const memoryRows = matched.slice(0, 100).map((item) => `<tr class="mem-row"
+    const memoryRows = matched.slice(0, 100).map((item) => `<tr class="pmem-row"
         data-mem-uri="${esc(item.uri)}" title="点击展开详情">
         <td class="mem-title"><span class="mem-caret">▸</span>${esc(item.title)}${item.title_en ? `<div class="mem-title-en">${esc(item.title_en)}</div>` : ""}</td>
         <td>${esc((item.stakeholder || "").trim() || "通用")}</td>

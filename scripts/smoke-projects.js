@@ -380,7 +380,7 @@ const TEST_BODY = `
     const row1 = makeRow("viking://resources/projects/aitr/memory/a.md");
     fakeRows.push(row1);
     document.querySelectorAll = (selector) => {
-        if (selector === "tr.mem-row") return fakeRows;
+        if (selector === "tr.pmem-row") return fakeRows;
         return [];
     };
     document.createElement = (tag) => ({
