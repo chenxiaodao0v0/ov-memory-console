@@ -24,6 +24,9 @@ let PROJECT_STATE = {
     formMembers: null, formAdmin: "", formCustomers: [],
     // 项目记忆表的干系人筛选："" = 全部，__generic__ = 通用，其余为客户名
     stakeholderFilter: "",
+    // 左栏收件箱：当前展开的客户 + 它的记忆列表
+    inboxCustomer: "",
+    inboxMemories: [],
 };
 
 async function renderProjectsPage() {
@@ -85,9 +88,7 @@ function paintProjects() {
     // 左栏正文：判定服务状态 → 收件箱 → 项目卡片列表 → 租户名单（折叠）
     const list = el("projectList");
     if (list) {
-        list.innerHTML = `${jevStatusBar()}
-            ${total ? inboxBanner(inbox, total) : ""}
-            <div class="proj-side-list" id="projectTiles">${tiles}</div>
+        list.innerHTML = `<div class="proj-side-list" id="projectTiles">${tiles}</div>
             <div class="panel proj-whitelist">
                 <details>
                     <summary>租户名单 <span class="hint">客户已降级为标签，但标签候选仍取自这份名单</span></summary>
@@ -96,8 +97,21 @@ function paintProjects() {
             </div>`;
     }
 
-    const buildBtn = el("buildFromInbox");
-    if (buildBtn) buildBtn.onclick = () => openProjectForm(null);
+    // 收件箱固定在左栏底部（它不属于任何项目，放列表里会被项目淹没）
+    const foot = el("inboxFoot");
+    if (foot) {
+        foot.innerHTML = inboxFootHtml(inbox, total);
+        const toggle = el("inboxToggle");
+        if (toggle) {
+            toggle.onclick = () => {
+                const box = el("inboxCustomers");
+                if (box) box.hidden = !box.hidden;
+            };
+        }
+        document.querySelectorAll("[data-inbox-customer]").forEach((btn) => {
+            btn.onclick = () => openInbox(btn.dataset.inboxCustomer);
+        });
+    }
 
     document.querySelectorAll(".proj-filter").forEach((btn) => {
         btn.onclick = () => { PROJECT_STATE.filter = btn.dataset.filter; paintProjects(); };
@@ -123,6 +137,62 @@ function paintProjects() {
     if (wlHost && !wlHost.innerHTML.trim()) {
         if (typeof renderWhitelistPanel === "function") renderWhitelistPanel("whitelistHost");
     }
+}
+
+/** 左下角收件箱：计数 + 展开客户列表；点客户在右栏看里面有哪些记忆 */
+function inboxFootHtml(inbox, total) {
+    const oldest = PROJECT_STATE.inboxOldest || 0;
+    const current = PROJECT_STATE.inboxCustomer || "";
+    const rows = Object.entries(inbox).map(([name, count]) => `<button
+        class="inbox-cust${current === name ? " is-active" : ""}"
+        data-inbox-customer="${esc(name)}" title="查看这 ${count} 条记忆">
+        <span>${esc(name === "_unknown" ? "未识别客户" : name)}</span><b>${count}</b></button>`).join("");
+    return `<button class="inbox-toggle" id="inboxToggle">
+            <span class="inbox-title">收件箱</span>
+            <b>${total}</b>
+            ${oldest ? `<span class="hint${oldest >= 30 ? " inbox-overdue" : ""}">最老 ${oldest} 天</span>` : ""}
+            <span class="grow"></span>
+            <span class="inbox-caret">▾</span>
+        </button>
+        <div class="inbox-customers" id="inboxCustomers"${current ? "" : " hidden"}>
+            ${rows || '<div class="hint">收件箱是空的</div>'}
+        </div>`;
+}
+
+async function openInbox(customer) {
+    PROJECT_STATE.open = null;
+    PROJECT_STATE.detail = null;
+    PROJECT_STATE.inboxCustomer = customer;
+    PROJECT_STATE.inboxMemories = [];
+    paintProjects();
+    try {
+        const data = await api(`/api/projects/inbox?customer=${encodeURIComponent(customer)}`);
+        if (PROJECT_STATE.inboxCustomer !== customer) return;
+        PROJECT_STATE.inboxMemories = data.memories || [];
+        renderDetailPanel(false);
+    } catch (error) {
+        setStatus(`读取收件箱失败：${error.message}`, "err");
+    }
+}
+
+function closeInbox() {
+    PROJECT_STATE.inboxCustomer = "";
+    PROJECT_STATE.inboxMemories = [];
+    paintProjects();
+}
+
+/** 收件箱记忆表：点行展开正文，和项目记忆用同一套展开逻辑 */
+function inboxTableHtml(items) {
+    const rows = items.map((item) => `<tr class="pmem-row" data-mem-uri="${esc(item.uri)}"
+        title="点击展开详情">
+        <td class="mem-title"><span class="mem-caret">▸</span>${esc(item.title)}</td>
+        <td>${esc(item.category || "—")}</td>
+        <td>${esc(item.owner || "—")}</td>
+        <td>${esc(fmtTime(item.collected_at))}</td>
+    </tr>`).join("");
+    return `<table class="mem-table">
+        <thead><tr><th>标题</th><th>类别</th><th>归属人</th><th>归集时间</th></tr></thead>
+        <tbody>${rows}</tbody></table>`;
 }
 
 function inboxBanner(inbox, total) {
@@ -205,6 +275,8 @@ function selectProject(id) {
     // 判定在后台继续，回到这个项目还能看到结果/进度。
     // 干系人筛选跟着项目走，换项目就重置（否则会看到「空列表」以为没记忆）
     if (PROJECT_STATE.open !== id) PROJECT_STATE.stakeholderFilter = "";
+    PROJECT_STATE.inboxCustomer = "";
+    PROJECT_STATE.inboxMemories = [];
     PROJECT_STATE.open = PROJECT_STATE.open === id ? null : id;
     PROJECT_STATE.scrollToDetail = Boolean(PROJECT_STATE.open);
     PROJECT_STATE.detail = null;
@@ -239,6 +311,27 @@ function renderDetailPanel(scroll) {
     const id = PROJECT_STATE.open;
     const project = id ? PROJECT_STATE.projects.find((p) => p.project_id === id) : null;
     const hint = el("projectDetailHint");
+    // 收件箱态优先：右栏显示该客户收件箱里的记忆列表
+    if (PROJECT_STATE.inboxCustomer) {
+        const customer = PROJECT_STATE.inboxCustomer;
+        const items = PROJECT_STATE.inboxMemories || [];
+        if (hint) hint.textContent = `收件箱 · ${customer}`;
+        host.innerHTML = `<div class="panel">
+            <div class="panel-head">
+                <span class="panel-title">收件箱 · ${esc(customer)}</span>
+                <span class="badge">${items.length}</span>
+                <span class="grow"></span>
+                <button class="btn btn-sm" id="closeInboxBtn">收起</button>
+            </div>
+            <div class="proj-detail-body">
+                ${items.length ? inboxTableHtml(items)
+                    : '<div class="empty">这个客户的收件箱是空的（可能刚被判定归入项目）。</div>'}
+            </div>
+        </div>`;
+        el("closeInboxBtn").onclick = () => closeInbox();
+        bindMemoryRows();
+        return;
+    }
     if (!project) {
         PROJECT_STATE.open = null;
         if (hint) hint.textContent = "";

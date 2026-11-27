@@ -122,8 +122,18 @@ def route_project_delete(client: OVClient, query: dict[str, list[str]],
 
 def route_project_inbox(client: OVClient, query: dict[str, list[str]],
                         body: dict[str, Any] | None) -> dict[str, Any]:
-    """收件箱：客户明确但项目未定的记忆。带最老天数，供前端标红。"""
+    """收件箱：客户明确但项目未定的记忆。
+
+    不带 `customer` 参数 → 按客户分组的计数（侧栏用）；
+    带 `customer` → 该客户收件箱里的记忆列表（点开查看用）。
+    """
+    from src.domain.tenantmem.projects import inbox_memories
+
     key, _ = _require_admin(client)
+    customer = str(_param(query, "customer") or "").strip()
+    if customer:
+        return {"customer": customer,
+                "memories": inbox_memories(client, key, customer)}
     return inbox_summary(client, key)
 
 
@@ -298,14 +308,17 @@ def route_project_memory(client: OVClient, query: dict[str, list[str]],
     防止拿这个接口当任意文件读取用。
     """
     from src.domain.tenantmem.collector import parse_header, sanitize_title, strip_header
-    from src.domain.tenantmem.projects import PROJECTS_ROOT, MEMORY_SUBDIR
+    from src.domain.tenantmem.projects import (
+        INBOX_NAME, MEMORY_SUBDIR, PROJECTS_ROOT,
+    )
 
     uri = str(_param(query, "uri") or "").strip()
     if not uri:
         raise OVError(HTTP_BAD_REQUEST, "缺少 uri")
     prefix = f"{PROJECTS_ROOT}/"
-    if not uri.startswith(prefix) or f"/{MEMORY_SUBDIR}/" not in uri:
-        raise OVError(HTTP_BAD_REQUEST, "只能读项目记忆目录下的副本")
+    in_project = f"/{MEMORY_SUBDIR}/" in uri or f"/{INBOX_NAME}/" in uri
+    if not uri.startswith(prefix) or not in_project:
+        raise OVError(HTTP_BAD_REQUEST, "只能读项目记忆或收件箱目录下的副本")
     key, _ = _require_admin(client)
     try:
         raw = client.read_uri(key, uri)
@@ -314,6 +327,11 @@ def route_project_memory(client: OVClient, query: dict[str, list[str]],
 
     meta = parse_header(raw)
     content = strip_header(raw)
+    # 收件箱副本没有中文导读块（没有 zh_title），标题要能从正文里兜出来，
+    # 否则详情头部是空的
+    from src.domain.tenantmem.features import build_feature
+
+    feature = build_feature({"uri": uri, "category": meta.get("category", "")}, content)
     # 中文导读块后面的英文原文标题：`（以下为原文，未改动）` 之后第一个 H1
     title_en = ""
     marker = "（以下为原文，未改动）"
@@ -325,7 +343,7 @@ def route_project_memory(client: OVClient, query: dict[str, list[str]],
                 break
     return {
         "uri": uri,
-        "title": sanitize_title(str(meta.get("zh_title") or "")),
+        "title": sanitize_title(str(meta.get("zh_title") or "") or feature.title),
         "title_en": title_en,
         "summary": str(meta.get("zh_summary") or ""),
         "owner": meta.get("owner", ""),

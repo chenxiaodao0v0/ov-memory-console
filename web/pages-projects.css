@@ -900,3 +900,64 @@
 .proj-whitelist .hint { font-size: var(--fs-xs); }
 
 .proj-placeholder { min-height: 220px; }
+
+/* ---------- 左栏底部：收件箱（固定在下方，不随项目列表滚动） ---------- */
+.col-foot {
+    flex-shrink: 0;
+    border-top: 1px solid var(--border);
+    background: var(--bg-panel);
+}
+
+.inbox-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    padding: 8px 12px;
+    background: none;
+    border: 0;
+    cursor: pointer;
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+    text-align: left;
+}
+.inbox-toggle:hover { background: var(--bg-hover); }
+.inbox-toggle .inbox-title { font-weight: 600; color: var(--text-1); }
+.inbox-toggle b {
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--bg-subtle);
+    color: var(--text-2);
+    font-size: 11px;
+    text-align: center;
+}
+.inbox-caret { color: var(--text-3); font-size: 11px; }
+
+.inbox-customers {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0 8px 8px;
+    max-height: 220px;
+    overflow: auto;
+}
+.inbox-customers[hidden] { display: none !important; }
+
+.inbox-cust {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 9px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--bg-panel);
+    cursor: pointer;
+    font-size: var(--fs-sm);
+    color: var(--text-2);
+    text-align: left;
+}
+.inbox-cust:hover { background: var(--bg-hover); }
+.inbox-cust.is-active { border-color: var(--brand); background: var(--brand-light); }
+.inbox-cust b { color: var(--text-1); font-size: var(--fs-sm); }

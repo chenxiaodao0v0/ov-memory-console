@@ -420,6 +420,50 @@ def list_projects(client: OVClient, key: str) -> list[dict[str, Any]]:
     return out
 
 
+def inbox_memories(client: OVClient, key: str, customer: str) -> list[dict[str, Any]]:
+    """列出某个客户收件箱里的记忆副本（`_inbox/<客户>/*.md`）。
+
+    收件箱是「客户明确、项目未定」的暂存区，光有计数没法处理 ——
+    得能看到里面到底是哪几条，才能判断该建什么项目、或者直接丢弃。
+    """
+    from src.domain.tenantmem.collector import parse_header, sanitize_title, strip_header
+    from src.domain.tenantmem.features import build_feature
+
+    base = inbox_uri(customer)
+    try:
+        nodes = client.list_tree(key, base)
+    except OVError as exc:
+        if exc.status == 404:
+            return []
+        raise
+
+    out: list[dict[str, Any]] = []
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("isDir"):
+            continue
+        uri = str(node.get("uri") or "")
+        name = uri.rsplit("/", 1)[-1]
+        if not name.endswith(".md") or name.startswith("."):
+            continue
+        try:
+            raw = client.read_uri(key, uri)
+        except OVError:
+            continue
+        meta = parse_header(raw)
+        feature = build_feature({"uri": uri, "category": meta.get("category", "")},
+                                strip_header(raw))
+        out.append({
+            "uri": uri,
+            "title": sanitize_title(str(meta.get("zh_title") or "") or feature.title),
+            "category": meta.get("category", ""),
+            "owner": meta.get("owner", ""),
+            "source": meta.get("source", ""),
+            "collected_at": meta.get("collected_at", ""),
+        })
+    out.sort(key=lambda item: item.get("collected_at") or "", reverse=True)
+    return out
+
+
 def inbox_summary(client: OVClient, key: str) -> dict[str, Any]:
     """收件箱统计：按客户分组计数 + 最老一条几天了。
 

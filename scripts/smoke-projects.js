@@ -67,7 +67,7 @@ const DETAIL = {
 
 const elements = {};
 // 项目页的静态容器（index.html 里的骨架，paintProjects 直接往里写）
-["projectCount", "projectToolbar", "projectList", "projectDetailHost",
+["projectCount", "projectToolbar", "projectList", "inboxFoot", "projectDetailHost",
  "projectDetailHint", "projectDetailScroll", "batchJudgeHost", "projectFormHost",
  "reloadProjects", "newProject", "whitelistHost", "projDetailBody",
  "judgeResultHost"].forEach((id) => makeEl(id));
@@ -190,8 +190,12 @@ const TEST_BODY = `
     ok("卡片是 article.proj-tile", html.includes('class="proj-tile"'));
     ok("不再使用纵向折叠 details", !html.includes("proj-card"));
     ok("渲染出 4 张卡片", (html.match(/class="proj-tile[ "]/g) || []).length === 4);
-    ok("收件箱横幅显示真实条数", html.includes("24 条待处理"));
-    ok("收件箱显示最老天数", html.includes("最老 12 天"));
+    // 收件箱已挪到左栏底部（独立的 #inboxFoot），不再在项目列表里
+    const footHtml = el("inboxFoot").innerHTML;
+    ok("收件箱放在左下角", !!el("inboxFoot") && footHtml.includes("inbox-toggle"));
+    ok("收件箱显示真实条数", footHtml.includes(">24"));
+    ok("收件箱显示最老天数", footHtml.includes("最老 12 天"));
+    ok("左栏不再显示判定状态条", !el("projectList").innerHTML.includes("jev-bar"));
     ok("未满 30 天不标红", !html.includes("inbox-overdue"));
     ok("状态筛选条存在", html.includes("proj-filter"));
     ok("卡片含目标摘要", html.includes("tile-goal"));
