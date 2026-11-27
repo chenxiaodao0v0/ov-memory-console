@@ -180,7 +180,10 @@ const TEST_BODY = `
     await flush();
 
     const html = el("projectsRoot").innerHTML;
-    ok("生成横向网格容器", html.includes('class="proj-tiles"'));
+    ok("项目列表在左栏", html.includes('class="proj-sidebar"')
+        && html.includes('class="proj-side-list"'));
+    ok("右侧是卡片详情区", html.includes('class="proj-main"')
+        && html.includes('id="projDetailPanel"'));
     ok("卡片是 article.proj-tile", html.includes('class="proj-tile"'));
     ok("不再使用纵向折叠 details", !html.includes("proj-card"));
     ok("渲染出 4 张卡片", (html.match(/class="proj-tile[ "]/g) || []).length === 4);

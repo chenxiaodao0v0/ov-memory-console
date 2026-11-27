@@ -769,3 +769,97 @@
 }
 .milestone-ev ul { margin: 4px 0 0; padding-left: 16px; font-size: 11px; color: var(--text-3); }
 .milestone-ev li { word-break: break-all; }
+
+/* ---------- 项目记忆：左侧项目列表 + 右侧卡片详情 ---------- */
+.proj-layout {
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    gap: 14px;
+    align-items: start;
+    margin-bottom: 14px;
+}
+
+.proj-sidebar {
+    position: sticky;
+    top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+}
+
+.proj-side-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.proj-side-title { font-size: var(--fs-md); font-weight: 600; color: var(--text-1); }
+.proj-side-actions { display: flex; gap: 6px; }
+.proj-side-actions .btn { width: 100%; }
+.btn-icon { padding: 3px 7px; line-height: 1; }
+
+.proj-side-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: calc(100vh - 300px);
+    overflow-y: auto;
+    padding-right: 2px;
+}
+
+/* 侧栏里的项目卡：紧凑一行块，不再是大网格卡 */
+.proj-side-list .proj-tile {
+    min-height: 0;
+    padding: 8px 10px;
+    gap: 4px;
+    border-radius: var(--r-sm);
+}
+
+.proj-side-list .tile-name { font-size: var(--fs-sm); }
+.proj-side-list .tile-tags { gap: 4px; }
+.proj-side-list .tile-tags .proj-tag { font-size: 10px; padding: 1px 5px; }
+.proj-side-list .tile-foot { font-size: 11px; }
+
+.proj-main { min-width: 0; }
+.proj-main .proj-detail-panel .panel { margin-bottom: 0; }
+
+.proj-placeholder {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 260px;
+    padding: 24px;
+    text-align: center;
+    background: var(--bg-panel);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--r-md);
+}
+
+.proj-placeholder-title { font-size: var(--fs-md); font-weight: 600; color: var(--text-2); }
+
+@media (max-width: 1000px) {
+    .proj-layout { grid-template-columns: 1fr; }
+    .proj-sidebar { position: static; }
+    .proj-side-list { max-height: 300px; }
+}
+
+/* 侧栏卡片里的目标只留一行，避免把列表撑高 */
+.proj-side-list .tile-goal {
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    font-size: 11px;
+    line-height: 1.5;
+}
+
+/* 类选择器里的 display 会盖掉浏览器默认的 [hidden] { display: none }，
+ * 导致占位块/详情面板明明 hidden 了还占着高度（实测占位块占 260px）。 */
+.proj-placeholder[hidden],
+.proj-detail-panel[hidden] { display: none !important; }

@@ -69,25 +69,31 @@ function paintProjects() {
     el("projectsRoot").innerHTML = `
         ${total ? inboxBanner(inbox, total) : ""}
         ${jevStatusBar()}
-        <div class="panel">
-            <div class="panel-head">
-                <span class="panel-title">项目</span>
-                <span class="badge">${PROJECT_STATE.projects.length}</span>
-                <span class="grow"></span>
-                <button class="btn btn-sm" id="reloadProjects">刷新</button>
-                <button class="btn btn-sm" id="judgeAllBtn">判定全部项目</button>
-                <button class="btn btn-sm btn-primary" id="newProject">新建项目</button>
+        <div class="proj-layout">
+            <aside class="proj-sidebar">
+                <div class="proj-side-head">
+                    <span class="proj-side-title">项目</span>
+                    <span class="badge">${PROJECT_STATE.projects.length}</span>
+                    <span class="grow"></span>
+                    <button class="btn btn-sm btn-icon" id="reloadProjects" title="刷新">↻</button>
+                    <button class="btn btn-sm btn-primary" id="newProject">新建</button>
+                </div>
+                <div class="proj-side-actions">
+                    <button class="btn btn-sm" id="judgeAllBtn">判定全部项目</button>
+                </div>
+                <div class="proj-filters">${filters}</div>
+                <div class="proj-side-list" id="projectTiles">${tiles}</div>
+            </aside>
+            <div class="proj-main">
+                <div id="batchJudgeHost"></div>
+                <div id="projDetailPlaceholder" class="proj-placeholder">
+                    <div class="proj-placeholder-title">从左侧选择项目</div>
+                    <div class="hint">右侧显示该项目的卡片：目标、干系人、关键里程碑、关联记忆与目录权限。</div>
+                </div>
+                <div id="projDetailPanel" class="proj-detail-panel" hidden></div>
+                <div id="projectFormHost"></div>
             </div>
-            <div class="panel-note">
-                项目 = 一次有始有终的交付。一个项目一套成员；客户和产品只是标签，
-                不再决定记忆放在哪。
-            </div>
-            <div class="proj-filters">${filters}</div>
         </div>
-        <div id="batchJudgeHost"></div>
-        <div class="proj-tiles" id="projectTiles">${tiles}</div>
-        <div id="projDetailPanel" class="proj-detail-panel" hidden></div>
-        <div id="projectFormHost"></div>
         <div class="panel" id="whitelistPanel">
             <div class="panel-head">
                 <span class="panel-title">租户名单</span>
@@ -241,12 +247,15 @@ function renderDetailPanel(scroll) {
     if (!panel) return;
     const id = PROJECT_STATE.open;
     const project = id ? PROJECT_STATE.projects.find((p) => p.project_id === id) : null;
+    const placeholder = el("projDetailPlaceholder");
     if (!project) {
         PROJECT_STATE.open = null;
         panel.hidden = true;
         panel.innerHTML = "";
+        if (placeholder) placeholder.hidden = false;
         return;
     }
+    if (placeholder) placeholder.hidden = true;
     const meta = PROJ_STATUS_META[project.status] || PROJ_STATUS_META.active;
     // 「距上次提炼新增了几条记忆」——只在详情已加载时才算得出来
     const detail = PROJECT_STATE.detail && PROJECT_STATE.detail.project_id === id
