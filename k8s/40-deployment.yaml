@@ -43,7 +43,9 @@ spec:
         # 在部署阶段就暴露，而不是上线后才发现 /api/health 一直 503。
         # 代价：PG 不可达时 Pod 会卡在 Init 阶段反复重试（这是 fail-fast，符合预期）。
         - name: init-db
-          image: REPLACE_ME/ov-memory-console:0.25.0
+          # tag 必须跟仓库 VERSION 一起改。保持旧 tag 时 IfNotPresent 会让节点
+          # 继续用本地缓存的旧镜像 —— 重建多少次都不会变，表现为「部署了但功能没上」。
+          image: REPLACE_ME/ov-memory-console:0.30.3
           imagePullPolicy: IfNotPresent
           command: ["python", "scripts/init_db.py"]
           env:
