@@ -30,6 +30,7 @@ const LOGOS = {
     codex: "assets/codex.svg",
     dsh: "assets/dsh.svg",
     workbuddy: "assets/workbuddy.png",
+    trae: "assets/trae.png",
 };
 // detail.js 复用这一份，避免两个文件各维护一套 logo 路径
 window.OVLogos = LOGOS;
