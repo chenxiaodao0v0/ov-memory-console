@@ -199,6 +199,49 @@ def route_compose_published(client: OVClient,
                               reverse=True)}
 
 
+def route_compose_bundle(client: OVClient,
+                         query: dict[str, list[str]]) -> dict[str, Any]:
+    """单个案例包的详情：标题、发布时间、发布目标、**正文**（抽屉里展示）。
+
+    正文从发布落点读：落点在共享区，管理员 key 才读得到（用户 key 只能读自己空间）。
+    """
+    user = _need((query.get("user") or [""])[0], "user")
+    bundle_id = _need((query.get("bundle_id") or [""])[0], "bundle_id")
+    records = [rec for rec in client.share_service.store.list(
+                   [STATUS_ACTIVE, STATUS_REVOKED], owner=user)
+               if (getattr(rec, "sync_policy", "") or "") == bundle_id]
+    if not records:
+        raise OVError(HTTP_NOT_FOUND, f"案例包不存在：{bundle_id}")
+
+    records.sort(key=lambda rec: rec.shared_at, reverse=True)
+    head = records[0]
+    name = head.share_uri.split("/")[-1]
+    title = name[:-3] if name.endswith(".md") else name
+    admin_key, _ = client.admin_key()
+    try:
+        content = client.read_uri(admin_key, head.share_uri)
+    except OVError as exc:
+        content = ""
+        read_error = str(exc)[:200]
+    else:
+        read_error = ""
+    targets = sorted(
+        ({"share_id": rec.share_id,
+          "scope": "team" if rec.team_id else "global",
+          "team_id": rec.team_id, "uri": rec.share_uri, "status": rec.status}
+         for rec in records),
+        key=lambda item: (item["scope"], item["team_id"] or ""))
+    return {
+        "bundle_id": bundle_id,
+        "title": title,
+        "created_at": head.shared_at,
+        "targets": targets,
+        "content": content,
+        "chars": len(content),
+        "read_error": read_error,
+    }
+
+
 def route_compose_revoke(client: OVClient,
                          body: dict[str, Any] | None) -> dict[str, Any]:
     """撤回。支持按 share_id 单条，或按 bundle_id 整包全收。"""

@@ -127,11 +127,15 @@ function composeBodyHtml() {
                     ${composeState.busy ? "生成中…" : "生成预览"}
                 </button>
                 ${composeState.task ? composeTaskHtml() : ""}
-                ${composeState.bundles.length ? `
-                    <div class="compose-side-block">
-                        <div class="compose-side-title">已发布 <span class="hint">${composeState.bundles.length} 个包</span></div>
-                        <div class="compose-bundle-scroll">${composeState.bundles.map(composeBundleHtml).join("")}</div>
-                    </div>` : ""}
+                <div class="compose-side-block">
+                    <div class="compose-side-title">已发布
+                        <span class="hint">${composeState.bundles.length
+                            ? `${composeState.bundles.length} 个包 · 点击看详情` : "还没有发布"}</span>
+                    </div>
+                    ${composeState.bundles.length
+                        ? `<div class="compose-bundle-scroll">${composeState.bundles.map(composeBundleHtml).join("")}</div>`
+                        : '<div class="hint">生成预览后选发布空间，发布过的包会出现在这里。</div>'}
+                </div>
             </aside>
         </div>
 
@@ -161,6 +165,109 @@ function caseRow(item) {
             </span>
         </label>
     `;
+}
+
+/* ---------- 抽屉：已发布案例包的详情 ---------- */
+
+function composeDrawerEsc(event) {
+    if (event.key === "Escape" && el("composeDrawer")) closeComposeDrawer();
+}
+
+function closeComposeDrawer() {
+    const node = el("composeDrawer");
+    if (node) node.remove();
+    document.body.style.overflow = "";
+    document.removeEventListener("keydown", composeDrawerEsc);
+}
+
+async function openComposeBundle(bundle) {
+    closeComposeDrawer();
+    const node = document.createElement("div");
+    node.className = "cmp-drawer";
+    node.id = "composeDrawer";
+    node.innerHTML = `
+        <div class="cmp-drawer-mask" id="cmpDrawerMask"></div>
+        <aside class="cmp-drawer-panel" role="dialog" aria-modal="true" aria-label="案例包详情">
+            <div class="cmp-drawer-head">
+                <div class="cmp-drawer-heading">
+                    <div class="cmp-drawer-kicker">已发布案例包</div>
+                    <div class="cmp-drawer-title">${esc(bundle.title || "（未命名）")}</div>
+                    <div class="cmp-drawer-sub">${esc(fmtTime(bundle.created_at))}</div>
+                </div>
+                <span class="grow"></span>
+                <button class="btn btn-sm" id="cmpDrawerClose">关闭</button>
+            </div>
+            <div class="cmp-drawer-body" id="cmpDrawerBody">
+                <div class="empty">正在读取正文…</div>
+            </div>
+        </aside>`;
+    document.body.appendChild(node);
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", composeDrawerEsc);
+    el("cmpDrawerClose").onclick = closeComposeDrawer;
+    el("cmpDrawerMask").onclick = closeComposeDrawer;
+
+    try {
+        const detail = await api(`/api/compose/bundle?user=${encodeURIComponent(composeUser())}`
+            + `&bundle_id=${encodeURIComponent(bundle.bundle_id)}`);
+        const body = el("cmpDrawerBody");
+        if (!body) return;
+        body.innerHTML = composeBundleDetailHtml(detail);
+        bindComposeDrawerActions(detail);
+    } catch (error) {
+        const body = el("cmpDrawerBody");
+        if (body) body.innerHTML = `<div class="notice err">读取失败：${esc(error.message)}</div>`;
+    }
+}
+
+function composeBundleDetailHtml(detail) {
+    const targets = detail.targets || [];
+    const active = targets.filter((t) => t.status !== "revoked");
+    return `
+        <div class="cmp-section">
+            <div class="cmp-section-title">发布位置（${targets.length} 处）</div>
+            <ul class="cmp-targets">
+                ${targets.map((t) => `
+                    <li>
+                        <span class="compose-chip">${t.scope === "global"
+                            ? "全员共享区" : "团队 " + esc(teamName(t.team_id))}</span>
+                        ${t.status === "revoked"
+                            ? '<span class="cmp-state is-off">已撤销</span>'
+                            : `<span class="cmp-state is-on">生效中</span>
+                               <button class="btn btn-sm" data-revoke="${esc(t.share_id)}">撤回</button>`}
+                    </li>`).join("")}
+            </ul>
+            ${active.length > 1 ? `
+                <button class="btn btn-sm" data-revoke-bundle="${esc(detail.bundle_id)}">
+                    全部撤回（${active.length} 处）
+                </button>` : ""}
+        </div>
+        <div class="cmp-section">
+            <div class="cmp-section-title">正文
+                <span class="hint">${detail.chars} 字符</span>
+            </div>
+            ${detail.read_error
+                ? `<div class="notice warn">正文读取失败：${esc(detail.read_error)}</div>`
+                : `<div class="md-body cmp-content">${renderMarkdown(detail.content || "")}</div>`}
+        </div>`;
+}
+
+function bindComposeDrawerActions(detail) {
+    document.querySelectorAll("#composeDrawer [data-revoke]").forEach((btn) => {
+        btn.onclick = async () => {
+            if (!confirm("确认撤回这一处的共享？")) return;
+            await revokeCompose({ share_id: btn.dataset.revoke });
+            closeComposeDrawer();
+        };
+    });
+    document.querySelectorAll("#composeDrawer [data-revoke-bundle]").forEach((btn) => {
+        btn.onclick = async () => {
+            const count = (detail.targets || []).filter((t) => t.status !== "revoked").length;
+            if (!confirm(`确认撤回这个案例包在 ${count} 处的共享？`)) return;
+            await revokeCompose({ bundle_id: btn.dataset.revokeBundle });
+            closeComposeDrawer();
+        };
+    });
 }
 
 /** 右栏「已选 N 个案例」块：勾选变化时只重绘这一块，不动 textarea */
@@ -299,28 +406,21 @@ function composePreviewHtml() {
 
 function composeBundleHtml(bundle) {
     const active = bundle.targets.filter((t) => t.status !== "revoked");
+    const scopes = bundle.targets.map((t) => `<span class="compose-chip">${t.scope === "global"
+        ? "全员共享区" : "团队 " + esc(teamName(t.team_id))}</span>`).join("");
     return `
-        <div class="compose-bundle">
-            <div class="compose-bundle-head">
-                <span class="compose-bundle-name" title="${esc(bundle.title || "")}">${esc(bundle.title || "（未命名）")}</span>
-                <span class="hint">${esc(fmtTime(bundle.created_at))}</span>
-            </div>
-            <ul class="compose-bundle-targets">
-                ${bundle.targets.map((t) => `
-                    <li>
-                        <span class="compose-scope">${t.scope === "global"
-                            ? "全员共享区" : "团队 " + esc(teamName(t.team_id))}</span>
-                        ${t.status === "revoked"
-                            ? '<span class="compose-revoked">已撤销</span>'
-                            : `<span class="compose-active">生效中</span>
-                               <button class="btn btn-sm" data-revoke="${esc(t.share_id)}">撤回</button>`}
-                    </li>`).join("")}
-            </ul>
-            ${active.length > 1 ? `
-                <button class="btn btn-sm" data-revoke-bundle="${esc(bundle.bundle_id)}">
-                    全部撤回（${active.length} 处）
-                </button>` : ""}
-        </div>`;
+        <button type="button" class="compose-bundle" data-bundle="${esc(bundle.bundle_id)}"
+                title="点击查看案例详情">
+            <span class="compose-bundle-top">
+                <span class="compose-bundle-name">${esc(bundle.title || "（未命名）")}</span>
+                <span class="compose-bundle-arrow" aria-hidden="true">›</span>
+            </span>
+            <span class="compose-bundle-meta">
+                <span class="compose-bundle-time">${esc(fmtTime(bundle.created_at))}</span>
+                <span class="compose-bundle-count">${active.length} 处生效</span>
+            </span>
+            <span class="compose-bundle-scopes">${scopes}</span>
+        </button>`;
 }
 
 function teamName(teamId) {
@@ -428,11 +528,16 @@ function bindCompose() {
         if (publish) publish.onclick = publishCompose;
     }
 
-    document.querySelectorAll("[data-revoke]").forEach((btn) => {
-        btn.onclick = () => revokeCompose({ share_id: btn.dataset.revoke });
+    document.querySelectorAll("[data-bundle]").forEach((btn) => {
+        const bundle = composeState.bundles.find((b) => b.bundle_id === btn.dataset.bundle);
+        btn.onclick = () => { if (bundle) openComposeBundle(bundle); };
     });
-    document.querySelectorAll("[data-revoke-bundle]").forEach((btn) => {
-        btn.onclick = () => revokeCompose({ bundle_id: btn.dataset.revokeBundle });
+    // 抽屉打开时才有 [data-revoke-bundle]，这里兜底绑定列表页可能残留的撤回按钮
+    document.querySelectorAll(".compose-bundle [data-revoke]").forEach((btn) => {
+        btn.onclick = (event) => {
+            event.stopPropagation();
+            revokeCompose({ share_id: btn.dataset.revoke });
+        };
     });
 }
 
