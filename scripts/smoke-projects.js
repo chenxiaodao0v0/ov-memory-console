@@ -217,8 +217,9 @@ const TEST_BODY = `
     ok("点击后选中态", el("projectList").innerHTML.includes("is-selected"));
     ok("详情面板显示", el("projDetailPanel").hidden === false);
     const detail = el("projDetailBody").innerHTML;
-    ok("详情含真实 ACL 快照", detail.includes("restricted"));
-    ok("详情含 ACL 成员", detail.includes("manage") && detail.includes("read"));
+    ok("详情用大白话说可见范围", detail.includes("仅项目成员可见"));
+    ok("详情含成员与中文权限级别", detail.includes("alice") && detail.includes("可管理")
+        && detail.includes("只读"));
     ok("详情含记忆列表", detail.includes("拜访小美确认排期"));
     ok("详情含目录路径", detail.includes("viking://resources/projects/anta-peilian-01"));
 

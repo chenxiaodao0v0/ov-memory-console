@@ -14,14 +14,21 @@ function projectDetailHtml(project) {
     const period = project.ended_at
         ? `${esc(project.started_at)} ~ ${esc(project.ended_at)}`
         : `${esc(project.started_at)} ~ 进行中`;
+    // 可见范围：用「谁能看到」这种白话说，不暴露 ACL / restricted / manage 这些词
     const acl = project.acl || {};
-    const effective = (acl.effective || [])
-        .map((e) => `<span class="proj-member">${esc(e.principal)}<i>${esc(e.level)}</i></span>`).join("");
+    const LEVEL_TEXT = { manage: "可管理", write: "可编辑", read: "只读" };
+    const aclPeople = (acl.effective || []).map((entry) => {
+        const raw = String(entry.principal || "");
+        const name = raw.startsWith("user:") ? raw.slice(5)
+            : raw.startsWith("group:") ? `群组 · ${raw.slice(6)}` : raw;
+        const level = LEVEL_TEXT[entry.level] || "";
+        return `<span class="proj-member">${esc(name)}<i>${esc(level)}</i></span>`;
+    }).join("");
     const aclLine = acl.error
-        ? `<span class="notice err">读取失败：${esc(acl.error)}</span>`
-        : `${acl.tight ? '<span class="badge ok">已收紧</span>' : '<span class="badge warn">未收紧</span>'}
-           <span class="badge">${esc(acl.acl_mode || "inherit")}</span>
-           ${effective || '<span class="hint">没有显式条目</span>'}`;
+        ? '<span class="notice err">权限信息暂时没读到，刷新页面再试一次</span>'
+        : `${acl.tight ? '<span class="badge ok">仅项目成员可见</span>'
+                       : '<span class="badge">跟随上级目录的权限</span>'}
+           ${aclPeople || '<span class="hint">还没有单独授权的人</span>'}`;
     const errors = (project.errors || [])
         .map((e) => `<div class="notice warn">${esc(e)}</div>`).join("");
     const memories = project.memories || [];
@@ -114,7 +121,7 @@ function projectDetailHtml(project) {
                 <div class="proj-value">${members || '<span class="hint">没有成员</span>'}</div>
             </div>
             <div class="proj-field proj-goal">
-                <div class="proj-label">目录权限（服务端实时 ACL）</div>
+                <div class="proj-label">谁能看到这个项目</div>
                 <div class="proj-value">${aclLine}</div>
             </div>
         </div>

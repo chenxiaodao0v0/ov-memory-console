@@ -341,7 +341,7 @@ async function saveProjectForm() {
             body: JSON.stringify(record),
         });
         closeProjectForm();
-        const aclNote = data.acl_changed ? "，目录权限已更新" : "";
+        const aclNote = data.acl_changed ? "，可见范围已更新" : "";
         setStatus(`项目「${name}」已保存${aclNote}`, "ok");
         PROJECT_STATE.detail = null;
         await loadProjects();
