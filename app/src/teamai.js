@@ -294,7 +294,12 @@ async function syncSkillFiles(name, enabled) {
         return { done: [], skipped: [], error: `团队仓库里没有 ${name}` };
     }
 
-    const results = await Promise.all(skillTargets().map(async (target) => {
+    // DSH 的 skill-filesystem provider 除 ~/.dsh/skills 外还扫 ~/.agents/skills
+    // （agentsHome 默认根）。teamai 早期用它投递过技能，App 若不同步删，
+    // 关掉的技能会被 DSH 从这个根重新加载——新会话也照样能看到。
+    // 它不算第 6 个客户端，只是 DSH 的第二个目录，所以并入增删但不计入 N/5。
+    const targets = [...skillTargets(), { tool: "agents", dir: path.join(os.homedir(), ".agents", "skills") }];
+    const results = await Promise.all(targets.map(async (target) => {
         const dest = path.join(target.dir, name);
         try {
             if (enabled) {
