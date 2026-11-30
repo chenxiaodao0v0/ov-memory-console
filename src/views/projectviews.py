@@ -451,6 +451,11 @@ def route_project_milestones(client: OVClient, query: dict[str, list[str]],
         raise OVError(HTTP_BAD_REQUEST, "缺少项目 id")
     key, _ = _require_admin(client)
     dry_run = bool(payload.get("dry_run", False))
+    # 同一项目并发提炼会互相抢 _project.md 的写锁（OV 返回 409），
+    # 白烧一次模型调用，所以这里直接挡掉重复提交。
+    for running in jobs.active():
+        if running.get("kind") == "milestone" and running.get("label") == project_id:
+            raise OVError(409, "该项目已有提炼任务在进行中，等它完成再点")
     # 默认异步：提炼要调一次大模型（约 40 秒），同步请求会让页面干等。
     # 进度由右下角「任务悬浮球」显示；dry_run 保持同步，方便排查。
     if payload.get("async", True) and not dry_run:

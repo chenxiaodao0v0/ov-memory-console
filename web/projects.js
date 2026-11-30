@@ -582,6 +582,11 @@ async function refineMilestones(id) {
         }
         trackJob(res, {
             onDone: async (job) => {
+                const fresh = el("milestoneBtn");
+                if (fresh) {
+                    fresh.disabled = false;
+                    fresh.textContent = "提炼里程碑";
+                }
                 const result = (job && job.result) || {};
                 if (job.status === "failed") {
                     setStatus(`提炼失败：${((job.errors || [])[0] || {}).error || "未知原因"}`,
@@ -599,11 +604,10 @@ async function refineMilestones(id) {
         });
     } catch (error) {
         setStatus(`提炼失败：${error.message}`, "err");
-    } finally {
         const fresh = el("milestoneBtn");
         if (fresh) {
             fresh.disabled = false;
-            if (fresh.textContent.includes("已提交")) fresh.textContent = "提炼里程碑";
+            fresh.textContent = "提炼里程碑";
         }
     }
 }

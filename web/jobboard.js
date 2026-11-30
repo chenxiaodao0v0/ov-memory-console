@@ -19,7 +19,7 @@ let jobPollTimer = null;
 let jobTracked = {};                       // job_id -> 最近快照
 let jobCallbacks = {};                     // job_id -> { onDone }
 let jobPanelOpen = false;
-let jobBallHideTimer = null;
+
 
 const JOB_KIND_LABEL = {
     share: "共享",
@@ -143,38 +143,37 @@ function renderJobBoard() {
     if (!host) return;
     const jobs = Object.values(jobTracked)
         .sort((a, b) => (a.started_ts || 0) - (b.started_ts || 0));
-    if (!jobs.length) {
-        host.hidden = true;
-        host.innerHTML = "";
-        jobPanelOpen = false;
-        stopPolling();
-        return;
-    }
+    // 常驻：没有任务时也渲染一个空闲态的球（点开显示「暂无任务」）
     host.hidden = false;
     const running = jobs.filter((job) => job.status === "running");
     const percent = running.length
         ? Math.round(running.reduce((sum, job) => sum + jobPercent(job), 0) / running.length)
-        : 100;
+        : 0;
     const failed = jobs.some((job) => job.status === "failed" || job.failed);
-    const stateClass = running.length ? "is-running" : (failed ? "is-err" : "is-ok");
-    const badge = running.length
-        ? `<span class="job-ball-count">${running.length}</span>`
-        : '<span class="job-ball-count job-ball-check">✓</span>';
+    const idle = !jobs.length;
+    const stateClass = idle ? "is-idle"
+        : (running.length ? "is-running" : (failed ? "is-err" : "is-ok"));
+    const badge = idle ? ""
+        : (running.length
+            ? `<span class="job-ball-count">${running.length}</span>`
+            : '<span class="job-ball-count job-ball-check">✓</span>');
 
     host.innerHTML = `
         <div class="job-ball-panel" id="jobBallPanel"${jobPanelOpen ? "" : " hidden"}>
             <div class="job-ball-panel-head">
                 <span>任务</span>
-                <span class="hint">${running.length ? `${running.length} 个进行中` : "全部完成"}</span>
+                <span class="hint">${idle ? "暂无任务" : (running.length ? `${running.length} 个进行中` : "全部完成")}</span>
                 <span class="grow"></span>
                 <button class="job-ball-clear" id="jobBallClear" title="清空已完成">×</button>
             </div>
-            <div class="job-ball-list">${jobs.map(jobCardHtml).join("")}</div>
+            <div class="job-ball-list">${jobs.length
+                ? jobs.map(jobCardHtml).join("")
+                : '<div class="job-ball-empty">暂无任务。批量共享、案例包生成、里程碑提炼的进度会显示在这里。</div>'}</div>
         </div>
         <button class="job-ball ${stateClass}" id="jobBallBtn" title="任务进度">
             <span class="job-ball-ring" style="--pct:${percent}"></span>
             <span class="job-ball-inner">
-                <span class="job-ball-icon">${running.length ? "◔" : "✓"}</span>
+                <span class="job-ball-icon">${idle ? "◎" : (running.length ? "◔" : "✓")}</span>
                 ${badge}
             </span>
         </button>`;
@@ -200,25 +199,6 @@ function renderJobBoard() {
             renderJobBoard();
         };
     });
-    scheduleBallHide(running.length, jobs.length);
-}
-
-/** 全部完成 → 3 秒后自动收起球（不打扰继续操作） */
-function scheduleBallHide(runningCount, total) {
-    if (jobBallHideTimer) {
-        clearTimeout(jobBallHideTimer);
-        jobBallHideTimer = null;
-    }
-    if (runningCount || !total) return;
-    jobBallHideTimer = setTimeout(() => {
-        const host = el("jobBoard");
-        if (!host) return;
-        const hasRunning = Object.values(jobTracked).some((job) => job.status === "running");
-        if (!hasRunning) {
-            host.hidden = true;
-            jobPanelOpen = false;
-        }
-    }, 3000);
 }
 
 function jobPercent(job) {
@@ -283,11 +263,13 @@ async function resumeJobBoard() {
                 jobTracked[job.id] = job;
             }
         });
-        if (Object.keys(jobTracked).length) {
-            ensurePolling();
-            renderJobBoard();
-        }
+        if (Object.keys(jobTracked).length) ensurePolling();
+        renderJobBoard();
     } catch (error) {
         /* 任务看板失败不影响主流程 */
     }
 }
+
+// 常驻 + 恢复：脚本一加载就渲染球，并把服务端在跑/刚完成的任务接回来
+// （spaces.js 里的调用早于本文件加载，typeof 判断会跳过，所以这里自己跑一次）
+if (typeof el === "function" && el("jobBoard")) resumeJobBoard();

@@ -346,3 +346,18 @@
     overflow: auto;
 }
 
+
+/* 空闲态：球一直在，但安静的 */
+.job-ball.is-idle .job-ball-ring {
+    background: conic-gradient(var(--border-strong) 0, var(--border-strong) 0);
+}
+.job-ball.is-idle .job-ball-icon { color: var(--text-3); }
+.job-ball.is-idle .job-ball-inner { opacity: 0.85; }
+.job-ball.is-idle:hover .job-ball-inner { opacity: 1; }
+.job-ball-empty {
+    padding: 18px 12px;
+    text-align: center;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    line-height: 1.6;
+}
