@@ -8,6 +8,17 @@
 
 ---
 
+## 0.36.4 — 2026-11-30
+
+- **清理历史空目录**（本地 + 公司环境）：删除每个项目下没人用的 `cards/`，
+  以及从未启用的 `products/` 根目录。只删确认为空的（先列子节点，0 个才删）。
+  - 公司：aitr / payment / signup 三个 `cards/` 已删；`products/` 本就不存在
+  - 本地：`cards/` 与 `products/` 已删
+  - 新增 `scripts/cleanup_empty_dirs.py`（幂等，只删空目录，非空一律跳过并报告）
+- DESIGN 目录图同步：`products/` 标注为未启用且根目录已清理
+
+---
+
 ## 0.36.3 — 2026-11-30
 
 - **删掉没人用的 `cards/` 目录**：`CARDS_SUBDIR` 只在建项目时 `mkdir` 一次，全仓没有
