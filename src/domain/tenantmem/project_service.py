@@ -323,29 +323,38 @@ def _mention(text: str, tenant: str, tenants: dict[str, list[str]]) -> bool:
     return False
 
 
-def _verify_stakeholders(text: str, claimed: str,
+def _verify_stakeholders(title: str, summary: str, body: str, claimed: str,
                          customers: tuple[str, ...],
                          tenants: dict[str, list[str]]
                          ) -> tuple[str, tuple[str, ...]]:
-    """模型报的干系人必须能在正文里找到证据；顺带找出「提到了但卡片没配」的客户。
+    """确定一条记忆的干系人：模型挑 + 正文验，标题/摘要命中直接补。
 
-    实测模型有个坏习惯：不确定时就把该项目的**全部客户**都列出来
-    （一条本来没有客户的陪练记忆返回「乐高、喜茶、波司登」）。所以模型只当候选，
-    最终以「正文里真的出现这个名字」为准 —— 这也是支持多值的方式：
-    正文同时提到两个客户就两个都留。
+    三条规则：
+      1. **模型挑的**必须在正文（标题/摘要/正文任一处）出现，否则丢弃 ——
+         实测模型有个坏习惯：不确定时就把该项目的**全部客户**都列出来
+         （一条本来没有客户的陪练记忆返回「乐高、喜茶、波司登」）。
+      2. **模型没挑、但标题或摘要里出现了客户名** → 直接补上。
+         标题/摘要写着客户名是最强信号，模型漏判时不应因此丢掉
+         （实测有记忆标题就叫「TeamRD-星巴克待办适配改动回滚」，模型返回空）。
+      3. **只在正文深处出现** → 仍要模型挑中才算，避免「顺带提一句」被误标。
 
-    返回 (确认的干系人串, 正文提到但不在卡片客户列表里的租户元组)。
+    返回 (干系人串，按卡片客户顺序；正文提到但卡片没配的租户元组)。
     """
+    strong = f"{title}\n{summary}"
+    everything = f"{strong}\n{body}"
+    claimed_names = {piece.strip() for piece in
+                     str(claimed or "").replace(",", "、").split("、") if piece.strip()}
     keep: list[str] = []
-    for piece in str(claimed or "").replace(",", "、").split("、"):
-        name = piece.strip()
-        if not name or name in keep:
+    for name in customers:
+        if not name:
             continue
-        if name in customers and _mention(text, name, tenants):
+        if name in claimed_names and _mention(everything, name, tenants):
+            keep.append(name)
+        elif _mention(strong, name, tenants):
             keep.append(name)
     unlisted = tuple(sorted(
         tenant for tenant in tenants
-        if tenant not in customers and _mention(text, tenant, tenants)))
+        if tenant not in customers and _mention(everything, tenant, tenants)))
     return "、".join(keep), unlisted
 
 
@@ -593,7 +602,7 @@ def decide_memory(feature: Any, projects: list[dict[str, Any]],
         decision.decision = verdict.decision
         chosen = next((p for p in projects if p.get("project_id") == decision.project_id), {})
         decision.stakeholder, decision.unlisted = _verify_stakeholders(
-            f"{feature.title}\n{feature.summary}\n{feature.text}",
+            feature.title, feature.summary, feature.text,
             str(getattr(verdict, "stakeholder", "") or ""),
             tuple(chosen.get("customers") or ()), tenants)
         decision.reason = (f"{narrow_note}；{backend_label}判定：{verdict.reason}"
