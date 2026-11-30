@@ -8,6 +8,26 @@
 
 ---
 
+## 0.38.1 — 2026-11-30
+
+- 新增 `scripts/drop_legacy_tables.py`：删除已下线功能遗留的表（当前只有 `session_transfers`）。
+  默认干跑、`--apply` 才删、表不存在视为成功，幂等；只删脚本内白名单里的表。
+- 本地库已执行：`session_transfers`（4 行）已删除。
+  **公司库需在集群内执行**（本机连不到，DSN 由 k8s 环境变量注入）：
+
+      kubectl -n memory-console exec deploy/ov-memory-console -- \
+        python scripts/drop_legacy_tables.py --apply
+
+  镜像未升到 0.38.1 时，改用一次性命令：
+
+      kubectl -n memory-console exec deploy/ov-memory-console -- python -c \
+        "import os;from src.core import db;db.configure(os.environ['OV_DB_URL']);\
+         ctx=db.connect();c=ctx.__enter__();\
+         c.execute('DROP TABLE IF EXISTS session_transfers');\
+         ctx.__exit__(None,None,None);print('dropped')"
+
+---
+
 ## 0.38.0 — 2026-11-30
 
 - **彻底删除「会话搬运」功能**（不只是菜单）：
