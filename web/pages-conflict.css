@@ -361,3 +361,36 @@
     color: var(--text-3);
     line-height: 1.6;
 }
+
+/* ---------- 任务悬浮球：完成提醒（绿色涟漪）+ 可查看结果 ---------- */
+.job-board.is-flash .job-ball::before,
+.job-board.is-flash .job-ball::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 2px solid var(--success);
+    opacity: 0;
+    pointer-events: none;
+    animation: job-ripple 1.5s ease-out 2;
+}
+.job-board.is-flash .job-ball::after { animation-delay: 0.55s; }
+@keyframes job-ripple {
+    0%   { transform: scale(0.9); opacity: 0.7; }
+    60%  { opacity: 0.28; }
+    100% { transform: scale(1.85); opacity: 0; }
+}
+.job-board.is-flash .job-ball-inner {
+    border-color: var(--success);
+    box-shadow: 0 0 0 3px var(--success-light), var(--shadow-md);
+    animation: job-glow 1.5s ease-out 2;
+}
+@keyframes job-glow {
+    0%, 100% { box-shadow: 0 0 0 3px var(--success-light), var(--shadow-md); }
+    50%      { box-shadow: 0 0 0 7px var(--success-light), var(--shadow-md); }
+}
+
+/* 任务卡：可查看结果 */
+.job-card.is-openable { cursor: pointer; }
+.job-card.is-openable:hover { border-color: var(--brand); background: var(--bg-subtle); }
+.job-open { flex-shrink: 0; }

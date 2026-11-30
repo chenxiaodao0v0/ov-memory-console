@@ -187,7 +187,7 @@ function caseRow(item) {
     return `
         <div class="compose-item${picked ? " is-picked" : ""}" data-case-uri="${esc(item.uri)}"
              title="点击选中；要看内容点右侧「详情」">
-            <label class="compose-pick" title="选择这个案例">
+            <label class="compose-radio-hit" title="选择这个案例">
                 <input type="radio" name="composeCase" data-uri="${esc(item.uri)}"
                        ${picked ? "checked" : ""} aria-label="选择这个案例">
             </label>

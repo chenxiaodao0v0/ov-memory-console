@@ -147,3 +147,11 @@ core 内部：
 
 超过 500 行的只有三个：`share.py` 607、`ovclient.py` 580、`distill.py` 571。按项目规矩 700 行是硬上限，
 下次要动这三个文件里的任何一个，先评估能不能顺手拆一层。
+
+## 提交前校验
+
+```bash
+python scripts/check_css_scopes.py   # 页面样式表同名类冲突（踩过三次，见脚本注释）
+python -m unittest discover -s test  # Python 单测
+node scripts/smoke-projects.js       # 前端冒烟
+```

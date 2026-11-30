@@ -132,3 +132,7 @@
 .key-box { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
 .key-box code { padding: 4px 10px; border-radius: 6px; background: rgba(127,127,127,0.12);
                 font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+
+@media (max-width: 720px) {
+    .team-grid { grid-template-columns: 1fr; }
+}

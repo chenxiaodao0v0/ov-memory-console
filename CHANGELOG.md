@@ -7,6 +7,26 @@
 - **修订号**：缺陷修复、文案与样式微调
 ---
 
+## 0.47.1 — 2026-11-30
+
+**修：案例分享页整版乱掉（左栏被压成 30px）**
+
+根因是类名撞车：我给单选按钮外层起名 `.compose-pick`，而左侧案例列表容器本来就叫
+`section.compose-pick` —— 新规则 `width:30px; display:inline-flex` 直接作用到了整个左栏。
+改名 `.compose-radio-hit` 后恢复（左栏 594px、行 564px）。
+
+同批清理 + 防复发：
+
+- 任务悬浮球的样式（涟漪/可查看）原来写在 `pages-compose.css`，与 job 看板所在的
+  `pages-conflict.css` 重复定义 → 挪回 `pages-conflict.css`。
+- `.team-grid` 的响应式覆盖从 `pages-acl.css` 挪回 `pages-teams.css`（同一个组件）。
+- 删掉多选遗留的 `.compose-picked` 死样式。
+- **新增 `scripts/check_css_scopes.py`**：扫描页面样式表，同名类出现在两个以上文件就报错
+  （共享工具类/状态类在白名单里）。这是第三次同类事故（`.mem-row`、`.member-picker`、
+  `.compose-pick`），以后提交前跑一下。
+
+---
+
 ## 0.47.0 — 2026-11-30
 
 **案例分享交互修整（三条）**
