@@ -119,11 +119,9 @@
     <a href="#model">2 · 核心模型</a>
     <a href="#landing">3 · 落点规则</a>
     <a href="#pipeline">4 · 判定链路</a>
-    <a href="#decisions">5 · 关键决策</a>
-    <a href="#guard">6 · 怎么防止幻觉</a>
-    <a href="#ui">7 · 界面</a>
-    <a href="#engineering">8 · 工程细节</a>
-    <a href="#status">9 · 交付现状</a>
+    <a href="#guard">5 · 怎么防止幻觉</a>
+    <a href="#ui">6 · 界面</a>
+    <a href="#status">7 · 交付现状</a>
   </nav>
 
   <main>
@@ -144,7 +142,7 @@
           <h3>要的样子</h3>
           <ul>
             <li>按<b>项目</b>组织：一个交付一套档案</li>
-            <li>点开项目就能看到：目标、干系人、里程碑、全部记忆</li>
+            <li>点开项目就能看到：项目范围、干系人、里程碑、全部记忆</li>
             <li>客户、产品降级成<b>标签</b>，不再决定记忆放在哪</li>
           </ul>
         </div>
@@ -154,28 +152,28 @@
 
     <section id="model">
       <h2><span class="num">02</span>核心模型</h2>
-      <p>判断归属靠的是「项目卡片」。卡片有两个字段真正参与判定，其余都是给人看的：</p>
+      <p>判断归属靠的是「项目卡片」。其中<b>项目名称</b>和<b>项目范围</b>真正起决定作用，其余字段是补充线索或给人看的：</p>
       <table>
-        <thead><tr><th>字段</th><th>参与判定</th><th>作用</th></tr></thead>
+        <thead><tr><th>卡片字段</th><th>参与判定</th><th>作用</th></tr></thead>
         <tbody>
-          <tr><td><code>name</code></td><td>✓</td><td>项目名，主要锚点</td></tr>
-          <tr><td><code>goal</code></td><td>✓ <b>最关键</b></td><td>具体做什么的清单，越具体判定越准</td></tr>
-          <tr><td><code>customers</code></td><td>✓（作为线索）</td><td>干系人候选，也帮模型消歧</td></tr>
-          <tr><td><code>products</code> / 周期</td><td>✓</td><td>辅助线索</td></tr>
-          <tr><td><code>members</code> / <code>admin</code></td><td>✗</td><td>目录 ACL</td></tr>
-          <tr><td><code>status</code> / 记忆数</td><td>✗</td><td>界面展示</td></tr>
+          <tr><td>项目名称</td><td>✓</td><td>主要锚点</td></tr>
+          <tr><td><b>项目范围</b></td><td>✓ <b>最关键</b></td><td>这次交付做什么、不做什么；写得越具体，判定越准</td></tr>
+          <tr><td>干系人（客户）</td><td>✓（作为线索）</td><td>干系人候选，也帮模型消歧</td></tr>
+          <tr><td>产品 / 周期</td><td>✓</td><td>辅助线索</td></tr>
+          <tr><td>成员 / 管理员</td><td>✗</td><td>目录权限</td></tr>
+          <tr><td>状态 / 记忆数</td><td>✗</td><td>界面展示</td></tr>
         </tbody>
       </table>
       <div class="card">
         <h3>模型实际看到的「结构化提示词」</h3>
         <pre style="margin:0;font-family:var(--mono);font-size:12.5px;line-height:1.7;color:var(--text2);white-space:pre-wrap">- id: aitr
   名称：AI陪练
-  目标：AI陪练 4.0：陪练时长接入在线时长体系、陪练任务造数与派发、情景陪练、评分算法与话术库
+  项目范围：AI陪练 4.0：陪练时长接入在线时长体系、陪练任务造数与派发、情景陪练、评分算法与话术库
   干系人（客户）：乐高、喜茶、波司登
   产品：AI陪练
   周期：2026-09-09 ~ 进行中</pre>
       </div>
-      <div class="warn"><b>goal 写成「完善某功能」这种，判定就只能靠名称硬猜。</b>实测把「不包含哪些相邻工作」写进 goal，同客户多项目场景的准确率从 5/10 提到 9/10。</div>
+      <div class="warn"><b>项目范围写成「完善某功能」这种，判定就只能靠名称硬猜。</b>实测把「不包含哪些相邻工作」写进项目范围后，同客户多项目场景的准确率从 5/10 提到 9/10。</div>
     </section>
 
     <section id="landing">
@@ -209,7 +207,7 @@
           <div class="dot">1</div>
           <div class="body">
             <div class="st">候选池：每个项目各做一次语义检索，再取并集</div>
-            <div class="sd">查询串 = 项目名称 + 目标，必须<b>逐用户检索再合并</b>——管理员 key 全局搜只覆盖自己，与逐用户结果的交集只有 1/89。</div>
+            <div class="sd">查询串 = 项目名称 + 项目范围，必须<b>逐用户检索再合并</b>——管理员 key 全局搜只覆盖自己，与逐用户结果的交集只有 1/89。</div>
             <div class="metric">三项目并集 205 条</div>
           </div>
         </div>
@@ -261,45 +259,8 @@
       <div class="good"><b>最终结果：</b>145 条落盘 —— AI陪练 80 / 报名审核 46 / 支付对接 19。</div>
     </section>
 
-    <section id="decisions">
-      <h2><span class="num">05</span>关键决策（都带实测）</h2>
-
-      <h3>① 候选池只收「过程型」记忆</h3>
-      <p>只留 <code>events</code>（会话结论与证据）+ <code>trajectories</code>（任务边界与前置条件），砍掉知识型与偏好。</p>
-      <table>
-        <thead><tr><th>口径</th><th class="num-r">候选</th><th class="num-r">归入</th><th class="num-r">归入率</th><th class="num-r">耗时</th></tr></thead>
-        <tbody>
-          <tr><td>全部类别</td><td class="num-r">276</td><td class="num-r">195</td><td class="num-r">68%</td><td class="num-r">13.6 分</td></tr>
-          <tr><td>只要知识型</td><td class="num-r">188</td><td class="num-r">88</td><td class="num-r">47%</td><td class="num-r">6.0 分</td></tr>
-          <tr><td><b>只要过程型（现行）</b></td><td class="num-r">205</td><td class="num-r">126</td><td class="num-r"><b>61%</b></td><td class="num-r">8.2 分</td></tr>
-        </tbody>
-      </table>
-      <p><b>为什么砍知识型：</b><code>cases / experiences / entities</code> 正是<b>团队记忆回流复制的类别</b>，本来就会出现在每个人池子里，再复制进项目目录属于重复；而且它们被刻意写成跨项目通用，归入率只有 47%。</p>
-
-      <h3>② 干系人存成属性，不建目录</h3>
-      <p>实测 145 条记忆里 <b>97%</b> 根本不提客户名，按 <code>projects/&lt;项目&gt;/&lt;租户&gt;/</code> 建目录会全部掉进同一个兜底目录，而 ACL 还得给每个租户子目录单独配。所以写进文件头的 <code>tenant:</code> 字段，按干系人筛选时读文件头过滤。</p>
-
-      <h3>③ 预筛不带客户名</h3>
-      <table>
-        <thead><tr><th>口径</th><th class="num-r">AI陪练</th><th class="num-r">支付对接</th><th class="num-r">报名审核</th><th class="num-r">并集</th></tr></thead>
-        <tbody>
-          <tr><td>不带客户</td><td class="num-r">69</td><td class="num-r">32</td><td class="num-r">150</td><td class="num-r">222</td></tr>
-          <tr><td>带客户</td><td class="num-r">56</td><td class="num-r">23</td><td class="num-r">102</td><td class="num-r">162</td></tr>
-        </tbody>
-      </table>
-      <p>加客户名后查询串被稀释、相似度整体下移，<b>召回降 27%</b>（新增 21 条、丢失 81 条主题相关的）。所以默认关。</p>
-
-      <h3>④ 增量 = 检索结果 ∩ 时间水位</h3>
-      <p>全量跑一次要 8~14 分钟，日常维护不能每回都全量。但也不能「把所有新记忆都判」——实测每天新增 <b>715 条</b>过程型记忆，比检索出的 205 条候选还多，反而更贵。正解是照常检索，再用时间水位筛掉旧的。</p>
-      <div class="good"><b>实测：</b>一天增量只判 10 条、76 秒；无新增 20 秒。水位用服务端返回的最大 modTime，不用本机时钟。</div>
-
-      <h3>⑤ 里程碑提炼</h3>
-      <p>把项目记忆按时间线压成决策/结论/交付节点。<b>代码管结构、模型管语义</b>：代码负责收集、日期归一、按周分桶预筛；模型只挑和概括，<b>每条必须指回时间线编号，对不上的整条丢弃</b>——这是唯一防得住编造的手段。</p>
-      <div class="note">条目数量不设上限，由内容决定；小项目全收，超过输入上限才按周截断（否则 6 条记忆的项目会被砍掉一半）。</div>
-    </section>
-
     <section id="guard">
-      <h2><span class="num">06</span>怎么防止记忆幻觉</h2>
+      <h2><span class="num">05</span>怎么防止记忆幻觉</h2>
       <p>大模型在这套流程里只做「选择题」——从固定的项目卡片里选一个，或者明确说不属于。
         <b>它不写正文、不生成文件名、不直接落盘。</b>四道闸门：</p>
 
@@ -309,7 +270,7 @@
           <ul>
             <li>候选项目一次性给全，模型在有限集合里选，不是自由作答</li>
             <li>单条记忆正文截断到 4000 字，只给标题 + 摘要 + 正文</li>
-            <li>卡片字段固定：名称 / 目标 / 干系人 / 产品 / 周期</li>
+            <li>卡片字段固定：名称 / 项目范围 / 干系人 / 产品 / 周期</li>
           </ul>
         </div>
         <div class="card">
@@ -385,7 +346,7 @@
     </section>
 
     <section id="ui">
-      <h2><span class="num">07</span>界面</h2>
+      <h2><span class="num">06</span>界面</h2>
 
       <h3>项目记忆：左侧项目列表 + 右侧卡片</h3>
       <div class="mock">
@@ -418,24 +379,8 @@
       <div class="note"><b>先写后删：</b>OV 没有 rename/move，只能 read → write（带 409 重试）→ delete。写失败就保留源文件，不会出现「源删了、目标没写成」的丢数据。</div>
     </section>
 
-    <section id="engineering">
-      <h2><span class="num">08</span>工程细节（踩过的坑）</h2>
-      <table>
-        <thead><tr><th>问题</th><th>真因</th></tr></thead>
-        <tbody>
-          <tr><td>记忆表列错位</td><td><code>.mem-row</code> 类名和记忆库页面的 div 列表撞车，<code>tr</code> 被设成 <code>display:flex</code>、<code>td</code> 变 <code>block</code>，数据行脱离表格列布局</td></tr>
-          <tr><td>同名记忆互相覆盖，142 条静默丢失</td><td>文件名只用了 <code>&lt;owner&gt;-&lt;标题&gt;</code>，而标题大量重名（一堆 <code>Summary</code>）</td></tr>
-          <tr><td>点了没反应（两处按钮）</td><td>事件绑在 <code>panel.innerHTML</code> 之后，那时元素还没插进 DOM；或绑在了不走这个渲染路径的函数里</td></tr>
-          <tr><td><code>[hidden]</code> 不生效，占位块还占 260px</td><td>类里的 <code>display:flex</code> 盖掉了浏览器默认的 <code>[hidden]{display:none}</code></td></tr>
-          <tr><td>编辑项目会清空里程碑</td><td>项目卡是整篇重建，必须先 <code>extract_section</code> 把里程碑段捞回来</td></tr>
-          <tr><td>每次编辑都白写一次、撞 409 写锁</td><td>里程碑的元数据注释放错位置，重建后内容永远「不一致」；且 OV 写锁实测能持续约 13 秒</td></tr>
-          <tr><td>OV 元数据被当记忆收进项目</td><td><code>profile.md</code> 和 OV 自动生成的 <code>.overview.md</code> 也被检索命中并判定归属</td></tr>
-        </tbody>
-      </table>
-    </section>
-
     <section id="status">
-      <h2><span class="num">09</span>交付现状</h2>
+      <h2><span class="num">07</span>交付现状</h2>
       <div class="card">
         <h3>已交付并验证</h3>
         <ul>

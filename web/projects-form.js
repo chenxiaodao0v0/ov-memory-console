@@ -31,13 +31,13 @@ async function openProjectForm(id, preset) {
             <button class="btn btn-sm" id="cancelProject">取消</button>
         </div>
         <div class="panel-note">
-            项目 ID 建后不可改（ACL 挂在目录上，改名不能重配）。目标里写明「<b>不包含哪些工作</b>」很关键：实测能正确排除同客户的其他业务线（准确率 5/10 → 9/10）。
+            项目 ID 建后不可改（ACL 挂在目录上，改名不能重配）。项目范围里写明「<b>不包含哪些工作</b>」很关键：实测能正确排除同客户的其他业务线（准确率 5/10 → 9/10）。
         </div>
         <div class="proj-form-grid">
             <label>项目 ID<input id="pId" value="${esc(source.project_id || "")}" placeholder="anta-peilian-01" ${id ? "readonly" : ""}></label>
             <label>项目名称<input id="pName" value="${esc(source.name || "")}" placeholder="安踏AI陪练一期上线"></label>
             <label>开始时间<input id="pStart" value="${esc(source.started_at || "")}" placeholder="2026-11-01"></label>
-            <label class="proj-wide">目标（这次交付要达成什么 + 不包含哪些工作）
+            <label class="proj-wide">项目范围（这次交付做什么 + 明确不做什么）
                 <input id="pGoal" value="${esc(source.goal || "")}"
                        placeholder="12月前让课程学习数据在报表里完整可见，修复学时重复计算；不含待办、会员积分等其他业务线"></label>
             <label>客户标签（逗号分隔，≤3）<input id="pCustomers" value="${esc(customers)}" placeholder="安踏, 福耀"></label>

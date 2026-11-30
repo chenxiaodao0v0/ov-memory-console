@@ -69,7 +69,7 @@ def available() -> tuple[bool, str]:
 def _cards_block(projects: Sequence[Any]) -> str:
     """项目卡片 → 结构化提示词。
 
-    只用「名称 + 目标」也能判得不错；把**干系人（客户）/ 产品 / 周期**也写进来，
+    只用「名称 + 项目范围」也能判得不错；把**干系人（客户）/ 产品 / 周期**也写进来，
     是为了让模型顺带判出「属于该项目下哪个干系人」，以及在客户重叠时能靠
     "别的项目挂哪些客户" 做对比。
     """
@@ -86,7 +86,7 @@ def _cards_block(projects: Sequence[Any]) -> str:
         ended = str(getattr(project, "ended_at", "") or "").strip()
 
         block = [f"- id: {pid}", f"  名称：{name or pid}",
-                 f"  目标：{goal or '（未填写）'}"]
+                 f"  项目范围：{goal or '（未填写）'}"]
         if customers:
             block.append(f"  干系人（客户）：{'、'.join(customers)}")
         if products:
