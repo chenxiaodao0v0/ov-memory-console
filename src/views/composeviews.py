@@ -3,7 +3,7 @@
 账号隔离原则：**所有操作只针对当前登录身份自己的数据**。
 - 列表只读 `user` 自己的 cases
 - 生成只用 `user` 自己的记忆
-- 发布与撤回只允许 `user` 本人发起，且撤回时校验 owner
+- 分享与撤回只允许 `user` 本人发起，且撤回时校验 owner
 前端不提供「切换账号发别人的案例」这类入口，后端也不接受 `actor != user`。
 """
 
@@ -123,28 +123,28 @@ def route_compose_preview(client: OVClient,
 
 
 def _target_dir(client: OVClient, user: str, target: dict[str, Any]) -> str:
-    """算出某个发布目标的目录。"""
+    """算出某个分享目标的目录。"""
     scope = str(target.get("scope") or "")
     if scope == "global":
         return f"{client.config.share_root.rstrip('/')}/{user}/{DISTILLED_DIR}"
     if scope == "team":
         team_id = _need(str(target.get("team_id") or ""), "team_id")
         return client.team_service.ensure_distilled_dir(team_id)
-    raise OVError(HTTP_BAD_REQUEST, f"未知的发布目标: {scope}")
+    raise OVError(HTTP_BAD_REQUEST, f"未知的分享目标: {scope}")
 
 
 def route_compose_publish(client: OVClient,
                           body: dict[str, Any] | None) -> dict[str, Any]:
-    """发布到选定空间（可多选），每处独立成一条共享记录。"""
+    """分享到选定空间（可多选），每处独立成一条共享记录。"""
     payload = body or {}
     user = _need(str(payload.get("user") or ""), "user")
     title = _need(str(payload.get("title") or "").strip(), "title")
     content = str(payload.get("content") or "")
     if not content.strip():
-        raise OVError(HTTP_BAD_REQUEST, "没有可发布的内容")
+        raise OVError(HTTP_BAD_REQUEST, "没有可分享的内容")
     targets = payload.get("targets") or []
     if not targets:
-        raise OVError(HTTP_BAD_REQUEST, "请至少选择一个发布目标")
+        raise OVError(HTTP_BAD_REQUEST, "请至少选择一个分享目标")
 
     key = client.user_key(user)
     bundle_id = BUNDLE_PREFIX + uuid.uuid4().hex[:12]
@@ -157,7 +157,7 @@ def route_compose_publish(client: OVClient,
         try:
             directory = _target_dir(client, user, target)
             uri = f"{directory}/{filename}"
-            # content/write 对已存在文件是「合并」语义，重复发布会让正文翻倍，
+            # content/write 对已存在文件是「合并」语义，重复分享会让正文翻倍，
             # 所以同名时先删再写（这是我们在记忆写入上踩过的坑）
             try:
                 client.delete_path(key, uri)
@@ -183,7 +183,7 @@ def route_compose_publish(client: OVClient,
 
 def route_compose_published(client: OVClient,
                             query: dict[str, list[str]]) -> dict[str, Any]:
-    """列出自己发布过的文档（按 bundle 聚合，便于整份撤回）。"""
+    """列出自己分享过的文档（按 bundle 聚合，便于整份撤回）。"""
     user = _need((query.get("user") or [""])[0], "user")
     records = client.share_service.store.list([STATUS_ACTIVE, STATUS_REVOKED],
                                               owner=user)
@@ -210,9 +210,9 @@ def route_compose_published(client: OVClient,
 
 def route_compose_bundle(client: OVClient,
                          query: dict[str, list[str]]) -> dict[str, Any]:
-    """单个案例文档的详情：标题、发布时间、发布目标、**正文**（抽屉里展示）。
+    """单个案例文档的详情：标题、分享时间、分享目标、**正文**（抽屉里展示）。
 
-    正文从发布落点读：落点在共享区，管理员 key 才读得到（用户 key 只能读自己空间）。
+    正文从分享落点读：落点在共享区，管理员 key 才读得到（用户 key 只能读自己空间）。
     """
     user = _need((query.get("user") or [""])[0], "user")
     bundle_id = _need((query.get("bundle_id") or [""])[0], "bundle_id")
@@ -268,7 +268,7 @@ def route_compose_revoke(client: OVClient,
         if record is None:
             raise OVError(HTTP_NOT_FOUND, f"共享不存在: {share_id}")
         if record.owner_user_id != user:
-            raise OVError(HTTP_FORBIDDEN, "只能撤回自己发布的案例分享")
+            raise OVError(HTTP_FORBIDDEN, "只能撤回自己分享的案例文档")
         ids = [share_id]
     else:
         for rec in client.share_service.store.list([STATUS_ACTIVE], owner=user):

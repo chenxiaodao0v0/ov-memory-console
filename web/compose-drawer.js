@@ -1,8 +1,8 @@
 /* 案例分享 · 抽屉
  *
  * 两种抽屉：
- *   · 生成结果预览（标题/正文/发布目标/发布动作）
- *   · 已发布文档详情（发布位置 / 逐条撤回 / 正文）
+ *   · 提炼结果（标题/正文/分享目标/分享动作）
+ *   · 已分享文档详情（分享位置 / 逐条撤回 / 正文）
  * 从 compose.js 拆出来：那边已经到 700 行硬约束边缘了。
  */
 
@@ -61,7 +61,7 @@ function openComposePreviewDrawer() {
     bindPreviewActions();
 }
 
-/** 预览抽屉里的按钮（重新生成 / 发布 / 放弃） */
+/** 预览抽屉里的按钮（重新提炼 / 分享 / 放弃） */
 function bindPreviewActions() {
     const regen = el("composeRegen");
     if (regen) regen.onclick = () => { closeComposePreviewDrawer(); startCompose(); };
@@ -75,7 +75,7 @@ function bindPreviewActions() {
     if (publish) publish.onclick = publishCompose;
 }
 
-/* ---------- 抽屉：已发布文档的详情 ---------- */
+/* ---------- 抽屉：已分享文档的详情 ---------- */
 
 function composeDrawerEsc(event) {
     if (event.key === "Escape" && el("composeDrawer")) closeComposeDrawer();
@@ -133,7 +133,7 @@ function composeBundleDetailHtml(detail) {
     const active = targets.filter((t) => t.status !== "revoked");
     return `
         <div class="cmp-section">
-            <div class="cmp-section-title">发布位置（${targets.length} 处）</div>
+            <div class="cmp-section-title">分享位置（${targets.length} 处）</div>
             <ul class="cmp-targets">
                 ${targets.map((t) => `
                     <li>

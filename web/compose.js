@@ -1,7 +1,7 @@
-/* 案例分享 —— 选案例 + 关联经验 → 生成自包含文档 → 发布到选定空间
+/* 案例分享 —— 选案例 + 关联经验 → 提炼成自包含文档 → 分享到选定空间
  *
  * 账号隔离：只展示和操作 currentUser 自己的案例，界面上没有切账号入口。
- * 生成与发布分两步，生成结果必须人工过目后才允许写入团队目录。
+ * 提炼与分享分两步，提炼结果必须人工过目后才允许写入团队/全员目录。
  */
 
 const composeState = {
@@ -14,7 +14,7 @@ const composeState = {
     picked: "",               // 选中的案例 URI（单选：一次只分享一个案例）
     preview: null,            // 生成结果
     busy: false,
-    bundles: [],              // 已发布的文档
+    bundles: [],              // 已分享的文档
     instruction: "",          // 额外要求（重绘时保留，避免输入丢失）
 };
 
@@ -167,7 +167,7 @@ function composeBodyHtml() {
                     </div>
                     ${composeState.bundles.length
                         ? `<div class="compose-bundle-scroll">${composeState.bundles.map(composeBundleHtml).join("")}</div>`
-                        : '<div class="hint">提炼出文档后选发布空间，分享过的文档会出现在这里。</div>'}
+                        : '<div class="hint">提炼出文档后选分享空间，分享过的文档会出现在这里。</div>'}
                 </div>
             </aside>
         </div>
@@ -313,7 +313,7 @@ function composePreviewHtml() {
             ${p.truncated ? '<div class="notice warn">材料超出长度上限，只用了前面一部分</div>' : ""}
             <div class="md-body compose-preview-body">${renderMarkdown(p.content)}</div>
             <div class="compose-targets">
-                <div class="compose-side-title">发布到（可多选）</div>
+                <div class="compose-side-title">分享到（可多选）</div>
                 <label class="compose-target">
                     <input type="checkbox" data-scope="global" checked>
                     <span>全员共享区</span>
@@ -327,14 +327,14 @@ function composePreviewHtml() {
             </div>
             <div class="compose-preview-actions">
                 <button class="btn btn-sm" id="composeRegen">重新提炼</button>
-                <button class="btn btn-primary" id="composePublish">发布到选中空间</button>
+                <button class="btn btn-primary" id="composePublish">分享到选中空间</button>
                 <button class="btn btn-sm" id="composeDiscard">放弃</button>
             </div>
         </section>
     `;
 }
 
-/* ---------- 渲染：已发布（可撤回） ---------- */
+/* ---------- 渲染：已分享（可撤回） ---------- */
 
 function composeBundleHtml(bundle) {
     const active = bundle.targets.filter((t) => t.status !== "revoked");
@@ -564,7 +564,7 @@ async function publishCompose() {
         else targets.push({ scope: "team", team_id: box.dataset.team });
     });
     if (!targets.length) {
-        setStatus("请至少选择一个发布目标", "err");
+        setStatus("请至少选择一个分享目标", "err");
         return;
     }
     const title = (el("composeTitle") || {}).value || preview.title;
@@ -575,16 +575,16 @@ async function publishCompose() {
         const ok = (result.published || []).length;
         const bad = (result.failed || []).length;
         if (bad) {
-            setStatus(`已发布 ${ok} 处，${bad} 处失败：${result.failed[0].error}`, "warn");
+            setStatus(`已分享 ${ok} 处，${bad} 处失败：${result.failed[0].error}`, "warn");
         } else {
-            setStatus(`已发布到 ${ok} 处`, "ok");
+            setStatus(`已分享到 ${ok} 处`, "ok");
         }
         clearComposePreview();
         composeState.picked = "";
         closeComposePreviewDrawer();
         await PAGES.compose();
     } catch (error) {
-        setStatus(`发布失败：${error.message}`, "err");
+        setStatus(`分享失败：${error.message}`, "err");
     }
 }
 
