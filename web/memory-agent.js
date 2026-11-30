@@ -26,6 +26,24 @@ const MA_RESTART_TEXT = {
     required: "必须重启客户端",
 };
 
+// App 截图（来源：app/assets/，复制为 web/agent-shot-N.png；静态白名单已支持 png）
+const MA_SHOTS = [
+    { src: "agent-shot-1.png", title: "App 主界面",
+      desc: "托盘常驻，一眼看到当前接入状态与已配置的客户端。" },
+    { src: "agent-shot-2.png", title: "登录 / 身份绑定",
+      desc: "第一次打开时用控制台账号确认身份，之后自动同步配置。" },
+    { src: "agent-shot-3.png", title: "刷新模型目录",
+      desc: "首次登录先点「刷新模型目录」，把可用模型拉到本地。" },
+    { src: "agent-shot-4.png", title: "保存配置并开启",
+      desc: "选好模型后点「保存配置并开启」。DSH 还需要在客户端里手动切换 OpenViking 供应商的模型。" },
+    { src: "agent-shot-5.png", title: "技能选择",
+      desc: "接入 TeamAI 的技能：勾选后注入到对应 Agent 客户端。" },
+    { src: "agent-shot-6.png", title: "记忆归属切换",
+      desc: "在 App 里切换「这段对话记进谁的空间」。" },
+    { src: "agent-shot-7.png", title: "悬浮小球",
+      desc: "开启后右下角常驻小球，随时快捷切换记忆归属。" },
+];
+
 async function renderMemoryAgentPage() {
     const user = (identity && identity.user_id) || "";
     renderPage("memory-agent", '<div class="notice">正在读取接入状态…</div>');
@@ -52,6 +70,7 @@ function maPageHtml(profile, installer, overview) {
         ${maHeroHtml(profile, installer, mine)}
         ${profile ? maMineHtml(profile) : ""}
         ${maStepsHtml()}
+        ${maShotsHtml()}
         ${overview ? maOverviewHtml(overview) : ""}
         ${maFaqHtml()}
     </div>`;
@@ -139,6 +158,100 @@ function maStepsHtml() {
             配错不用怕：app 里可以一键回滚；卸载 app 也不会影响你的 AI 客户端继续使用。
         </div>
     </section>`;
+}
+
+function maShotsHtml() {
+    return `<section class="ma-block panel">
+        <div class="panel-head">
+            <span class="panel-title">App 长这样</span>
+            <span class="hint">点开看大图 · 左右切换</span>
+        </div>
+        <div class="ma-shots">
+            ${MA_SHOTS.map((shot, index) => `
+                <button type="button" class="ma-shot" data-shot="${index}" title="${esc(shot.title)}">
+                    <span class="ma-shot-media">
+                        <img src="${esc(shot.src)}" alt="${esc(shot.title)}" loading="lazy">
+                        <span class="ma-shot-index">${index + 1}</span>
+                    </span>
+                    <span class="ma-shot-title">${esc(shot.title)}</span>
+                    <span class="ma-shot-desc">${esc(shot.desc)}</span>
+                </button>`).join("")}
+        </div>
+    </section>`;
+}
+
+function maShotEsc(event) {
+    if (event.key === "Escape" && el("maLightbox")) maCloseShot();
+    if (event.key === "ArrowLeft" && el("maLightbox")) maStepShot(-1);
+    if (event.key === "ArrowRight" && el("maLightbox")) maStepShot(1);
+}
+
+let maShotIndex = 0;
+
+function maOpenShot(index) {
+    maCloseShot();
+    maShotIndex = Math.max(0, Math.min(MA_SHOTS.length - 1, Number(index) || 0));
+    const node = document.createElement("div");
+    node.className = "ma-lightbox";
+    node.id = "maLightbox";
+    node.innerHTML = `
+        <div class="ma-lightbox-mask" id="maLightboxMask"></div>
+        <div class="ma-lightbox-body" role="dialog" aria-modal="true" aria-label="App 截图">
+            <div class="ma-lightbox-head">
+                <span class="ma-lightbox-index" id="maLightboxIndex"></span>
+                <span class="ma-lightbox-title" id="maLightboxTitle"></span>
+                <span class="grow"></span>
+                <button class="btn btn-sm" id="maLightboxClose">关闭</button>
+            </div>
+            <img class="ma-lightbox-img" id="maLightboxImg" alt="">
+            <div class="ma-lightbox-foot">
+                <button class="btn btn-sm" id="maLightboxPrev">‹ 上一张</button>
+                <span class="ma-lightbox-desc" id="maLightboxDesc"></span>
+                <button class="btn btn-sm" id="maLightboxNext">下一张 ›</button>
+            </div>
+        </div>`;
+    document.body.appendChild(node);
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", maShotEsc);
+    el("maLightboxClose").onclick = maCloseShot;
+    el("maLightboxMask").onclick = maCloseShot;
+    el("maLightboxPrev").onclick = () => maStepShot(-1);
+    el("maLightboxNext").onclick = () => maStepShot(1);
+    maPaintShot();
+}
+
+function maPaintShot() {
+    const shot = MA_SHOTS[maShotIndex];
+    if (!shot) return;
+    const index = el("maLightboxIndex");
+    if (index) index.textContent = `${maShotIndex + 1} / ${MA_SHOTS.length}`;
+    const title = el("maLightboxTitle");
+    if (title) title.textContent = shot.title;
+    const desc = el("maLightboxDesc");
+    if (desc) desc.textContent = shot.desc;
+    const img = el("maLightboxImg");
+    if (img) {
+        img.src = shot.src;
+        img.alt = shot.title;
+    }
+    const prev = el("maLightboxPrev");
+    if (prev) prev.disabled = maShotIndex === 0;
+    const next = el("maLightboxNext");
+    if (next) next.disabled = maShotIndex === MA_SHOTS.length - 1;
+}
+
+function maStepShot(delta) {
+    const next = maShotIndex + delta;
+    if (next < 0 || next >= MA_SHOTS.length) return;
+    maShotIndex = next;
+    maPaintShot();
+}
+
+function maCloseShot() {
+    const node = el("maLightbox");
+    if (node) node.remove();
+    document.body.style.overflow = "";
+    document.removeEventListener("keydown", maShotEsc);
 }
 
 function maOverviewHtml(overview) {
@@ -295,6 +408,9 @@ async function maOpenMember(userId) {
 /* ---------- 事件 ---------- */
 
 function bindMaEvents(profile, overview) {
+    document.querySelectorAll(".ma-shot").forEach((node) => {
+        node.onclick = () => maOpenShot(node.dataset.shot);
+    });
     document.querySelectorAll(".ma-row").forEach((row) => {
         const open = () => maOpenMember(row.dataset.member);
         row.onclick = open;

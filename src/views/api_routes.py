@@ -105,6 +105,12 @@ ALL_CATEGORIES = "all"
 STATIC_TYPES = {
     ".css": "text/css; charset=utf-8",
     ".js": "application/javascript; charset=utf-8",
+    # 记忆代理页的 App 截图（web/agent-shot-*.png）
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
 }
 
 
