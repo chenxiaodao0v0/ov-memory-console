@@ -38,7 +38,7 @@ from src.views.tenantviews import (init_tenant_scheduler, route_tenant_batches,
                                    route_tenant_distill, route_tenant_projects,
                                    route_tenant_schedule, route_tenant_whitelist,
                                    route_tenant_schedule_run)
-from src.views.projectviews import (route_jev_health, route_project_delete,
+from src.views.projectviews import (route_project_stakeholders,route_jev_health, route_project_delete,
                                     route_project_detail, route_project_inbox,
                                     route_inbox_discard, route_inbox_move,
                                     route_project_judge, route_project_memory,
@@ -589,6 +589,7 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/projects"): route_projects,
     ("POST", "/api/projects"): route_projects,
     ("GET", "/api/projects/detail"): route_project_detail,
+    ("GET", "/api/projects/stakeholders"): route_project_stakeholders,
     ("POST", "/api/projects/delete"): route_project_delete,
     ("GET", "/api/projects/inbox"): route_project_inbox,
     # 语义判定：用 Jev 判「哪些记忆属于这个项目」，可选直接归入

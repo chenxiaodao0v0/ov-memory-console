@@ -4,6 +4,42 @@
  * 这里只有一件事：把项目对象渲染成卡片 HTML（字段、权限、里程碑、记忆表）。
  */
 
+/** 干系人胶囊：有统计结果就用全局条数，否则退回「当前页」估算 */
+function stakeholderChipsHtml(memoriesArg, allArg) {
+    const detail = PROJECT_STATE.detail || {};
+    const memories = memoriesArg || detail.memories || [];
+    const stats = PROJECT_STATE.stakeholderStats;
+    const filter = PROJECT_STATE.stakeholderFilter;
+    // 只有「异步统计回来后局部重绘」这条路才用全局统计；
+    // 带 memories 参数渲染时一律按这次传入的项目算，避免拿到别的项目的旧数据
+    // 统计属于「当前打开的项目」：只在渲染的就是当前详情那份数据时才用，
+    // 避免另一个项目的旧统计串进来
+    const useStats = Boolean(stats) && (memoriesArg === undefined
+        || (PROJECT_STATE.detail && PROJECT_STATE.detail.memories === memoriesArg));
+    const entries = [];
+    if (useStats) {
+        entries.push(["", `全部 ${stats.total}`]);
+        if (stats.generic) entries.push(["__generic__", `通用 ${stats.generic}`]);
+        (stats.stakeholders || []).forEach((row) => {
+            entries.push([row.name, `${row.name} ${row.count}`]);
+        });
+    } else {
+        const names = new Set();
+        memories.forEach((item) => {
+            (item.stakeholder || "").split("、").forEach((name) => {
+                if (name) names.add(name);
+            });
+        });
+        const all = Number.isFinite(Number(allArg)) ? Number(allArg) : memories.length;
+        entries.push(["", `全部 ${all}`]);
+        if (memories.some((item) => !item.stakeholder)) entries.push(["__generic__", "通用"]);
+        [...names].sort().forEach((name) => entries.push([name, name]));
+    }
+    return entries.map(([key, label]) =>
+        `<button class="proj-filter${filter === key ? " is-active" : ""}"
+            data-stakeholder-filter="${esc(key)}">${esc(label)}</button>`).join("");
+}
+
 function projectDetailHtml(project) {
     const customers = (project.customers || [])
         .map((c) => `<span class="proj-tag cust">${esc(c)}</span>`).join("");
@@ -35,24 +71,13 @@ function projectDetailHtml(project) {
     // 干系人筛选：通用 = 文件头 tenant 为空；其余按客户名（多值用「、」连接，拆开都算）
     const GENERIC = "__generic__";
     const filter = PROJECT_STATE.stakeholderFilter;
-    const names = new Set();
-    memories.forEach((item) => {
-        (item.stakeholder || "").split("、").forEach((name) => {
-            if (name) names.add(name);
-        });
-    });
-    const hasGeneric = memories.some((item) => !item.stakeholder);
-    const matched = memories.filter((item) => {
-        if (!filter) return true;
-        const list = (item.stakeholder || "").split("、").filter(Boolean);
-        if (filter === GENERIC) return list.length === 0;
-        return list.includes(filter);
-    });
-    const chips = [["", `全部 ${memories.length}`]]
-        .concat(hasGeneric ? [[GENERIC, "通用"]] : [])
-        .concat([...names].sort().map((name) => [name, name]))
-        .map(([key, label]) => `<button class="proj-filter${filter === key ? " is-active" : ""}"
-            data-stakeholder-filter="${esc(key)}">${esc(label)}</button>`).join("");
+    // 服务端按干系人筛过就直接用（跨页生效）；旧路径才在本地兜底
+    const matched = filter && !project.memory_stakeholder
+        ? memories.filter((item) => {
+            const list = (item.stakeholder || "").split("、").filter(Boolean);
+            return filter === GENERIC ? list.length === 0 : list.includes(filter);
+        })
+        : memories;
 
     // 关键里程碑：由「提炼里程碑」按钮生成，整段覆盖写回 _project.md
     const milestones = project.milestones || [];
@@ -148,7 +173,7 @@ function projectDetailHtml(project) {
         <div class="proj-section">
             <div class="proj-label">关联记忆（共 ${totalSafe} 条${totalSafe > memories.length
                 ? `，本页 ${memories.length}` : ""}）</div>
-            ${memories.length ? `<div class="proj-filters">${chips}</div>
+            ${memories.length ? `<div class="proj-filters" id="stakeholderChips">${stakeholderChipsHtml(memories, project.memory_all)}</div>
             <table class="mem-table">
                 <colgroup>
                     <col><col class="col-stakeholder">

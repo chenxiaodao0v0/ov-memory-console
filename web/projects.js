@@ -25,6 +25,8 @@ let PROJECT_STATE = {
     formMembers: null, formAdmin: "", formCustomers: [],
     // 项目记忆表的干系人筛选："" = 全部，__generic__ = 通用，其余为客户名
     stakeholderFilter: "",
+    // 干系人分布（含条数）：/api/projects/stakeholders，按项目缓存
+    stakeholderStats: null,
     // 左栏收件箱：当前展开的客户 + 它的记忆列表
     inboxCustomer: "",
     inboxMemories: [],
@@ -372,7 +374,10 @@ function selectProject(id) {
     // 注意：这里**不取消**正在跑的判定 —— 只是切面板看看。
     // 判定在后台继续，回到这个项目还能看到结果/进度。
     // 干系人筛选跟着项目走，换项目就重置（否则会看到「空列表」以为没记忆）
-    if (PROJECT_STATE.open !== id) PROJECT_STATE.stakeholderFilter = "";
+    if (PROJECT_STATE.open !== id) {
+        PROJECT_STATE.stakeholderFilter = "";
+        PROJECT_STATE.stakeholderStats = null;
+    }
     PROJECT_STATE.inboxCustomer = "";
     PROJECT_STATE.inboxMemories = [];
     PROJECT_STATE.open = PROJECT_STATE.open === id ? null : id;
@@ -392,7 +397,9 @@ async function loadProjectDetail(id, offset, size) {
     const pageSize = Number(size) || PROJECT_STATE.memorySize || MEMORY_PAGE_SIZE;
     try {
         const data = await api(`/api/projects/detail?id=${encodeURIComponent(id)}`
-            + `&offset=${pageOffset}&limit=${pageSize}`);
+            + `&offset=${pageOffset}&limit=${pageSize}`
+            + (PROJECT_STATE.stakeholderFilter
+                ? `&stakeholder=${encodeURIComponent(PROJECT_STATE.stakeholderFilter)}` : ""));
         if (PROJECT_STATE.open !== id) return;          // 加载期间用户已切走
         PROJECT_STATE.detail = data;
         PROJECT_STATE.memoryOffset = Number(data.memory_offset) || 0;
@@ -406,6 +413,7 @@ async function loadProjectDetail(id, offset, size) {
         bindMemoryPager(id);
         bindMilestones();
         bindMilestonePager(id);
+        loadStakeholderStats(id);
     } catch (error) {
         const body = el("projDetailBody");
         if (body) body.innerHTML = `<div class="notice err">加载失败：${esc(error.message)}</div>`;
@@ -562,10 +570,30 @@ async function deleteProject(id) {
 function bindStakeholderChips() {
     document.querySelectorAll("[data-stakeholder-filter]").forEach((btn) => {
         btn.onclick = () => {
-            PROJECT_STATE.stakeholderFilter = btn.dataset.stakeholderFilter || "";
-            renderDetailPanel(false);
+            const next = btn.dataset.stakeholderFilter || "";
+            if (next === PROJECT_STATE.stakeholderFilter) return;
+            PROJECT_STATE.stakeholderFilter = next;
+            // 筛选交给服务端：过滤之后再分页，跨页也能筛到
+            loadProjectDetail(PROJECT_STATE.open, 0, PROJECT_STATE.memorySize);
         };
     });
+}
+
+/** 干系人分布：服务端读一遍文件头并缓存，回来只重绘胶囊（不阻塞首屏） */
+async function loadStakeholderStats(projectId) {
+    if (PROJECT_STATE.stakeholderStats) return;
+    try {
+        const stats = await api(`/api/projects/stakeholders?id=${encodeURIComponent(projectId)}`);
+        if (PROJECT_STATE.open !== projectId) return;
+        PROJECT_STATE.stakeholderStats = stats;
+        const host = el("stakeholderChips");
+        if (host && typeof stakeholderChipsHtml === "function") {
+            host.innerHTML = stakeholderChipsHtml();
+            bindStakeholderChips();
+        }
+    } catch (error) {
+        /* 统计失败不影响主流程：胶囊退回「仅当前页」的估算 */
+    }
 }
 
 /** 提炼关键里程碑：一次模型调用，整段覆盖写回 _project.md */

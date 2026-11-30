@@ -90,6 +90,32 @@ def route_projects(client: OVClient, query: dict[str, list[str]],
             "acl_changed": bool(outcome and outcome.changed)}
 
 
+def route_project_stakeholders(client: OVClient, query: dict[str, list[str]],
+                               body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """项目记忆按干系人（客户标签）的分布：筛选胶囊用它显示个数。"""
+    project_id = _param(query, "id")
+    if not project_id:
+        raise OVError(HTTP_BAD_REQUEST, "缺少项目 id")
+    key, _ = _require_admin(client)
+    files = _memory_files(client, key, project_id)
+    tenants = _tenant_index(client, key, project_id, files)
+    counts: dict[str, int] = {}
+    generic = 0
+    for uri, _stamp in files:
+        names = [piece for piece in tenants.get(uri, "").split("、") if piece]
+        if not names:
+            generic += 1
+        for name in names:
+            counts[name] = counts.get(name, 0) + 1
+    return {
+        "total": len(files),
+        "generic": generic,
+        "stakeholders": [{"name": name, "count": count}
+                         for name, count in sorted(counts.items(),
+                                                   key=lambda kv: (-kv[1], kv[0]))],
+    }
+
+
 def route_project_detail(client: OVClient, query: dict[str, list[str]],
                          body: dict[str, Any] | None) -> dict[str, Any]:
     """单个项目详情：元数据 + 记忆列表 + 真实 ACL 快照。
@@ -111,14 +137,19 @@ def route_project_detail(client: OVClient, query: dict[str, list[str]],
         limit = MEMORY_PAGE_SIZE
     limit = max(1, min(MEMORY_PAGE_SIZE_MAX, limit))
 
+    stakeholder = _param(query, "stakeholder")
     card = _project_view(client, key, project_id)
     # ACL 快照与记忆列表互不依赖，并行取，节省一次串行等待
     with ThreadPoolExecutor(max_workers=2) as pool:
         acl_future = pool.submit(_acl_snapshot, client, key, project_uri(project_id))
-        memories, total = _memories(client, key, project_id, offset=offset, limit=limit)
+        memories, total, all_total = _memories(
+            client, key, project_id, offset=offset, limit=limit,
+            stakeholder=stakeholder)
         card["acl"] = acl_future.result()
     card["memories"] = memories
     card["memory_total"] = total
+    card["memory_all"] = all_total
+    card["memory_stakeholder"] = stakeholder
     card["memory_offset"] = offset
     card["memory_limit"] = limit
     return card
@@ -260,24 +291,21 @@ def route_jev_health(client: OVClient, query: dict[str, list[str]],
 
 # ---------- 内部 ----------
 
-def _memories(client: OVClient, key: str, project_id: str, *,
-              offset: int = 0, limit: int = 20
-              ) -> tuple[list[dict[str, Any]], int]:
-    """项目记忆列表，**分页返回**：只读当前页的文件。
+# 干系人索引缓存：project_id -> (指纹, {uri: tenant})
+# 指纹用「文件数 + 最新 modTime」，有新副本进来就自然失效。
+_TENANT_CACHE: dict[str, tuple[str, dict[str, str]]] = {}
+_TENANT_CACHE_MAX = 32
 
-    原实现把目录下每个文件都读一遍（要解析文件头拿标题/干系人），
-    80 条记忆就是 80 次串行读 —— 点一下卡片要等好几秒。
-    现在先用 list_tree 的 modTime 排序，只读 offset~offset+limit 这一段。
-    """
-    from src.domain.tenantmem.collector import MEMORY_SUBDIR, parse_header, sanitize_title
-    from src.domain.tenantmem.features import build_feature
+
+def _memory_files(client: OVClient, key: str, project_id: str) -> list[tuple[str, str]]:
+    """项目记忆目录下的 .md：[(uri, modTime)]，按 modTime 倒序。"""
+    from src.domain.tenantmem.collector import MEMORY_SUBDIR
 
     folder = project_uri(project_id, MEMORY_SUBDIR)
     try:
         nodes = client.list_tree(key, folder)
     except OVError:
-        return [], 0
-
+        return []
     files: list[tuple[str, str]] = []
     for node in nodes:
         if not isinstance(node, dict) or node.get("isDir"):
@@ -285,24 +313,72 @@ def _memories(client: OVClient, key: str, project_id: str, *,
         name = str(node.get("rel_path") or node.get("name") or "").strip("/")
         if not name.endswith(".md") or "/" in name:
             continue
-        files.append((name, str(node.get("modTime") or "")))
-    # 最近写的排前面；modTime 缺失时退回文件名，保证顺序稳定
+        files.append((f"{folder}/{name}", str(node.get("modTime") or "")))
     files.sort(key=lambda item: (item[1], item[0]), reverse=True)
+    return files
+
+
+def _tenant_index(client: OVClient, key: str, project_id: str,
+                  files: list[tuple[str, str]]) -> dict[str, str]:
+    """uri -> 文件头里的 tenant（干系人）。只给「按干系人筛选」用，进程内缓存。"""
+    from src.domain.tenantmem.collector import parse_header
+
+    fingerprint = f"{len(files)}:{files[0][1] if files else ''}"
+    cached = _TENANT_CACHE.get(project_id)
+    if cached and cached[0] == fingerprint:
+        return cached[1]
+
+    def read(uri: str) -> tuple[str, str]:
+        try:
+            return uri, str(parse_header(client.read_uri(key, uri)).get("tenant") or "")
+        except OVError:
+            return uri, ""
+
+    with ThreadPoolExecutor(max_workers=MEMORY_READ_WORKERS) as pool:
+        mapping = dict(pool.map(read, [uri for uri, _ in files]))
+    if len(_TENANT_CACHE) >= _TENANT_CACHE_MAX:
+        _TENANT_CACHE.clear()
+    _TENANT_CACHE[project_id] = (fingerprint, mapping)
+    return mapping
+
+
+def _tenant_match(tenant: str, stakeholder: str) -> bool:
+    """tenant 可能是「星巴克、瑞幸」这种多值；__generic__ 表示没有干系人。"""
+    names = [piece for piece in (tenant or "").split("、") if piece]
+    if stakeholder == "__generic__":
+        return not names
+    return stakeholder in names
+
+
+def _memories(client: OVClient, key: str, project_id: str, *,
+              offset: int = 0, limit: int = 20, stakeholder: str = ""
+              ) -> tuple[list[dict[str, Any]], int, int]:
+    """项目记忆列表，分页返回：不筛选时只读当前页；按干系人筛选时先建索引再分页。
+
+    返回 (当前页行, 筛选后总数, 全部总数)。
+    """
+    from src.domain.tenantmem.collector import parse_header, sanitize_title
+    from src.domain.tenantmem.features import build_feature
+
+    files = _memory_files(client, key, project_id)
+    all_total = len(files)
+    if stakeholder:
+        tenants = _tenant_index(client, key, project_id, files)
+        files = [item for item in files
+                 if _tenant_match(tenants.get(item[0], ""), stakeholder)]
     total = len(files)
     offset = max(0, offset)
     window = files[offset:offset + limit] if limit else files[offset:]
 
-    def read_one(name: str) -> tuple[str, str]:
-        uri = f"{folder}/{name}"
+    def read_one(uri: str) -> tuple[str, str]:
         try:
             return uri, client.read_uri(key, uri)
         except OVError:
             return uri, ""
 
-    # 读文件是逐个 HTTP 请求：20 个串行要 8 秒，并发后约 1~2 秒
-    uris = [f"{folder}/{name}" for name, _stamp in window]
+    uris = [uri for uri, _stamp in window]
     with ThreadPoolExecutor(max_workers=min(MEMORY_READ_WORKERS, max(1, len(uris)))) as pool:
-        texts = list(pool.map(read_one, [name for name, _stamp in window]))
+        texts = list(pool.map(read_one, uris))
 
     out: list[dict[str, Any]] = []
     for uri, text in texts:
@@ -328,7 +404,7 @@ def _memories(client: OVClient, key: str, project_id: str, *,
                     "collected_at": meta.get("collected_at", ""),
                     # 项目内干系人（客户），多值用「、」连接；空 = 产品级/通用
                     "stakeholder": meta.get("tenant", "")})
-    return out, total
+    return out, total, all_total
 
 
 def _acl_snapshot(client: OVClient, key: str, uri: str) -> dict[str, Any]:
