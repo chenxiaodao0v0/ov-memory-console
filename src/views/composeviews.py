@@ -122,29 +122,31 @@ def route_compose_preview(client: OVClient,
                    instruction=str(payload.get("instruction") or ""))
 
 
-def _target_dir(client: OVClient, user: str, target: dict[str, Any]) -> str:
-    """算出某个分享目标的目录。"""
-    scope = str(target.get("scope") or "")
-    if scope == "global":
-        return f"{client.config.share_root.rstrip('/')}/{user}/{DISTILLED_DIR}"
-    if scope == "team":
-        team_id = _need(str(target.get("team_id") or ""), "team_id")
-        return client.team_service.ensure_distilled_dir(team_id)
-    raise OVError(HTTP_BAD_REQUEST, f"未知的分享目标: {scope}")
+def _share_targets(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """分享目标：**目前只支持全员共享区**。
+
+    团队空间牵扯成员可见性和离职回收，暂时不开放；带 team 的请求直接拒绝，
+    而不是静默降级（避免用户以为发到团队了）。
+    """
+    targets = payload.get("targets") or []
+    if not targets:
+        return [{"scope": "global"}]
+    for target in targets:
+        if str(target.get("scope") or "") != "global":
+            raise OVError(HTTP_BAD_REQUEST, "目前只支持分享到全员共享区")
+    return [{"scope": "global"}]
 
 
 def route_compose_publish(client: OVClient,
                           body: dict[str, Any] | None) -> dict[str, Any]:
-    """分享到选定空间（可多选），每处独立成一条共享记录。"""
+    """分享到全员共享区（团队空间暂未开放）。"""
     payload = body or {}
     user = _need(str(payload.get("user") or ""), "user")
     title = _need(str(payload.get("title") or "").strip(), "title")
     content = str(payload.get("content") or "")
     if not content.strip():
         raise OVError(HTTP_BAD_REQUEST, "没有可分享的内容")
-    targets = payload.get("targets") or []
-    if not targets:
-        raise OVError(HTTP_BAD_REQUEST, "请至少选择一个分享目标")
+    targets = _share_targets(payload)
 
     key = client.user_key(user)
     bundle_id = BUNDLE_PREFIX + uuid.uuid4().hex[:12]
@@ -155,7 +157,7 @@ def route_compose_publish(client: OVClient,
     for target in targets:
         scope = str(target.get("scope") or "")
         try:
-            directory = _target_dir(client, user, target)
+            directory = f"{client.config.share_root.rstrip('/')}/{user}/{DISTILLED_DIR}"
             uri = f"{directory}/{filename}"
             # content/write 对已存在文件是「合并」语义，重复分享会让正文翻倍，
             # 所以同名时先删再写（这是我们在记忆写入上踩过的坑）
@@ -303,8 +305,15 @@ def _record(client: OVClient, user: str, uri: str, team_id: str | None,
     store = getattr(client.share_service, "store", None)
     if store is None:
         return ""
-    share_id = uuid.uuid4().hex
     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    # 同一份文档重复分享：唯一索引 ux_share_active 建在 (owner, src_uri, team) 上，
+    # 再插一条会撞键。内容没变就当幂等直接返回；内容变了就复用原 share_id 覆盖。
+    existing = next(
+        (rec for rec in store.list([STATUS_ACTIVE], owner=user)
+         if rec.src_uri == uri and (rec.team_id or None) == (team_id or None)), None)
+    if existing is not None and existing.src_hash == digest:
+        return existing.share_id
+    share_id = existing.share_id if existing is not None else uuid.uuid4().hex
     now = utc_now()
     store.upsert(ShareRecord(
         share_id=share_id, owner_user_id=user, category="cases",

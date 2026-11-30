@@ -313,21 +313,13 @@ function composePreviewHtml() {
             ${p.truncated ? '<div class="notice warn">材料超出长度上限，只用了前面一部分</div>' : ""}
             <div class="md-body compose-preview-body">${renderMarkdown(p.content)}</div>
             <div class="compose-targets">
-                <div class="compose-side-title">分享到（可多选）</div>
-                <label class="compose-target">
-                    <input type="checkbox" data-scope="global" checked>
-                    <span>全员共享区</span>
-                </label>
-                ${(state.teamOptions || []).map((team) => `
-                    <label class="compose-target">
-                        <input type="checkbox" data-scope="team" data-team="${esc(team.team_id)}">
-                        <span>团队 ${esc(team.name)}</span>
-                    </label>
-                `).join("")}
+                <div class="compose-side-title">分享到</div>
+                <span class="compose-target-fixed">全员共享区</span>
+                <span class="hint">同事都能看到；团队空间暂未开放</span>
             </div>
             <div class="compose-preview-actions">
                 <button class="btn btn-sm" id="composeRegen">重新提炼</button>
-                <button class="btn btn-primary" id="composePublish">分享到选中空间</button>
+                <button class="btn btn-primary" id="composePublish">分享到全员共享区</button>
                 <button class="btn btn-sm" id="composeDiscard">放弃</button>
             </div>
         </section>
@@ -558,15 +550,8 @@ async function startCompose() {
 async function publishCompose() {
     const preview = composeState.preview;
     if (!preview) return;
-    const targets = [];
-    document.querySelectorAll(".compose-target input:checked").forEach((box) => {
-        if (box.dataset.scope === "global") targets.push({ scope: "global" });
-        else targets.push({ scope: "team", team_id: box.dataset.team });
-    });
-    if (!targets.length) {
-        setStatus("请至少选择一个分享目标", "err");
-        return;
-    }
+    // 目前只支持全员共享区（团队空间暂未开放）
+    const targets = [{ scope: "global" }];
     const title = (el("composeTitle") || {}).value || preview.title;
     try {
         const result = await postJson("/api/compose/publish", {
@@ -575,9 +560,9 @@ async function publishCompose() {
         const ok = (result.published || []).length;
         const bad = (result.failed || []).length;
         if (bad) {
-            setStatus(`已分享 ${ok} 处，${bad} 处失败：${result.failed[0].error}`, "warn");
+            setStatus(`分享失败：${result.failed[0].error}`, "err");
         } else {
-            setStatus(`已分享到 ${ok} 处`, "ok");
+            setStatus(`已分享到全员共享区（${ok} 份）`, "ok");
         }
         clearComposePreview();
         composeState.picked = "";

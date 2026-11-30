@@ -354,15 +354,14 @@
     padding-top: 12px;
     border-top: 1px dashed var(--border);
 }
-.compose-target {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
+.compose-target-fixed {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
     font-size: var(--fs-sm);
     color: var(--text-1);
-    cursor: pointer;
 }
-.compose-target input { accent-color: var(--text-1); }
 .compose-preview-actions { display: flex; gap: 8px; }
 
 /* ---------- 抽屉：案例包详情 ---------- */
