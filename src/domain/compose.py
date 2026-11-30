@@ -34,8 +34,10 @@ PRESELECT_THRESHOLD = 10
 # 读正文并发数
 FETCH_WORKERS = 8
 
-SYSTEM_PROMPT = """你在为团队整理一份可分享的案例文档。材料包含一个案例（问题场景、验收标准）
-和它关联的经验（具体做法、踩过的坑）。
+SYSTEM_PROMPT = """你在为团队整理一份可分享的案例文档。材料包含**一个或多个**案例
+（问题场景、验收标准）以及它们关联的经验（具体做法、踩过的坑）。
+多个案例时，要把它们**综合成一份**文档：同一类做法合并成一条（不要按案例分节重复写），
+不同案例的结论冲突时保留双方并标注各自适用前提。
 
 要求：
 1. 只使用材料里出现的事实，不要编造、不要补充常识。材料没写的不要写。
@@ -208,6 +210,36 @@ def _linked_experiences(case_uri: str, case_body: str) -> list[str]:
     return uris
 
 
+def _experience_index(client: OVClient, user: str) -> dict[str, str]:
+    """经验文件名 → URI。案例正文里的相对链接可能和真实文件名差前缀
+    （如链接写 `xx.md`、真实文件叫 `TeamRD-xx.md`），用它兜底。"""
+    index: dict[str, str] = {}
+    try:
+        items = client.list_memories(user, "experiences")
+    except OVError:
+        return index
+    for item in items:
+        uri = str(item.get("uri") or "")
+        name = uri.rsplit("/", 1)[-1]
+        if name.endswith(".md"):
+            index[name[:-3]] = uri
+    return index
+
+
+def _resolve_experience(candidate: str, index: dict[str, str]) -> str:
+    """把链接换算的 URI 校正到真实文件：先精确名，再按前缀后缀兜底。"""
+    name = candidate.rsplit("/", 1)[-1]
+    if not name.endswith(".md"):
+        return candidate
+    stem = name[:-3]
+    if stem in index:
+        return index[stem]
+    for key, uri in index.items():
+        if key.endswith("-" + stem) or key.endswith("_" + stem):
+            return uri
+    return candidate
+
+
 def _mod_time(item: dict[str, Any]) -> str:
     """记忆条目的修改时间：list_memories 用 mod_time，list_tree 用 modTime。"""
     return str(item.get("mod_time") or item.get("mtime") or item.get("modTime") or "")
@@ -264,6 +296,8 @@ def _collect(client: OVClient, user: str, case_uris: list[str]
     materials: list[dict[str, Any]] = []
     missing: list[dict[str, Any]] = []
     wanted: list[tuple[str, str]] = []      # (type, uri)
+    # 案例里的相对链接常常丢前缀（`TeamRD-`），先用真实经验清单建索引
+    experience_index = _experience_index(client, user) if case_uris else {}
     for uri in case_uris:
         try:
             body = _strip_fields(client.read_uri(key, uri, raw=True))
@@ -273,6 +307,7 @@ def _collect(client: OVClient, user: str, case_uris: list[str]
         materials.append({"type": "case", "uri": uri,
                           "name": uri.split("/")[-1][:-3], "body": _clip(body)})
         for exp in _linked_experiences(uri, body):
+            exp = _resolve_experience(exp, experience_index)
             if (exp, "experience") not in [(u, t) for t, u in wanted]:
                 wanted.append(("experience", exp))
 
