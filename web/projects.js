@@ -6,8 +6,6 @@
  * 数据全部走服务端：/api/projects、/api/projects/detail、/api/projects/delete。
  * 页面不缓存状态 —— 界面上看到的必须是 viking://resources/projects/ 里真实存在的。
  */
-// 与后端 projects.MAX_CUSTOMERS 保持一致
-const PROJ_MAX_CUSTOMERS = 3;
 
 const PROJ_STATUS_META = {
     active: { text: "进行中", cls: "ok" },

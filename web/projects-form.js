@@ -70,13 +70,13 @@ async function openProjectForm(id, preset) {
                     <div class="pf-two">
                         <div class="pf-col">
                             <div class="pf-label-row">
-                                <span class="pf-label">客户标签<span class="pf-count">（最多 3 个）</span></span>
+                                <span class="pf-label">客户标签<span class="pf-count">（可多选）</span></span>
                                 <input id="pCustomerSearch" class="pf-search" placeholder="搜索客户">
                             </div>
                             <div class="customer-chips" id="pCustomerChips"></div>
                             <div class="hint" id="pCustomerHint"></div>
                         </div>
-                        <label class="pf-field pf-col">产品标签<span class="pf-count">（逗号分隔，最多 2 个）</span>
+                        <label class="pf-field pf-col">产品标签<span class="pf-count">（逗号分隔，可多个）</span>
                             <input id="pProducts" value="${esc(products)}" placeholder="例：AI陪练">
                         </label>
                     </div>
@@ -166,7 +166,7 @@ async function ensureTenants() {
     }
 }
 
-/** 客户标签选择器：点一下选中，再点取消，最多 3 个 */
+/** 客户标签选择器：点一下选中，再点取消（不限个数） */
 function paintCustomerChips(keyword) {
     const host = el("pCustomerChips");
     if (!host) return;
@@ -189,9 +189,9 @@ function paintCustomerChips(keyword) {
     const hint = el("pCustomerHint");
     if (hint) {
         hint.textContent = chosen.length
-            ? `已选 ${chosen.length}/${PROJ_MAX_CUSTOMERS}：${chosen.join("、")}`
+            ? `已选 ${chosen.length} 个：${chosen.join("、")}`
             : `未选客户（产品级项目可以不选）`;
-        hint.className = chosen.length >= PROJ_MAX_CUSTOMERS ? "hint warn" : "hint";
+        hint.className = "hint";
     }
 }
 
@@ -200,10 +200,6 @@ function toggleCustomer(name) {
     if (chosen.includes(name)) {
         PROJECT_STATE.formCustomers = chosen.filter((item) => item !== name);
     } else {
-        if (chosen.length >= PROJ_MAX_CUSTOMERS) {
-            setStatus(`客户标签最多 ${PROJ_MAX_CUSTOMERS} 个`, "warn");
-            return;
-        }
         PROJECT_STATE.formCustomers = [...chosen, name];
     }
     paintCustomerChips(el("pCustomerSearch") ? el("pCustomerSearch").value : "");
@@ -330,8 +326,8 @@ async function saveProjectForm() {
         goal: el("pGoal").value.trim(),
         started_at: el("pStart").value.trim(),
         ended_at: previous ? (previous.ended_at || "") : "",
-        customers: (PROJECT_STATE.formCustomers || []).slice(0, PROJ_MAX_CUSTOMERS),
-        products: projSplitWords(el("pProducts").value).slice(0, 2),
+        customers: [...(PROJECT_STATE.formCustomers || [])],
+        products: projSplitWords(el("pProducts").value),
         members,
         admin,
     };

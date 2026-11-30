@@ -237,18 +237,16 @@ const TEST_BODY = `
     ok("用户列表已加载", (PROJECT_STATE.users || []).length === 3);
     ok("客户白名单已加载", (PROJECT_STATE.tenants || []).length === 4);
 
-    // 客户标签：多选上限 3
+    // 客户标签：不限个数（旧的 3 个上限已随租户方案废弃）
     PROJECT_STATE.formCustomers = [];
     paintCustomerChips("");
     toggleCustomer("星巴克");
     toggleCustomer("福耀");
     toggleCustomer("安踏");
-    ok("客户可选到 3 个", PROJECT_STATE.formCustomers.length === 3);
     toggleCustomer("喜茶");
-    ok("第 4 个被上限挡住", PROJECT_STATE.formCustomers.length === 3
-        && !PROJECT_STATE.formCustomers.includes("喜茶"));
+    ok("客户标签不限个数（4 个都选中）", PROJECT_STATE.formCustomers.length === 4);
     toggleCustomer("安踏");
-    ok("再点可取消", PROJECT_STATE.formCustomers.length === 2
+    ok("再点可取消", PROJECT_STATE.formCustomers.length === 3
         && !PROJECT_STATE.formCustomers.includes("安踏"));
     toggleCustomer("安踏");
     ok("取消后可再加", PROJECT_STATE.formCustomers.includes("安踏"));
@@ -281,8 +279,8 @@ const TEST_BODY = `
     await flush();
     const saveCall = __calls.find((c) => c[0] === "api" && c[2] && c[2].project_id === "new-proj-01");
     ok("保存发起了 POST /api/projects", Boolean(saveCall));
-    ok("客户标签截到 3 个", saveCall && saveCall[2].customers.length === 3);
-    ok("产品标签截到 2 个", saveCall && saveCall[2].products.length === 2);
+    ok("客户标签全量提交（4 个，不截断）", saveCall && saveCall[2].customers.length === 4);
+    ok("产品标签全量提交（3 个，不截断）", saveCall && saveCall[2].products.length === 3);
     ok("编辑时保留状态字段", saveCall && typeof saveCall[2].status === "string");
     ok("成员按选择器提交", saveCall && saveCall[2].members.length === 2
         && saveCall[2].members.every((m) => typeof m.user === "string" && typeof m.level === "string"));

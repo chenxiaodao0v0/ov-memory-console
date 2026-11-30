@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.domain.tenantmem.projects import (
     slug_for_memory,                  # noqa: E402
-    MAX_CUSTOMERS, MAX_PRODUCTS, PROJECTS_ROOT, Project, build_card,
+    PROJECTS_ROOT, Project, build_card,
     card_to_project, compile_project, inbox_summary, inbox_uri, parse_card,
     product_uri, project_uri, validate_project,
 )
@@ -60,17 +60,21 @@ class ValidateTests(unittest.TestCase):
         """管理员是 manage 兜底：没有它，成员全离职后目录就锁死了。"""
         self.assertTrue(validate_project(record(admin="")))
 
-    def test_customer_limit(self):
-        ok = record(customers=[f"客户{i}" for i in range(MAX_CUSTOMERS)])
-        self.assertEqual(validate_project(ok), [])
-        over = record(customers=[f"客户{i}" for i in range(MAX_CUSTOMERS + 1)])
-        self.assertTrue(any("客户标签最多" in e for e in validate_project(over)))
+    def test_customer_tags_not_capped(self):
+        """客户标签只是辅助判断归属的属性，个数不设上限（旧的 3 个上限已废）。"""
+        many = record(customers=[f"客户{i}" for i in range(8)])
+        self.assertEqual(validate_project(many), [])
 
-    def test_product_limit(self):
-        ok = record(products=[f"产品{i}" for i in range(MAX_PRODUCTS)])
-        self.assertEqual(validate_project(ok), [])
-        over = record(products=[f"产品{i}" for i in range(MAX_PRODUCTS + 1)])
-        self.assertTrue(any("产品标签最多" in e for e in validate_project(over)))
+    def test_product_tags_not_capped(self):
+        many = record(products=[f"产品{i}" for i in range(6)])
+        self.assertEqual(validate_project(many), [])
+
+    def test_duplicate_tags_deduped(self):
+        """上限取消后仍然去重，避免项目卡里同一标签重复出现。"""
+        from src.domain.tenantmem.projects import _as_list
+
+        self.assertEqual(_as_list("安踏, 安踏, 福耀"), ["安踏", "福耀"])
+        self.assertEqual(_as_list(["AI陪练", "AI陪练"]), ["AI陪练"])
 
     def test_member_level_validated(self):
         bad = record(members=[{"user": "alice", "level": "owner"}])

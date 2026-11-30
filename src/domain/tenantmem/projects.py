@@ -50,8 +50,8 @@ MEMORY_READ_WORKERS = 8
 PROJECT_ID_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])$")
 
 STATUSES = ("active", "done", "archived")
-MAX_CUSTOMERS = 3
-MAX_PRODUCTS = 2
+# 客户/产品标签只是「辅助判断归属」的属性，不再限制数量。
+# 早期的 3/2 上限来自租户记忆方案（要限制同步记忆的条数），已随方案废弃。
 
 # 新建目录的 ACL 重试：索引是异步建的，no context record 会在几秒内自愈
 _ACL_ATTEMPTS = 3
@@ -152,12 +152,7 @@ def validate_project(record: dict[str, Any]) -> list[str]:
     if status not in STATUSES:
         errors.append(f"status 只能是 {'/'.join(STATUSES)}")
 
-    customers = _as_list(record.get("customers"))
-    if len(customers) > MAX_CUSTOMERS:
-        errors.append(f"客户标签最多 {MAX_CUSTOMERS} 个（当前 {len(customers)}）")
-    products = _as_list(record.get("products"))
-    if len(products) > MAX_PRODUCTS:
-        errors.append(f"产品标签最多 {MAX_PRODUCTS} 个（当前 {len(products)}）")
+    # customers / products 只做去空与去重（_as_list 里处理），不限个数
 
     admin = str(record.get("admin") or "").strip()
     if not admin:
@@ -544,11 +539,14 @@ def ensure_owned_space(client: OVClient, key: str, uri: str, admin: str) -> AclO
 # ---------- 内部工具 ----------
 
 def _as_list(value: Any) -> list[str]:
+    """字符串按逗号拆，列表原样收；统一去空 + 去重（保持首次出现顺序）。"""
     if isinstance(value, str):
-        return [piece.strip() for piece in value.split(",") if piece.strip()]
-    if isinstance(value, (list, tuple)):
-        return [str(item).strip() for item in value if str(item).strip()]
-    return []
+        pieces = [piece.strip() for piece in value.split(",")]
+    elif isinstance(value, (list, tuple)):
+        pieces = [str(item).strip() for item in value]
+    else:
+        return []
+    return list(dict.fromkeys(piece for piece in pieces if piece))
 
 
 def _as_pairs(value: Any) -> list[tuple[str, str]]:
