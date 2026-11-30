@@ -48,7 +48,16 @@ def route_compose_cases(client: OVClient, query: dict[str, list[str]]) -> dict[s
     page = int((query.get("page") or ["1"])[0] or 1)
     # 一页 10 条：只读这一页的正文，避免全量扫描拖慢首屏
     size = min(100, max(5, int((query.get("size") or ["10"])[0] or 10)))
-    return list_cases(client, user, query=q, page=page, size=size)
+    data = list_cases(client, user, query=q, page=page, size=size)
+    # 已分享的案例打徽章：拿一次映射，避免逐条查库
+    try:
+        from src.domain import compose_cases
+        shared = compose_cases.shared_case_uris(user)
+    except Exception:                           # noqa: BLE001 - 徽章失败不影响列表
+        shared = set()
+    for row in data.get("cases") or []:
+        row["shared"] = row.get("uri") in shared
+    return data
 
 
 def route_compose_start(client: OVClient,
@@ -147,6 +156,7 @@ def route_compose_publish(client: OVClient,
     if not content.strip():
         raise OVError(HTTP_BAD_REQUEST, "没有可分享的内容")
     targets = _share_targets(payload)
+    case_uri = str(payload.get("case_uri") or "").strip()
 
     key = client.user_key(user)
     bundle_id = BUNDLE_PREFIX + uuid.uuid4().hex[:12]
@@ -176,6 +186,14 @@ def route_compose_publish(client: OVClient,
         except Exception as exc:                        # noqa: BLE001
             failed.append({"scope": scope, "team_id": target.get("team_id"),
                            "error": f"{type(exc).__name__}: {exc}"})
+
+    # 记「案例 → 已分享文档」的对应关系，案例列表据此显示「已分享」徽章
+    if published:
+        from src.domain import compose_cases
+        try:
+            compose_cases.remember(user, bundle_id, case_uri)
+        except Exception:                       # noqa: BLE001 - 徽章失败不影响分享
+            pass
 
     client.config.audit_log and _audit(client, {
         "action": "compose_publish", "user": user, "title": title,
@@ -290,6 +308,14 @@ def route_compose_revoke(client: OVClient,
                             "team_id": result.get("team_id")})
         except OVError as exc:
             failed.append({"share_id": rid, "error": str(exc)})
+    # 整包撤完后，案例列表的「已分享」徽章也要消失
+    if bundle_id and revoked and not failed:
+        from src.domain import compose_cases
+        try:
+            compose_cases.forget(bundle_id)
+        except Exception:                       # noqa: BLE001
+            pass
+
     return {"revoked": revoked, "failed": failed,
             "note": f"已收回 {len(revoked)} 处共享，检索索引约 1 分钟后清理完毕"
                     if revoked else "没有收回任何内容"}

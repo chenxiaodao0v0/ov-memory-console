@@ -608,3 +608,15 @@
 @keyframes compose-spin {
     to { transform: rotate(360deg); }
 }
+
+/* ---------- 案例行：已分享徽章 ---------- */
+.compose-shared {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    line-height: 16px;
+    white-space: nowrap;
+    background: var(--success-light);
+    color: var(--success);
+    border: 1px solid var(--success-border);
+}

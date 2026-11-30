@@ -184,6 +184,9 @@ function caseRow(item) {
     const badge = item.linked_count
         ? `<span class="compose-linked">关联 ${item.linked_count}</span>`
         : `<span class="compose-linked is-none">无关联</span>`;
+    const sharedBadge = item.shared
+        ? '<span class="compose-shared" title="这个案例已经生成文档并分享到全员共享区">已分享</span>'
+        : "";
     return `
         <div class="compose-item${picked ? " is-picked" : ""}" data-case-uri="${esc(item.uri)}"
              title="点击选中；要看内容点右侧「详情」">
@@ -196,6 +199,7 @@ function caseRow(item) {
                 <span class="compose-item-sig">${esc(item.signature || "（无 Task Signature）")}</span>
             </span>
             <span class="compose-item-side">
+                ${sharedBadge}
                 ${badge}
                 ${item.mtime ? `<span class="compose-item-date">${esc(fmtTime(item.mtime))}</span>` : ""}
             </span>
@@ -223,6 +227,9 @@ function composePickedHtml() {
             <button class="compose-link" id="composeCaseOpen">看详情</button>
         </div>
         <div class="compose-picked-case" title="${esc(item.uri)}">${esc(item.name)}</div>
+        ${item.shared
+            ? '<div class="hint">这个案例已分享过；重新提炼会生成新文档，旧文档可在「已分享」里撤回</div>'
+            : ""}
         <div class="hint">${item.linked_count
             ? `${item.linked_count} 条关联经验会一起读入`
             : "这个案例没有关联经验，只整理案例本身"}</div>`;
@@ -566,6 +573,8 @@ async function publishCompose() {
     try {
         const result = await postJson("/api/compose/publish", {
             user: composeUser(), title, content: preview.content, targets,
+            // 让后端记下「这个案例 → 这份文档」，案例列表才能标「已分享」
+            case_uri: composeState.picked || preview.case_uri || "",
         });
         const ok = (result.published || []).length;
         const bad = (result.failed || []).length;
