@@ -574,3 +574,65 @@
     line-height: 1.6;
 }
 .cmp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* ---------- 单选命中区：整行可点，圆点做大 ---------- */
+.compose-pick {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    margin: -6px -2px -6px -6px;
+    flex-shrink: 0;
+    cursor: pointer;
+    border-radius: 50%;
+}
+.compose-pick:hover { background: var(--bg-active); }
+.compose-pick input[type="radio"] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--text-1);
+    cursor: pointer;
+}
+
+.compose-item { user-select: none; }
+.compose-item-detail {
+    flex-shrink: 0;
+    align-self: center;
+    padding: 3px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--bg-panel);
+    color: var(--text-2);
+    font-size: 11px;
+    font-family: inherit;
+    cursor: pointer;
+    opacity: 0.75;
+    transition: opacity 0.12s, border-color 0.12s, color 0.12s;
+}
+.compose-item:hover .compose-item-detail { opacity: 1; }
+.compose-item-detail:hover { border-color: var(--text-2); color: var(--text-1); }
+
+/* ---------- 抽屉底部：额外要求 + 按钮 ---------- */
+.cmp-drawer-foot-col {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+}
+.cmp-foot-label { font-size: var(--fs-xs); color: var(--text-2); }
+.cmp-foot-textarea {
+    width: 100%;
+    min-height: 54px;
+    max-height: 120px;
+    resize: vertical;
+    padding: 8px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: var(--bg-page);
+    color: var(--text-1);
+    font: inherit;
+    font-size: var(--fs-sm);
+}
+.cmp-foot-textarea:focus { outline: none; border-color: var(--text-2); background: var(--bg-panel); }
+.cmp-foot-actions { display: flex; align-items: center; gap: 10px; }

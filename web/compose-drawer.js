@@ -44,7 +44,7 @@ function openComposePreviewDrawer() {
                     <div class="cmp-drawer-kicker">案例包预览</div>
                     <div class="cmp-drawer-title">${esc(preview.title || "（未命名）")}</div>
                     <div class="cmp-drawer-sub">${preview.chars} 字符 · 案例 ${cases.length}
-                        · 经验 ${experiences.length}</div>
+                        · 经验 ${experiences.length} · 结果保留 10 分钟</div>
                 </div>
                 <span class="grow"></span>
                 <button class="btn btn-sm" id="cmpPreviewClose">关闭</button>
@@ -212,11 +212,16 @@ async function openComposeCase(uri) {
             <div class="cmp-drawer-body" id="cmpCaseBody">
                 <div class="empty">正在读取案例…</div>
             </div>
-            <div class="cmp-drawer-foot">
-                <span class="hint" id="cmpCaseHint"></span>
-                <span class="grow"></span>
-                <button class="btn btn-sm" id="cmpCaseCancel">取消</button>
-                <button class="btn btn-primary" id="cmpCaseUse">用这个案例生成</button>
+            <div class="cmp-drawer-foot cmp-drawer-foot-col">
+                <label class="cmp-foot-label" for="cmpCaseInstruction">额外要求（可选）</label>
+                <textarea id="cmpCaseInstruction" class="cmp-foot-textarea"
+                          placeholder="例如：重点写 ACL 权限模型的选择依据">${esc(composeState.instruction || "")}</textarea>
+                <div class="cmp-foot-actions">
+                    <span class="hint" id="cmpCaseHint"></span>
+                    <span class="grow"></span>
+                    <button class="btn btn-sm" id="cmpCaseCancel">取消</button>
+                    <button class="btn btn-primary" id="cmpCaseUse">用这个案例生成</button>
+                </div>
             </div>
         </aside>`;
     document.body.appendChild(node);
@@ -256,9 +261,14 @@ async function openComposeCase(uri) {
         }
         const use = el("cmpCaseUse");
         if (use) use.onclick = () => {
+            const instruction = el("cmpCaseInstruction");
             composeState.picked = uri;
+            composeState.instruction = instruction ? instruction.value : "";
+            const pageInput = el("composeInstruction");
+            if (pageInput) pageInput.value = composeState.instruction;
             paintComposePicked();
             closeComposeCase();
+            startCompose();
         };
     } catch (error) {
         const body = el("cmpCaseBody");

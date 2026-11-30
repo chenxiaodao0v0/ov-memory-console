@@ -22,6 +22,42 @@ const COMPOSE_PAGE_SIZES = [10, 20, 50];
 const COMPOSE_PAGE_SIZE = 20;
 // 生成任务的本地记录：刷新页面后据此恢复进度与结果
 const COMPOSE_TASK_KEY = "ov.compose.task";
+// 生成结果保留 10 分钟：与服务端任务保留期一致，刷新/切页回来还能看
+const COMPOSE_PREVIEW_KEY = "ov.compose.preview";
+const COMPOSE_PREVIEW_TTL_MS = 10 * 60 * 1000;
+
+function saveComposePreview(preview) {
+    try {
+        if (!preview) {
+            localStorage.removeItem(COMPOSE_PREVIEW_KEY);
+            return;
+        }
+        localStorage.setItem(COMPOSE_PREVIEW_KEY,
+            JSON.stringify({ preview, at: Date.now() }));
+    } catch (error) {
+        /* 存不下就算了，内存里还有 */
+    }
+}
+
+function loadComposePreview() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(COMPOSE_PREVIEW_KEY) || "null");
+        if (!saved || !saved.preview) return null;
+        if (Date.now() - (saved.at || 0) > COMPOSE_PREVIEW_TTL_MS) {
+            localStorage.removeItem(COMPOSE_PREVIEW_KEY);
+            return null;
+        }
+        return saved.preview;
+    } catch (error) {
+        localStorage.removeItem(COMPOSE_PREVIEW_KEY);
+        return null;
+    }
+}
+
+function clearComposePreview() {
+    composeState.preview = null;
+    localStorage.removeItem(COMPOSE_PREVIEW_KEY);
+}
 
 /* 当前操作人：以登录身份为准，而不是 state.user
  * （state.user 只在记忆页点选用户行时才赋值，登录后仍是 null） */
@@ -71,6 +107,7 @@ async function renderCompose() {
     }
     await Promise.all([loadComposeCases(), loadComposeBundles()]);
     await resumeComposeTask();
+    if (!composeState.preview) composeState.preview = loadComposePreview();
     renderPage("compose", composeBodyHtml(), composeActionsHtml());
     bindCompose();
 }
@@ -119,6 +156,9 @@ function composeBodyHtml() {
                         ${hasPicked && !composeState.busy ? "" : "disabled"}>
                     ${composeState.busy ? "生成中…" : "生成预览"}
                 </button>
+                ${composeState.preview ? `<button class="btn compose-go" id="composePreviewOpen">
+                    查看生成结果 <span class="hint">10 分钟内有效</span>
+                </button>` : ""}
                 <div id="composeTaskSlot">${composeState.task ? composeTaskHtml() : ""}</div>
                 <div class="compose-side-block">
                     <div class="compose-side-title">已发布
@@ -146,9 +186,11 @@ function caseRow(item) {
         : `<span class="compose-linked is-none">无关联</span>`;
     return `
         <div class="compose-item${picked ? " is-picked" : ""}" data-case-uri="${esc(item.uri)}"
-             title="点击查看案例详情">
-            <input type="radio" name="composeCase" data-uri="${esc(item.uri)}"
-                   ${picked ? "checked" : ""} aria-label="选择这个案例">
+             title="点击选中；要看内容点右侧「详情」">
+            <label class="compose-pick" title="选择这个案例">
+                <input type="radio" name="composeCase" data-uri="${esc(item.uri)}"
+                       ${picked ? "checked" : ""} aria-label="选择这个案例">
+            </label>
             <span class="compose-item-main">
                 <span class="compose-item-name">${esc(item.name)}</span>
                 <span class="compose-item-sig">${esc(item.signature || "（无 Task Signature）")}</span>
@@ -156,8 +198,9 @@ function caseRow(item) {
             <span class="compose-item-side">
                 ${badge}
                 ${item.mtime ? `<span class="compose-item-date">${esc(fmtTime(item.mtime))}</span>` : ""}
-                <span class="compose-item-arrow" aria-hidden="true">›</span>
             </span>
+            <button type="button" class="compose-item-detail" data-detail="${esc(item.uri)}"
+                    title="查看案例内容">详情</button>
         </div>
     `;
 }
@@ -345,18 +388,24 @@ function bindCompose() {
         };
     });
 
-    // 单选：点圆点选中；点整行（标题/摘要）打开案例详情抽屉
+    // 单选：整行都能点选中（命中区大）；看内容点行尾「详情」按钮
     document.querySelectorAll(".compose-item").forEach((row) => {
-        row.querySelector("input[type=radio]").onclick = (event) => {
-            event.stopPropagation();
-        };
-        row.querySelector("input[type=radio]").onchange = () => {
+        const box = row.querySelector("input[type=radio]");
+        box.onchange = () => {
             composeState.picked = row.dataset.caseUri;
             paintComposePicked();
         };
         row.onclick = (event) => {
             if (event.target.closest("input")) return;
-            openComposeCase(row.dataset.caseUri);
+            const detail = event.target.closest("[data-detail]");
+            if (detail) {
+                event.stopPropagation();
+                openComposeCase(detail.dataset.detail);
+                return;
+            }
+            if (composeState.picked === row.dataset.caseUri) return;
+            composeState.picked = row.dataset.caseUri;
+            paintComposePicked();
         };
     });
 
@@ -369,11 +418,16 @@ function bindCompose() {
 
     const openCase = el("composeCaseOpen");
     if (openCase) openCase.onclick = () => openComposeCase(composeState.picked);
+    const openPreview = el("composePreviewOpen");
+    if (openPreview) openPreview.onclick = openComposePreviewDrawer;
 
     const instruction = el("composeInstruction");
-    if (instruction) instruction.oninput = () => {
-        composeState.instruction = instruction.value;
-    };
+    if (instruction) {
+        instruction.value = composeState.instruction || instruction.value;
+        instruction.oninput = () => {
+            composeState.instruction = instruction.value;
+        };
+    }
 
     const go = el("composeGo");
     if (go) go.onclick = startCompose;
@@ -432,6 +486,7 @@ function onComposeJobDone(job) {
     const box = job.result || {};
     if (box.result) {
         composeState.preview = box.result;
+        saveComposePreview(box.result);
         const cost = Math.round((job.finished_ts || 0) - (job.started_ts || 0));
         setStatus(`生成完成（${cost}s）：点右下角悬浮球 →「查看」看结果`, "ok");
     } else {
@@ -477,7 +532,8 @@ async function startCompose() {
         const job = await postJson("/api/compose/start", {
             user: composeUser(),
             case_uri: caseUri,
-            instruction: (el("composeInstruction") || {}).value || "",
+            instruction: composeState.instruction
+                || (el("composeInstruction") || {}).value || "",
         });
         // 记到本地：刷新后靠它把进度条和结果接回来
         localStorage.setItem(COMPOSE_TASK_KEY, JSON.stringify({
@@ -523,7 +579,7 @@ async function publishCompose() {
         } else {
             setStatus(`已发布到 ${ok} 处`, "ok");
         }
-        composeState.preview = null;
+        clearComposePreview();
         composeState.picked = "";
         closeComposePreviewDrawer();
         await PAGES.compose();
@@ -573,7 +629,10 @@ async function resumeComposeTask() {
             return;
         }
         const box = job.result || {};
-        if (box.result) composeState.preview = box.result;
+        if (box.result) {
+            composeState.preview = box.result;
+            saveComposePreview(box.result);
+        }
         composeState.busy = false;
         composeState.task = job;
         localStorage.removeItem(COMPOSE_TASK_KEY);
