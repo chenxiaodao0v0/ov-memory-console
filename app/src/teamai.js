@@ -435,62 +435,102 @@ function resolveCommand(command, args) {
  * 不能用 runCli：它的参数过滤会把 URL 里的 : / 抹掉，而且安装时 teamai 还不存在。
  * 这里直接 execFile + 参数数组，命令经 resolveCommand 处理（见上）。
  */
+/**
+ * 生成一键安装脚本。
+ *
+ * 之前是三个独立 execFile：Windows 下 npm 输出 GBK 中文，Node 用 utf8 解码成乱码；
+ * 而且 .cmd 批处理用 shell:false 直接 spawn 会 EINVAL。
+ * 改成写一个 .cmd 脚本，cmd.exe /c 一次执行：脚本内部 chcp 65001 统一 UTF-8，
+ * 每一步用 `__OV_STEP_OK__` / `__OV_STEP_FAIL__` 标记结果，Node 只解析结构化输出。
+ */
+function buildInstallScript() {
+    const lines = [
+        "@echo off",
+        "chcp 65001 >nul 2>&1",
+        `set "GITLAB_URL=${GITLAB_URL}"`,
+        "echo __OV_STEP_1__",
+        "call npm install -g teamai-cli@latest",
+        "if errorlevel 1 (echo __OV_FAIL_1__ & goto :fail) else (echo __OV_OK_1__)",
+        "echo __OV_STEP_2__",
+        "echo GITLAB_URL already set for init step",
+        "echo __OV_OK_2__",
+        "echo __OV_STEP_3__",
+        `call teamai init ${TEAM_REPO} --provider git --scope user --agent dsh --agent axon`,
+        "if errorlevel 1 (echo __OV_FAIL_3__ & goto :fail) else (echo __OV_OK_3__)",
+        "echo __OV_DONE__",
+        "exit /b 0",
+        ":fail",
+        "echo __OV_DONE__",
+        "exit /b 1",
+    ];
+    return lines.join("\r\n") + "\r\n";
+}
+
 function runInstall() {
     return new Promise((resolve) => {
-        const steps = installSteps();
-        const isWin = process.platform === "win32";
-        const npmCmd = isWin ? "npm.cmd" : "npm";
-        const results = [];
+        const { execFile } = require("node:child_process");
+        const script = buildInstallScript();
+        const scriptPath = path.join(os.tmpdir(), `ov-teamai-install-${process.pid}.cmd`);
+        fs.writeFileSync(scriptPath, script, "utf8");
 
-        function runOne(index) {
-            if (index >= steps.length) {
-                resolve({ ok: true, results, state: installState().state });
-                return;
+        const env = { ...process.env, GITLAB_URL };
+        const options = { cwd: os.homedir(), env, timeout: 600000, windowsHide: true,
+                          maxBuffer: 8 * 1024 * 1024 };
+        // Windows 上必须走 cmd.exe /c 执行 .cmd；所有参数都是本文件的常量，无注入风险。
+        const command = process.platform === "win32"
+            ? (process.env.ComSpec || "cmd.exe") : "sh";
+        // execFile 会自己处理引号，这里不要再包一层，否则 cmd 收到 '"C:\..."' 找不到文件。
+        const args = process.platform === "win32"
+            ? ["/c", scriptPath] : [scriptPath];
+
+        execFile(command, args, options, (error, stdout, stderr) => {
+            try { fs.unlinkSync(scriptPath); } catch (e) { /* 临时文件删不掉无妨 */ }
+            const raw = `${stdout || ""}${stderr || ""}`;
+            const lines = raw.split(/\r?\n/);
+            const titles = installSteps().map((s) => s.title);
+            const contents = installSteps().map((s) => s.cmd);
+
+            // 按 __OV_STEP_n__ 标记把输出分段
+            const results = [];
+            let current = -1;
+            let buffer = [];
+            const flush = () => {
+                if (current < 0) return;
+                const body = buffer.join("\n").trim()
+                    .replace(/__OV_(OK|FAIL)_\d+__/g, "").trim().slice(-1200);
+                results.push({
+                    title: titles[current] || `步骤 ${current + 1}`,
+                    cmd: contents[current] || "",
+                    ok: true,
+                    output: body,
+                });
+                buffer = [];
+            };
+            for (const line of lines) {
+                const m = /__OV_STEP_(\d+)__/.exec(line);
+                if (m) { flush(); current = parseInt(m[1], 10) - 1; continue; }
+                if (current >= 0) buffer.push(line);
             }
-            const step = steps[index];
-            let command, args, env;
+            flush();
 
-            if (index === 0) {
-                const resolved = resolveCommand(npmCmd, ["install", "-g", "teamai-cli@latest"]);
-                command = resolved.command;
-                args = resolved.args;
-                env = { ...process.env };
-            } else if (index === 1) {
-                // 只是设置环境变量，对当前进程无效（子进程独立），但保留步骤记录；
-                // 真正的 GITLAB_URL 在步骤 3 的 env 里传。
-                results.push({ title: step.title, ok: true, output: "将在下一步注入", cmd: step.cmd });
-                runOne(index + 1);
-                return;
-            } else {
-                const cli = findGlobalCli();
-                if (!cli) {
-                    results.push({ title: step.title, ok: false, error: "CLI 安装后仍找不到 teamai 命令，请重启 App 再试", cmd: step.cmd });
-                    resolve({ ok: false, results, error: "CLI 安装后仍找不到 teamai 命令" });
-                    return;
-                }
-                const initArgs = ["init", TEAM_REPO, "--provider", "git", "--scope", "user",
-                                  "--agent", "dsh", "--agent", "axon"];
-                const resolved = resolveCommand(cli, initArgs);
-                command = resolved.command;
-                args = resolved.args;
-                env = { ...process.env, GITLAB_URL };
-            }
+            const fail = /__OV_FAIL_\d+__/.test(raw);
+            const ok = !error && !fail && /__OV_DONE__/.test(raw);
+            // 每段 ok 用是否发生失败来判断（脚本里失败会 goto :fail）
+            let failedStep = -1;
+            const fm = /__OV_FAIL_(\d+)__/.exec(raw);
+            if (fm) failedStep = parseInt(fm[1], 10) - 1;
+            results.forEach((r, i) => { r.ok = failedStep < 0 || i < failedStep; });
 
-            const { execFile } = require("node:child_process");
-            const options = { cwd: os.homedir(), env, timeout: 300000, windowsHide: true,
-                              shell: false, maxBuffer: 4 * 1024 * 1024 };
-            execFile(command, args, options, (error, stdout, stderr) => {
-                const output = `${stdout || ""}${stderr || ""}`.trim().slice(-1200);
-                results.push({ title: step.title, ok: !error, output: error ? undefined : output,
-                               error: error ? (output || error.message) : undefined, cmd: step.cmd });
-                if (error) {
-                    resolve({ ok: false, results, error: `${step.title} 失败：${output || error.message}` });
-                    return;
-                }
-                runOne(index + 1);
+            resolve({
+                ok,
+                results,
+                state: installState().state,
+                error: ok ? "" : (failedStep >= 0
+                    ? `${titles[failedStep] || "某个步骤"} 失败`
+                    : (error ? error.message : "安装脚本未完成")),
+                raw: raw.slice(-2000),
             });
-        }
-        runOne(0);
+        });
     });
 }
 function registerIpc(ipcMain) {
@@ -509,5 +549,5 @@ function registerIpc(ipcMain) {
 
 module.exports = {
     listSkills, readSkill, setSkillEnabled, applyToClients, runCli, registerIpc,
-    installState, runInstall, resolveCommand,
+    installState, runInstall, resolveCommand, buildInstallScript,
 };
