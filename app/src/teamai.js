@@ -234,17 +234,17 @@ function cliInvocation() {
  */
 function runCli(args, timeoutMs = 120000) {
     return new Promise((resolve) => {
-        if (!fs.existsSync(CLI_CMD)) {
-            resolve({ ok: false, error: `找不到 teamai 命令：${CLI_CMD}` });
+        // 一键安装走 npm 全局（%APPDATA%\npm\teamai.cmd），不是 ~/.teamai/bin，
+        // 所以先找全局命令，找不到再退回本地 wrapper。
+        const cli = findGlobalCli() || CLI_CMD;
+        if (!cli || !fs.existsSync(cli)) {
+            resolve({ ok: false, error: `找不到 teamai 命令：${cli || CLI_CMD}` });
             return;
         }
 
-        const invocation = cliInvocation();
-        // 走 .cmd 时是 shell 拼接：参数必须不含 shell 元字符，
-        // 技能名在入口处已按 [\w.-] 过滤过，这里再兜一次底。
-        const safeArgs = args.map((arg) => String(arg).replace(/[^\w.-]/g, ""));
-        const command = invocation ? invocation.nodeExe : CLI_CMD;
-        const argv = invocation ? [invocation.script, ...safeArgs] : safeArgs;
+        const resolved = resolveCommand(cli, args);
+        const command = resolved.command;
+        const argv = resolved.args;
         const options = {
             shell: !invocation,
             cwd: os.homedir(),
@@ -389,16 +389,26 @@ function installState() {
     };
 }
 
+/**
+ * teamai 的 agent 名（与 skillTargets 的 8 个 tool 对应，另加 axon）。
+ * init 时只写 `--agent dsh --agent axon` 会让 enabledAgents 只有这两个，
+ * 后续 pull 只往它们投递技能，技能页因此显示 0/8 —— 必须把 App 管理的
+ * 全部客户端都列上。
+ */
+const INIT_AGENTS = ["claude", "codex", "codebuddy", "copilot", "qoder",
+                     "trae-cn", "workbuddy", "dsh", "axon"];
+
 /** 按平台给出可直接复制的安装命令（bash 的 export 在 Windows 上要转 $env:） */
 function installSteps() {
     const envLine = process.platform === "win32"
         ? `$env:GITLAB_URL = "${GITLAB_URL}"`
         : `export GITLAB_URL=${GITLAB_URL}`;
-    const initCmd = `teamai init ${TEAM_REPO} --provider git --scope user --agent dsh --agent axon`;
+    const initCmd = `teamai init ${TEAM_REPO} --provider git --scope user --agent ${INIT_AGENTS.join(" --agent ")}`;
     return [
         { title: "1. 安装 CLI", cmd: "npm install -g teamai-cli@latest" },
         { title: "2. 指向公司 GitLab", cmd: envLine },
-        { title: "3. 初始化（整机范围）", cmd: initCmd },
+        { title: "3. 初始化（本机全部客户端）", cmd: initCmd },
+        { title: "4. 同步技能到客户端", cmd: "teamai pull" },
     ];
 }
 
@@ -458,8 +468,11 @@ function buildInstallScript() {
         "echo GITLAB_URL already set for init step",
         "echo __OV_OK_2__",
         "echo __OV_STEP_3__",
-        `call teamai init ${TEAM_REPO} --provider git --scope user --agent dsh --agent axon`,
+        `call teamai init ${TEAM_REPO} --provider git --scope user --agent ${INIT_AGENTS.join(" --agent ")}`,
         "if errorlevel 1 (echo __OV_FAIL_3__ & goto :fail) else (echo __OV_OK_3__)",
+        "echo __OV_STEP_4__",
+        "call teamai pull",
+        "if errorlevel 1 (echo __OV_FAIL_4__ & goto :fail) else (echo __OV_OK_4__)",
         "echo __OV_DONE__",
         "exit /b 0",
         ":fail",
