@@ -178,24 +178,46 @@
 
     <section id="landing">
       <h2><span class="num">03</span>落点规则</h2>
-      <p>判完之后只有三种去处，一条记忆只落一处：</p>
+      <p>判完之后只有三种去处，一条记忆只落一处。<b>全部落在 OpenViking 的
+        <code>resources</code> 空间（团队共享资源区）下的 <code>projects</code> 目录里</b>——
+        不在任何人的个人记忆空间。<br>
+        个人空间里的原始记忆<b>保持不动</b>，项目目录里放的是副本，副本头用 <code>source</code>
+        指回原记忆。</p>
       <div class="quad">
         <div class="q-hit">
           <div class="qh">判出项目</div>
           <div class="qv">项目记忆</div>
-          <div class="qp">projects/&lt;项目&gt;/memory/</div>
+          <div class="qp">viking://resources/projects/&lt;项目 ID&gt;/memory/</div>
         </div>
         <div class="q-inbox">
           <div class="qh">判不出项目，但有客户</div>
           <div class="qv">收件箱（待归类）</div>
-          <div class="qp">projects/_inbox/&lt;客户&gt;/</div>
+          <div class="qp">viking://resources/projects/_inbox/&lt;客户&gt;/</div>
         </div>
         <div class="q-drop">
           <div class="qh">都没有</div>
           <div class="qv">不归集</div>
-          <div class="qp">（丢弃，不落盘）</div>
+          <div class="qp">（不落盘，个人空间里那条保持原样）</div>
         </div>
       </div>
+      <div class="card">
+        <h3>目录长这样</h3>
+        <pre style="margin:0;font-family:var(--mono);font-size:12.5px;line-height:1.75;color:var(--text2);white-space:pre-wrap">viking://resources/
+└── projects/
+    ├── aitr/                        一个项目一个目录
+    │   ├── _project.md              项目卡：项目范围 / 干系人 / 关键里程碑
+    │   ├── memory/                  归入本项目的记忆副本
+    │   │   ├── Lijun_Wu-陪练时长接入方案定稿-3f9a1c2b.md
+    │   │   └── ...
+    │   └── cards/                   （预留：项目内的结构化卡片）
+    ├── payment/
+    │   └── memory/
+    └── _inbox/                      收件箱：客户明确、项目未定的暂存区
+        └── 星巴克/
+            └── alice-星巴克课程数据修复-5c7d0e1f.md</pre>
+      </div>
+      <div class="note"><b>为什么放在共享资源区：</b>项目记忆是团队资产，要能按项目目录做权限
+        （谁是这个项目的成员，谁就能看）。放个人空间做不到这件事。</div>
       <div class="note"><b>收件箱不是垃圾桶，是缓冲区。</b>客户明确但项目未定的记忆先暂存，等人决定：归入某个项目、用它建新项目、或者丢弃。</div>
     </section>
 
