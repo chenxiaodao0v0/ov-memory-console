@@ -549,10 +549,20 @@ async function startCompose() {
 
 async function publishCompose() {
     const preview = composeState.preview;
-    if (!preview) return;
+    if (!preview) {
+        setStatus("这份文档已经分享过了，可在右侧「已分享」里查看", "warn");
+        return;
+    }
     // 目前只支持全员共享区（团队空间暂未开放）
     const targets = [{ scope: "global" }];
     const title = (el("composeTitle") || {}).value || preview.title;
+    const button = el("composePublish");
+    if (button) {
+        button.disabled = true;
+        button.classList.add("is-loading");
+        button.textContent = "分享中…";
+    }
+    setStatus("正在分享到全员共享区…");
     try {
         const result = await postJson("/api/compose/publish", {
             user: composeUser(), title, content: preview.content, targets,
@@ -561,15 +571,27 @@ async function publishCompose() {
         const bad = (result.failed || []).length;
         if (bad) {
             setStatus(`分享失败：${result.failed[0].error}`, "err");
-        } else {
-            setStatus(`已分享到全员共享区（${ok} 份）`, "ok");
+            return;
         }
+        setStatus(`已分享到全员共享区（${ok} 份）`, "ok");
+        // 分享完成后：结果和任务卡都没有存在意义了，一起收掉
+        const jobId = composeState.task && composeState.task.id;
+        if (jobId) untrackJob(jobId);
+        composeState.task = null;
+        localStorage.removeItem(COMPOSE_TASK_KEY);
         clearComposePreview();
         composeState.picked = "";
         closeComposePreviewDrawer();
         await PAGES.compose();
     } catch (error) {
         setStatus(`分享失败：${error.message}`, "err");
+    } finally {
+        const fresh = el("composePublish");
+        if (fresh) {
+            fresh.disabled = false;
+            fresh.classList.remove("is-loading");
+            fresh.textContent = "分享到全员共享区";
+        }
     }
 }
 

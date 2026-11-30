@@ -34,7 +34,7 @@ SHARED = {
     "is-active", "is-current", "is-empty", "is-err", "is-ok", "is-on", "is-off",
     "is-running", "is-picked", "is-missing", "is-divergence", "is-duplicate",
     "is-done", "is-failed", "is-openable", "is-flash", "is-idle", "is-preview",
-    "is-none", "is-picked", "is-rewritten", "is-clickable",
+    "is-none", "is-picked", "is-rewritten", "is-clickable", "is-loading",
 }
 
 

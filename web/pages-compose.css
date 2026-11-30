@@ -584,3 +584,27 @@
 }
 .cmp-foot-textarea:focus { outline: none; border-color: var(--text-2); background: var(--bg-panel); }
 .cmp-foot-actions { display: flex; align-items: center; gap: 10px; }
+
+/* ---------- 分享按钮：同步加载动画 ---------- */
+.btn.is-loading {
+    position: relative;
+    padding-left: 30px;
+    pointer-events: none;
+    opacity: 0.9;
+}
+.btn.is-loading::before {
+    content: "";
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    width: 12px;
+    height: 12px;
+    margin-top: -7px;
+    border-radius: 50%;
+    border: 2px solid currentColor;
+    border-top-color: transparent;
+    animation: compose-spin 0.7s linear infinite;
+}
+@keyframes compose-spin {
+    to { transform: rotate(360deg); }
+}

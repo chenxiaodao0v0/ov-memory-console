@@ -27,7 +27,7 @@ function composePreviewEsc(event) {
 function openComposePreviewDrawer() {
     const preview = composeState.preview;
     if (!preview) {
-        setStatus("还没有可查看的提炼结果", "warn");
+        setStatus("这份文档已经分享过了，可在右侧「已分享」里查看", "warn");
         return;
     }
     closeComposePreviewDrawer();

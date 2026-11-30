@@ -71,6 +71,15 @@ function fireDone(job) {
     }
 }
 
+/** 移除一个任务（分享完成后任务中心不再保留它） */
+function untrackJob(jobId) {
+    if (!jobId) return;
+    delete jobTracked[jobId];
+    delete jobCallbacks[jobId];
+    delete jobOpeners[jobId];
+    renderJobBoard();
+}
+
 /** 完成提醒：球上打一圈绿色涟漪 */
 function flashJobBall() {
     const host = el("jobBoard");
