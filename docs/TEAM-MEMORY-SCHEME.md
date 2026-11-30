@@ -3,7 +3,9 @@
 > 讨论参与者：陈嘉帅（Jiashuai_Chen）、丽森哥（Lisen_Zhang）
 > 日期：2026-11-12
 > 状态：方案定稿，待落地（2026-11-13 修订：注入语义、索引口径、成本口径、切 key 会话边界 4.4）
-> 关联实现：`src/domain/transfer.py` / `src/views/transferviews.py`（会话搬运，v0.17.0 已交付）
+> 关联实现：`src/domain/teamsync.py`（团队回流）+ `src/domain/memcopy.py`（成品复制）
+> （历史：v0.17.0 的「会话搬运」页提供过单会话人工重放，该功能已于 0.37.1 删除，
+>  它用的会话重放底层工具已并入 `teamsync.py`）
 
 ---
 

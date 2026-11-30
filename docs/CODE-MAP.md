@@ -12,7 +12,7 @@
 ```
 app.py（入口 + HTTP 服务 + 进程装配）
    └─ src/views/      路由层：每个 route_* 都是 (client, query, body) → dict 的纯函数
-        └─ src/domain/ 业务层：共享、团队、回流、提炼、冲突、组装、裁决、搬运
+        └─ src/domain/ 业务层：共享、团队、回流、提炼、冲突、组装、裁决
              └─ src/core/ 平台访问层：OV API 客户端、ACL、修链、快照、替换
 ```
 
@@ -47,7 +47,6 @@ ov-memory-console/
 │  │  ├─ compose.py        # 案例组装：挑素材 → 生成案例 → 发布
 │  │  ├─ arbitration.py    # 冲突裁决
 │  │  ├─ divergence.py     # 共享副本与源条目的分歧检查
-│  │  ├─ transfer.py       # 会话搬运：列会话、清洗成 specs、批量写、commit、轮询
 │  │  ├─ jobs.py           # 后台任务台账（异步动作的进度）
 │  │  └─ tenantmem/        # 项目记忆（v2）
 │  │     ├─ features.py        # 统一特征提取（标题/摘要/正文/类别/日期）
@@ -65,7 +64,6 @@ ov-memory-console/
 │  │  ├─ aclviews.py       # ACL 面板
 │  │  ├─ shareviews.py     # 共享清单、冲突
 │  │  ├─ composeviews.py   # 案例组装页
-│  │  ├─ transferviews.py  # 会话搬运页
 │  │  ├─ jobviews.py       # 任务看板
 │  │  ├─ projectviews.py   # 项目记忆：列表/详情/收件箱/判定/后端健康
 │  │  └─ tenantviews.py    # 租户名单（客户标签来源）+ 已停用的租户归集
@@ -74,7 +72,7 @@ ov-memory-console/
 │
 ├─ web/                    # 前端：index.html + app.js + 每页一个 js/css
 ├─ scripts/                # 运维脚本：启动/停止/重启/发布、并发压测
-├─ data/                   # 运行期数据：shares*.db、transfers.db、*.log、backups/、conflicts/
+├─ data/                   # 运行期数据：shares*.db、*.log、backups/、conflicts/
 └─ docs/                   # 方案、部署、代码地图、时序图（含 diagrams/ 生成器）
 ```
 
@@ -85,7 +83,6 @@ ov-memory-console/
 | 共享（人与人） | 共享清单 | `domain/share.py` + `core/aclops.py` | `viking://resources/share/<user>/…` |
 | 团队回流（团队 → 个人） | 定时器 / 面板按钮 | `domain/memcopy.py`（products 成品复制）+ `domain/teamsync.py` | 每个成员自己的空间 `memories/<类别>/<团队代号>-<文件名>.md` |
 | 提炼（会话 → 记忆） | 提炼页 | `domain/distill.py` + `distill_store.py` | 用户空间 `memories/` |
-| 搬运（人 → 人） | 会话搬运页 | `domain/transfer.py` | 目标用户空间 |
 
 回流那条最绕：**当前实现**（`products` 成品复制，含增量语义、已知边界与 2026-11-25 踩过的坑）见 [`DESIGN-team-backflow.md`](DESIGN-team-backflow.md)；早期方案（`messages` 重放模式）见 [`TEAM-MEMORY-SCHEME.md`](TEAM-MEMORY-SCHEME.md) 第三章，时序图在 [`BACKFLOW-SEQUENCE.svg`](BACKFLOW-SEQUENCE.svg)。
 
@@ -112,14 +109,14 @@ ov-memory-console/
 ```
 app.py
  → views/api_routes      （汇总 ROUTES，是唯一的"路由总入口"）
- → views/{mem,acl,share,compose,transfer,job,project,tenant}views → domain/*
+ → views/{mem,acl,share,compose,job,project,tenant}views → domain/*
 
 domain 内部的主要依赖边：
-  teamsync    → transfer, ovclient
+  teamsync    → memcopy, ovclient（会话重放的底层工具已并入 teamsync）
   distill     → distill_store, snapshot, replacement, ovclient
   arbitration → conflicts
   compose     → share
-  share/teams/compose/conflicts/divergence/transfer → ovclient
+  share/teams/compose/conflicts/divergence → ovclient
 
 core 内部：
   ovclient → aclops（Mixin）

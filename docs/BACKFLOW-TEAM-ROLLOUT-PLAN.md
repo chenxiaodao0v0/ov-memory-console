@@ -30,7 +30,7 @@
 | 单飞标记 | `src/domain/teamsync.py`（`running` 单飞标记） `running` 标志，`run_async` 直接拒绝重叠 |
 | 无线程池 / 无 WAL | `src/domain/teamsync.py` 查无 `ThreadPool`/`journal_mode`/`busy_timeout` |
 | join/sync 无鉴权 | `app.py` 路由表：`/api/team/join`、`/api/team/sync` 不校验调用方 |
-| 只有 transfer 校验 admin | `transferviews.py:55` `_require_admin(client, actor)` |
+| 只有会话搬运校验 admin（该功能已删除） | 当时在 `transferviews.py:55` 的 `_require_admin(client, actor)` |
 | 插件地址写死本机 | `dsh-gateway-switch/cordis.patch.yml` `syncBaseURL: http://localhost:8765` |
 | 常量不可配 | `DEFAULT_INTERVAL_SECONDS=900`、`DEFAULT_MAX_SESSIONS=20`、`MAX_MESSAGES=400`、`MAX_ATTEMPTS=5` |
 

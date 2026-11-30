@@ -30,7 +30,105 @@ from typing import Any
 from src.core import db
 from src.core.ovclient import OVClient, OVError, display_now, utc_now
 from src.domain.memcopy import DEFAULT_COPY_TYPES, MemoryCopyService, MemoryCopyStore
-from src.domain.transfer import BATCH_LIMIT, MAX_MESSAGES, specs_from_messages, wait_task
+
+
+# ---------- 会话重放底层工具 ----------
+# 这些原来在 `src/domain/transfer.py`（会话搬运）。搬运入口已删除，
+# 但团队回流仍然要用它们「把团队会话重放成成员自己的会话」——所以搬到这里，
+# 不再保留一个只剩搬运语义的模块。
+PRIVACY_TOKEN = re.compile(r"\{\{ov_privacy:[^}]*\}\}")
+# 单次重放消息上限，防止超大会话把 token 打爆
+MAX_MESSAGES = 400
+# 批量写入接口的硬上限：超过会被 400 拒绝（实测 body.messages 最多 100 条）
+BATCH_LIMIT = 100
+# commit 后等待抽取完成的轮询间隔与上限
+POLL_SECONDS = 6
+POLL_MAX_ROUNDS = 60
+
+# 工具输入里最有信息量的几个键，按优先级取一个作为摘要
+_TOOL_INPUT_KEYS = ("description", "command", "file_path", "path", "query",
+                    "pattern", "uri", "prompt")
+
+
+def _tool_summary(part: dict[str, Any]) -> str:
+    """把一次工具调用压成一行「[工具] 干了什么」。"""
+    name = (part.get("tool_name") or "").strip()
+    if not name:
+        return ""
+    detail = ""
+    payload = part.get("tool_input") or {}
+    if isinstance(payload, dict):
+        for key in _TOOL_INPUT_KEYS:
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                detail = value.strip().replace("\n", " ")
+                break
+        if not detail and payload:
+            detail = json.dumps(payload, ensure_ascii=False)[:80]
+    elif isinstance(payload, str):
+        detail = payload.strip()[:80]
+    detail = detail[:120]
+    return f"[工具 {name}] {detail}".strip() if detail else f"[工具 {name}]"
+
+
+def specs_from_messages(raw: list[dict[str, Any]], *,
+                        max_messages: int = MAX_MESSAGES) -> dict[str, Any]:
+    """把 OV 的会话消息洗成可重放的消息：隐私占位符抹掉、工具调用压成一行。"""
+    specs: list[dict[str, Any]] = []
+    dropped_privacy = 0
+    dropped_parts = 0
+    tool_calls = 0
+    for m in raw:
+        parts = []
+        for p in (m.get("parts") or []):
+            kind = p.get("type")
+            if kind == "text":
+                text = p.get("text") or ""
+                cleaned = PRIVACY_TOKEN.sub("[私有内容已隐去]", text)
+                if cleaned != text:
+                    dropped_privacy += 1
+                parts.append({"type": "text", "text": cleaned})
+            elif kind == "tool":
+                # 工具调用压成一行摘要：全丢掉会让上下文断裂，全文搬又太大
+                summary = _tool_summary(p)
+                if summary:
+                    tool_calls += 1
+                    parts.append({"type": "text", "text": summary})
+                else:
+                    dropped_parts += 1
+            else:
+                dropped_parts += 1
+        if parts:
+            specs.append({"role": m.get("role") or "user", "parts": parts})
+
+    return {
+        "total_raw": len(raw),
+        "usable": len(specs),
+        "truncated": len(specs) > max_messages,
+        "specs": specs[:max_messages],
+        "privacy_masked": dropped_privacy,
+        "dropped_parts": dropped_parts,
+        "tool_calls": tool_calls,
+        "total_chars": sum(len(p["text"]) for s in specs for p in s["parts"]),
+    }
+
+
+def wait_task(client: OVClient, to_user: str, task_id: str,
+              rounds: int = POLL_MAX_ROUNDS) -> dict[str, Any]:
+    """轮询抽取任务直到结束（同步版本，供后台线程调用）。"""
+    key = client.user_key(to_user)
+    last: dict[str, Any] = {}
+    for _ in range(rounds):
+        time.sleep(POLL_SECONDS)
+        try:
+            last = client._request("GET", f"/api/v1/tasks/{task_id}", key)
+        except OVError:
+            continue
+        status = last.get("status")
+        if status not in ("running", "pending", "queued", "accepted", None):
+            return last
+    return last or {"status": "timeout"}
+
 
 # 我们自己生成的回流会话带这个前缀，下次枚举时跳过
 SYNC_SESSION_PREFIX = "team-sync-"

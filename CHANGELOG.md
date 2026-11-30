@@ -8,6 +8,25 @@
 
 ---
 
+## 0.38.0 — 2026-11-30
+
+- **彻底删除「会话搬运」功能**（不只是菜单）：
+  - 删除 `src/domain/transfer.py`、`src/views/transferviews.py`、`web/transfer.js`、
+    4 条 `/api/transfer/*` 路由与包装器、`session_transfers` 建表语句、迁移脚本里的 transfers.db 项；
+  - `teamsync.py` 仍在用该模块的会话重放底层工具（`specs_from_messages` / `wait_task` /
+    `MAX_MESSAGES` / `BATCH_LIMIT`），已**并入 teamsync.py**，团队回流不受影响；
+  - 文档同步：README / CODE-MAP / TEAM-MEMORY-SCHEME / BACKFLOW 计划里的引用全部更新。
+- **里程碑抽屉**：项目卡片里的关键里程碑条目可点击，右侧滑出抽屉展示
+  - 里程碑日期、标题、结论；
+  - 证据记忆列表（并发取标题 / 归属人 / 归集时间）；
+  - 点某条证据 → **抽屉内直接展开该记忆正文**（复用记忆行的结构化渲染：
+    摘要块、字段卡片、ChatLog 折叠）。
+  支持遮罩 / Esc / 关闭按钮关闭。
+- 顺手拆分：`projectDetailHtml` 从 `projects.js`（曾到 717 行）拆到新的
+  `projects-detail.js`，`projects.js` 回到 588 行，符合单文件 700 行硬约束。
+
+---
+
 ## 0.37.0 — 2026-11-30
 
 **控制台性能与交互优化（5 项）**

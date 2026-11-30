@@ -35,7 +35,7 @@ SOURCES: tuple[tuple[str, tuple[str, ...]], ...] = (
         "memory_copy", "agent_members", "agent_clients", "agent_events", "distill_runs",
     )),
     ("tenant_memory.sqlite3", ("collect_batch", "collect_row")),
-    ("transfers.db", ("session_transfers",)),
+    # transfers.db 属于已删除的「会话搬运」功能，不再迁移
 )
 
 # 自增列：搬完要校准序列，否则下一条插入撞主键
@@ -205,14 +205,12 @@ def main() -> int:
     parser.add_argument("--dsn", default="")
     parser.add_argument("--shares", default=str(DATA / "shares.db"))
     parser.add_argument("--tenant", default=str(DATA / "tenant_memory.sqlite3"))
-    parser.add_argument("--transfers", default=str(DATA / "transfers.db"))
     parser.add_argument("--dry-run", action="store_true", help="只体检与统计，不写库")
     parser.add_argument("--truncate", action="store_true", help="先清空目标表再搬")
     args = parser.parse_args()
 
     paths = {"shares.db": Path(args.shares),
-             "tenant_memory.sqlite3": Path(args.tenant),
-             "transfers.db": Path(args.transfers)}
+             "tenant_memory.sqlite3": Path(args.tenant)}
     missing = [str(p) for p in paths.values() if not p.exists()]
     if missing:
         print(f"源库不存在：{missing}", file=sys.stderr)

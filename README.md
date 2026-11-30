@@ -48,7 +48,7 @@ python app.py
 
 配置文件：`config.json`，当前指向本地实例（`http://localhost:1933`，账号 `demo`）。换成别的部署时改 `server_url` / `account_id` 即可，模板见 `config.example.json`；`OV_CONSOLE_CONFIG` 可指定其他配置文件。
 
-**存储**：账本（团队 / 成员 / 共享登记 / 回流队列 / 副本台账 / 提炼记录 / 归集批次 / 搬运台账 / 代理期望态）全在 PostgreSQL；记忆正文仍在 OpenViking。`db_url` 留空不会偷偷回落到文件，而是降级启动、`/api/health` 返回 503 并说明原因。详见 [DESIGN-pg-storage.md](./docs/DESIGN-pg-storage.md)。
+**存储**：账本（团队 / 成员 / 共享登记 / 回流队列 / 副本台账 / 提炼记录 / 归集批次 / 代理期望态）全在 PostgreSQL；记忆正文仍在 OpenViking。`db_url` 留空不会偷偷回落到文件，而是降级启动、`/api/health` 返回 503 并说明原因。详见 [DESIGN-pg-storage.md](./docs/DESIGN-pg-storage.md)。
 
 单测也需要一个 PG（自动派生 `ov_console_test` 库）：
 
@@ -175,7 +175,7 @@ app.py                入口：装配 + HTTP 服务 + token 校验
 src/paths.py          运行时路径唯一来源（ROOT/DATA/WEB/BACKUPS）
 src/core/db.py        数据库连接层：连接池 + 事务 + 占位符转换（唯一入口）
 src/core/             平台访问层：ovclient、aclops、linkfix、snapshot、replacement
-src/domain/           业务层：share、teams、teamsync、distill、compose、transfer…
+src/domain/           业务层：share、teams、teamsync、distill、compose、裁决r…
 src/views/            路由层：route_*(client, query, body) → dict
 src/tools/            版本索引校验
 web/                  前端（无构建，纯 HTML+JS）

@@ -31,7 +31,7 @@ SCHEMA_FILE = ROOT / "scripts" / "schema.pg.sql"
 TABLES = (
     "shared_assets", "share_audit", "teams", "team_members", "team_sync",
     "memory_copy", "agent_members", "agent_clients", "agent_events",
-    "distill_runs", "collect_batch", "collect_row", "session_transfers",
+    "distill_runs", "collect_batch", "collect_row",
 )
 
 _initialized = False

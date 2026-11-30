@@ -14,7 +14,7 @@ const WEB = path.join(__dirname, "..", "web");
 const src = fs.readFileSync(path.join(WEB, "projects.js"), "utf8");
 // 表单与租户名单面板已从 projects.js 拆出，冒烟测试要把它们装进同一个 context
 const extraSrc = ["projects-form.js", "projects-tenants.js", "projects-judge.js",
-                  "projects-memory.js"]
+                  "projects-memory.js", "projects-detail.js"]
     .map((name) => fs.readFileSync(path.join(WEB, name), "utf8"))
     .join("\n");
 
@@ -351,6 +351,11 @@ const TEST_BODY = `
         && withMilestones.includes("走 ePaaS 直连"));
     ok("里程碑证据可展开", withMilestones.includes("milestone-ev")
         && withMilestones.includes("证据 2 条"));
+    ok("里程碑条目可点击", withMilestones.includes("data-ms-index")
+        && withMilestones.includes("is-clickable"));
+    ok("里程碑显示证据条数", withMilestones.includes("milestone-evcount"));
+    ok("里程碑抽屉函数已定义", typeof openMilestoneDrawer === "function"
+        && typeof bindMilestones === "function");
     ok("里程碑显示提炼时间与源条数",
         withMilestones.includes("提炼") && withMilestones.includes("源 6 条记忆"));
 

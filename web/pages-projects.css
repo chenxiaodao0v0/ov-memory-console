@@ -1118,3 +1118,115 @@
     padding: 8px 2px 0;
     font-size: var(--fs-xs);
 }
+
+/* ---------- 里程碑条目：可点击 ---------- */
+.milestone-item.is-clickable {
+    cursor: pointer;
+    padding: 6px 8px;
+    margin-left: -8px;
+    border-radius: var(--r-sm);
+    transition: background 0.12s;
+}
+.milestone-item.is-clickable:hover { background: var(--bg-hover); }
+.milestone-item.is-clickable:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.milestone-open {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--text-3);
+    opacity: 0;
+    transition: opacity 0.12s;
+    white-space: nowrap;
+}
+.milestone-item.is-clickable:hover .milestone-open { opacity: 1; }
+.milestone-evcount {
+    font-size: 11px;
+    color: var(--text-3);
+    margin-top: 2px;
+}
+
+/* ---------- 里程碑抽屉 ---------- */
+.ms-drawer { position: fixed; inset: 0; z-index: 330; }
+.ms-drawer-mask {
+    position: absolute;
+    inset: 0;
+    background: rgba(20, 20, 22, 0.34);
+    backdrop-filter: blur(1px);
+}
+.ms-drawer-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(580px, 92vw);
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-panel);
+    box-shadow: var(--shadow-lg);
+    animation: ms-slide-in 0.18s ease-out;
+}
+@keyframes ms-slide-in {
+    from { transform: translateX(24px); opacity: 0.6; }
+    to { transform: translateX(0); opacity: 1; }
+}
+.ms-drawer-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 16px 18px 12px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+}
+.ms-drawer-heading { min-width: 0; }
+.ms-drawer-date {
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    margin-bottom: 2px;
+}
+.ms-drawer-title { font-size: var(--fs-lg); font-weight: 600; color: var(--text-1); line-height: 1.4; }
+.ms-drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 18px 20px; }
+.ms-drawer-label {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: var(--text-2);
+    margin: 14px 0 6px;
+}
+.ms-drawer-label:first-child { margin-top: 0; }
+.ms-drawer-label .hint { font-weight: 400; }
+.ms-drawer-summary {
+    font-size: var(--fs-sm);
+    line-height: 1.7;
+    color: var(--text-1);
+    padding: 10px 12px;
+    background: var(--bg-subtle);
+    border-radius: var(--r-sm);
+}
+.ms-evidence-list { display: flex; flex-direction: column; gap: 6px; }
+.ms-evidence {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    text-align: left;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--bg-panel);
+    cursor: pointer;
+    font-family: inherit;
+    transition: border-color 0.12s, background 0.12s;
+}
+.ms-evidence:hover { background: var(--bg-hover); }
+.ms-evidence.is-active { border-color: var(--brand); background: var(--brand-light); }
+.ms-ev-name { font-size: var(--fs-sm); color: var(--text-1); overflow-wrap: anywhere; }
+.ms-ev-meta { font-size: 11px; color: var(--text-3); }
+.ms-evidence-detail { margin-top: 14px; }
+.ms-evidence-detail:empty { display: none; }
+.ms-evidence-detail .mem-detail {
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--bg-subtle);
+}

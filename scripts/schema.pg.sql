@@ -194,21 +194,6 @@ ALTER TABLE collect_row ADD COLUMN IF NOT EXISTS rule_id text DEFAULT '';
 ALTER TABLE collect_row ADD COLUMN IF NOT EXISTS space_uri text DEFAULT '';
 
 -- ============ 会话搬运台账 ============
-CREATE TABLE IF NOT EXISTS session_transfers (
-  id             text PRIMARY KEY,
-  from_user      text NOT NULL,
-  to_user        text NOT NULL,
-  session_id     text NOT NULL,
-  target_session text,
-  task_id        text,
-  status         text NOT NULL,
-  messages       integer DEFAULT 0,
-  memory_write   integer DEFAULT 0,
-  memory_edit    integer DEFAULT 0,
-  error          text,
-  actor          text,
-  created_at     text NOT NULL
-);
 
 -- ============ 索引 ============
 -- ux_share_active：表达式索引要单独加括号。

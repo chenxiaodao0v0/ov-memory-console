@@ -233,6 +233,107 @@ async function toggleMemoryDetail(uri, row) {
     }
 }
 
+/** 里程碑条目：点开右侧抽屉，看详情与证据记忆 */
+function bindMilestones() {
+    const detail = PROJECT_STATE.detail;
+    if (!detail) return;
+    document.querySelectorAll("[data-ms-index]").forEach((node) => {
+        node.onclick = () => openMilestoneDrawer(detail, Number(node.dataset.msIndex));
+    });
+}
+
+function milestoneEsc(event) {
+    if (event.key === "Escape" && el("milestoneDrawer")) closeMilestoneDrawer();
+}
+
+function closeMilestoneDrawer() {
+    const node = el("milestoneDrawer");
+    if (node) node.remove();
+    document.body.style.overflow = "";
+    document.removeEventListener("keydown", milestoneEsc);
+}
+
+/** 取一条证据记忆的详情（与记忆行展开共用缓存） */
+async function loadMemoryDetail(uri) {
+    if (MEM_DETAIL_CACHE.has(uri)) return MEM_DETAIL_CACHE.get(uri);
+    const data = await api(`/api/projects/memory?uri=${encodeURIComponent(uri)}`);
+    MEM_DETAIL_CACHE.set(uri, data);
+    return data;
+}
+
+async function openMilestoneDrawer(project, index) {
+    const milestone = (project.milestones || [])[index];
+    if (!milestone) return;
+    closeMilestoneDrawer();
+
+    const files = milestone.evidence_files || [];
+    const base = `${String(project.uri || "").replace(/\/$/, "")}/memory/`;
+    const node = document.createElement("div");
+    node.className = "ms-drawer";
+    node.id = "milestoneDrawer";
+    node.innerHTML = `
+        <div class="ms-drawer-mask" id="msDrawerMask"></div>
+        <aside class="ms-drawer-panel" role="dialog" aria-modal="true">
+            <div class="ms-drawer-head">
+                <div class="ms-drawer-heading">
+                    <div class="ms-drawer-date">${esc(milestone.date)}</div>
+                    <div class="ms-drawer-title">${esc(milestone.title)}</div>
+                </div>
+                <span class="grow"></span>
+                <button class="btn btn-sm" id="msDrawerClose">关闭</button>
+            </div>
+            <div class="ms-drawer-body">
+                <div class="ms-drawer-label">里程碑结论</div>
+                <div class="ms-drawer-summary">${esc(milestone.summary || "（没有概括）")}</div>
+                <div class="ms-drawer-label">证据记忆（${files.length} 条）<span class="hint">点一条展开正文</span></div>
+                ${files.length
+                    ? `<div class="ms-evidence-list" id="msEvidenceList">${files.map((file) => `
+                        <button class="ms-evidence" data-ev-file="${esc(file)}">
+                            <span class="ms-ev-name">${esc(file)}</span>
+                            <span class="ms-ev-meta">读取中…</span>
+                        </button>`).join("")}</div>`
+                    : '<div class="empty">这条里程碑没有关联证据记忆。</div>'}
+                <div class="ms-evidence-detail" id="msEvidenceDetail"></div>
+            </div>
+        </aside>`;
+    document.body.appendChild(node);
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", milestoneEsc);
+    el("msDrawerClose").onclick = closeMilestoneDrawer;
+    el("msDrawerMask").onclick = closeMilestoneDrawer;
+
+    // 证据记忆：并发取标题/归属人/时间，充实列表
+    await Promise.all((files || []).map(async (file) => {
+        const uri = base + file;
+        try {
+            const data = await loadMemoryDetail(uri);
+            const button = node.querySelector(`[data-ev-file="${file}"]`);
+            if (!button) return;
+            const meta = [data.owner, data.collected_at ? fmtTime(data.collected_at) : ""]
+                .filter(Boolean).join(" · ");
+            button.querySelector(".ms-ev-name").textContent = data.title || file;
+            button.querySelector(".ms-ev-meta").textContent = meta || "—";
+            button.dataset.evUri = uri;
+            button.onclick = () => showEvidenceDetail(button, uri, data);
+        } catch (error) {
+            const button = node.querySelector(`[data-ev-file="${file}"]`);
+            if (button) button.querySelector(".ms-ev-meta").textContent = "读取失败";
+        }
+    }));
+}
+
+/** 在抽屉里展开某条证据记忆的正文（与记忆行同一套结构化渲染） */
+function showEvidenceDetail(button, uri, data) {
+    document.querySelectorAll(".ms-evidence.is-active").forEach((node) => {
+        node.classList.remove("is-active");
+    });
+    button.classList.add("is-active");
+    const host = el("msEvidenceDetail");
+    if (!host) return;
+    host.innerHTML = memoryDetailHtml(data);
+    host.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
 /** 记忆列表分页：上一页 / 下一页（服务端分页，只读那一页的文件） */
 function bindMemoryPager(projectId) {
     document.querySelectorAll("[data-mem-page]").forEach((btn) => {
