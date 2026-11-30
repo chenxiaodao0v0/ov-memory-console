@@ -58,12 +58,11 @@
   td.mono,th.mono{font-family:var(--mono);font-size:12px}
   .num-r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 
-  /* 四象限 */
-  .quad{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}
+  /* 落点三去向 */
+  .quad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
   .quad div{border:1px solid var(--border);border-radius:8px;padding:14px 16px;background:var(--panel)}
   .quad .q-hit{border-color:var(--success);background:var(--success-light)}
   .quad .q-inbox{border-color:var(--warning);background:var(--warning-light)}
-  .quad .q-prod{border-color:var(--info);background:var(--info-light)}
   .quad .q-drop{background:#fafafa;color:var(--text3)}
   .quad .qh{font-size:12px;color:var(--text3);margin-bottom:4px}
   .quad .qv{font-weight:600;font-size:14px}
@@ -118,7 +117,7 @@
     <div class="toc-title">目录</div>
     <a href="#why">1 · 要解决什么</a>
     <a href="#model">2 · 核心模型</a>
-    <a href="#landing">3 · 落点四象限</a>
+    <a href="#landing">3 · 落点规则</a>
     <a href="#pipeline">4 · 判定链路</a>
     <a href="#decisions">5 · 关键决策</a>
     <a href="#ui">6 · 界面</a>
@@ -179,8 +178,8 @@
     </section>
 
     <section id="landing">
-      <h2><span class="num">03</span>落点四象限</h2>
-      <p>判完之后只有四种去处，一条记忆只落一处：</p>
+      <h2><span class="num">03</span>落点规则</h2>
+      <p>判完之后只有三种去处，一条记忆只落一处：</p>
       <div class="quad">
         <div class="q-hit">
           <div class="qh">判出项目</div>
@@ -191,11 +190,6 @@
           <div class="qh">判不出项目，但有客户</div>
           <div class="qv">收件箱（待归类）</div>
           <div class="qp">projects/_inbox/&lt;客户&gt;/</div>
-        </div>
-        <div class="q-prod">
-          <div class="qh">判不出项目，但有产品</div>
-          <div class="qv">产品通用知识</div>
-          <div class="qp">products/&lt;产品&gt;/memory/</div>
         </div>
         <div class="q-drop">
           <div class="qh">都没有</div>
@@ -243,8 +237,8 @@
         <div class="step">
           <div class="dot">5</div>
           <div class="body">
-            <div class="st">落点四象限</div>
-            <div class="sd">按上面的四象限分发；一条记忆只落一处。</div>
+            <div class="st">按落点规则分发</div>
+            <div class="sd">按上面的三种去向落盘；一条记忆只落一处。</div>
           </div>
         </div>
         <div class="step">
@@ -295,7 +289,7 @@
       <p>加客户名后查询串被稀释、相似度整体下移，<b>召回降 27%</b>（新增 21 条、丢失 81 条主题相关的）。所以默认关。</p>
 
       <h3>④ 增量 = 检索结果 ∩ 时间水位</h3>
-      <p>定时任务不能每次全量跑（8~14 分钟）。但也不能「把所有新记忆都判」——实测每天新增 <b>715 条</b>过程型记忆，比检索出的 205 条候选还多，反而更贵。正解是照常检索，再用水位筛掉旧的。</p>
+      <p>全量跑一次要 8~14 分钟，日常维护不能每回都全量。但也不能「把所有新记忆都判」——实测每天新增 <b>715 条</b>过程型记忆，比检索出的 205 条候选还多，反而更贵。正解是照常检索，再用时间水位筛掉旧的。</p>
       <div class="good"><b>实测：</b>一天增量只判 10 条、76 秒；无新增 20 秒。水位用服务端返回的最大 modTime，不用本机时钟。</div>
 
       <h3>⑤ 里程碑提炼</h3>
@@ -354,28 +348,19 @@
     </section>
 
     <section id="status">
-      <h2><span class="num">08</span>现状与下一步</h2>
-      <div class="grid2">
-        <div class="card">
-          <h3>已经做完</h3>
-          <ul>
-            <li>判定链路：检索 → 过滤 → 大模型 → 落点 → 写盘 → 收敛</li>
-            <li>增量判定（定时任务可用，一天几十秒）</li>
-            <li>干系人判定 + 正文证据校验 + 回填</li>
-            <li>里程碑提炼（一键、幂等、证据可追溯）</li>
-            <li>两栏工作台、记忆详情美化、收件箱处理动作</li>
-            <li>299 个后端测试 + 118 条前端冒烟</li>
-          </ul>
-        </div>
-        <div class="card">
-          <h3>还没做</h3>
-          <ul>
-            <li>把定时调度接进控制台（目前走外部 cron 调 CLI）</li>
-            <li>收件箱的聚类建议（自动发现「这批复盘像一个新项目」）</li>
-            <li>里程碑参与判定提示词（需 A/B 验证）</li>
-            <li>干系人比例上来后，把属性升格成目录层级</li>
-          </ul>
-        </div>
+      <h2><span class="num">08</span>交付现状</h2>
+      <div class="card">
+        <h3>已交付并验证</h3>
+        <ul>
+          <li><b>判定链路</b>：检索 → 过滤 → 大模型判定 → 落点 → 写盘 → 收敛到 pending = 0</li>
+          <li><b>候选池口径</b>：只收过程型记忆，附三种口径的对比实测</li>
+          <li><b>干系人</b>：模型给候选 + 正文证据校验，支持一条记忆多个干系人</li>
+          <li><b>落点与机制</b>：项目 / 收件箱 / 不归集三类去处；按来源 URI 去重，重复执行不重写</li>
+          <li><b>增量执行</b>：只处理上次之后新增或变更的记忆（有新增约 76 秒、无新增约 20 秒）</li>
+          <li><b>里程碑提炼</b>：一键生成、整段覆盖幂等、每条都能指回原记忆</li>
+          <li><b>控制台</b>：项目工作台、记忆详情（按结构渲染）、收件箱分拣（归入 / 建项目 / 丢弃）</li>
+          <li><b>质量</b>：299 个后端测试、118 条前端冒烟；关键改动均做过真机验证</li>
+        </ul>
       </div>
       <div class="good"><b>一句话收口：</b>项目是主角，客户和产品只是标签；判定靠结构化项目卡片，每个结论都能指回原文；落盘可追溯，之后每次只处理新增的部分。</div>
     </section>
