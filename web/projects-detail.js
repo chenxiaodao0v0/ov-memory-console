@@ -58,7 +58,14 @@ function projectDetailHtml(project) {
     const milestones = project.milestones || [];
     const milestoneAt = project.milestones_updated_at || "";
     const freshCount = memories.filter((item) => (item.collected_at || "") > milestoneAt).length;
-    const milestoneItems = milestones.map((item, index) => {
+    // 里程碑前端分页：每页 5 条，倒序（后端已按日期倒序下发）
+    const MS_PAGE_SIZE = 5;
+    const msPages = Math.max(1, Math.ceil(milestones.length / MS_PAGE_SIZE));
+    const msPage = Math.min(Math.max(1, Number(PROJECT_STATE.milestonePage) || 1), msPages);
+    const msStart = (msPage - 1) * MS_PAGE_SIZE;
+    const msShown = milestones.slice(msStart, msStart + MS_PAGE_SIZE);
+    const milestoneItems = msShown.map((item, offset) => {
+        const index = msStart + offset;
         const files = item.evidence_files || [];
         return `<li class="milestone-item is-clickable" data-ms-index="${index}"
                     title="点击查看里程碑详情与证据记忆">
@@ -77,6 +84,13 @@ function projectDetailHtml(project) {
                 ? `（源 ${project.milestones_source_count} 条记忆）` : ""}</span>` : ""}</div>
         ${milestones.length ? `<ol class="milestone-list">${milestoneItems}</ol>`
             : '<div class="empty">还没有提炼里程碑。点右上角「提炼里程碑」，用项目记忆生成时间线。</div>'}
+        ${milestones.length ? `<div class="milestone-pager">
+            <span class="hint">共 ${milestones.length} 条${msPages > 1 ? ` · 第 ${msPage}/${msPages} 页` : ""}</span>
+            <span class="grow"></span>
+            ${msPages > 1 ? `
+                <button class="btn btn-sm" data-ms-page="-1"${msPage <= 1 ? " disabled" : ""}>上一页</button>
+                <button class="btn btn-sm" data-ms-page="1"${msPage >= msPages ? " disabled" : ""}>下一页</button>` : ""}
+        </div>` : ""}
     </div>`;
 
     const pageSize = project.memory_limit || MEMORY_PAGE_SIZE;
@@ -84,12 +98,16 @@ function projectDetailHtml(project) {
     const totalSafe = Number.isFinite(memoryTotal) ? memoryTotal : matched.length;
     const page = Math.floor((Number(project.memory_offset) || 0) / pageSize) + 1;
     const pages = Math.max(1, Math.ceil(totalSafe / pageSize));
-    const pager = totalSafe > pageSize ? `<div class="mem-pager">
-        <span class="hint">共 ${totalSafe} 条 · 第 ${page} / ${pages} 页</span>
+    const sizeOptions = [5, 10, 20]
+        .map((size) => `<option value="${size}"${pageSize === size ? " selected" : ""}>${size}</option>`)
+        .join("");
+    const pager = totalSafe ? `<div class="mem-pager">
+        <span class="hint">共 ${totalSafe} 条${pages > 1 ? ` · 第 ${page} / ${pages} 页` : ""}</span>
+        <label class="mem-size">每页 <select id="memSize" class="mem-size-select">${sizeOptions}</select> 条</label>
         <span class="grow"></span>
         <button class="btn btn-sm" data-mem-page="-1"${page <= 1 ? " disabled" : ""}>上一页</button>
         <button class="btn btn-sm" data-mem-page="1"${page >= pages ? " disabled" : ""}>下一页</button>
-    </div>` : (totalSafe ? `<div class="mem-pager"><span class="hint">共 ${totalSafe} 条</span></div>` : "");
+    </div>` : "";
     const memoryRows = matched.map((item) => `<tr class="pmem-row"
         data-mem-uri="${esc(item.uri)}" title="点击展开详情">
         <td class="mem-title"><span class="mem-caret">▸</span>${esc(item.title)}${item.title_en ? `<div class="mem-title-en">${esc(item.title_en)}</div>` : ""}</td>

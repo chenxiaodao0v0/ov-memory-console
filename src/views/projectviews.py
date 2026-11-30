@@ -52,7 +52,11 @@ def _project_view(client: OVClient, key: str, project_id: str) -> dict[str, Any]
         card = ""
     section = extract_section(card)
     item["milestones_section"] = section
-    item["milestones"] = parse_section(section)
+    # 界面按「最近的在前」展示：文件里按时间正序存（便于人读），下发时倒序。
+    # 同一日期保持原顺序（sort 稳定）。
+    item["milestones"] = sorted(parse_section(section),
+                                key=lambda item: str(item.get("date") or ""),
+                                reverse=True)
     return item
 
 

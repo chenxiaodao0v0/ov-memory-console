@@ -1296,3 +1296,31 @@
     font-size: 11px;
     word-break: break-all;
 }
+
+/* ---------- 里程碑分页 / 记忆每页条数 ---------- */
+.milestone-pager {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border);
+    font-size: var(--fs-xs);
+}
+.mem-size {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 10px;
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+}
+.mem-size-select {
+    padding: 2px 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--bg-panel);
+    color: var(--text-1);
+    font-size: var(--fs-xs);
+    font-family: inherit;
+}

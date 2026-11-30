@@ -30,8 +30,11 @@ let PROJECT_STATE = {
     inboxMemories: [],
     // 从收件箱「建新项目」时暂存勾选项，项目建好后自动归入
     pendingInboxMove: null,
-    // 项目记忆列表当前页偏移（服务端分页，只读这一页的文件）
+    // 项目记忆列表当前页偏移与每页条数（服务端分页，只读这一页的文件）
     memoryOffset: 0,
+    memorySize: 20,
+    // 里程碑在页面上的页码（前端分页，每页 5 条）
+    milestonePage: 1,
 };
 
 async function renderProjectsPage() {
@@ -374,6 +377,7 @@ function selectProject(id) {
     PROJECT_STATE.inboxMemories = [];
     PROJECT_STATE.open = PROJECT_STATE.open === id ? null : id;
     PROJECT_STATE.memoryOffset = 0;
+    PROJECT_STATE.milestonePage = 1;
     PROJECT_STATE.scrollToDetail = Boolean(PROJECT_STATE.open);
     PROJECT_STATE.detail = null;
     paintProjects();
@@ -381,16 +385,18 @@ function selectProject(id) {
 }
 
 /** 详情要单独拉一次：列表接口不带记忆列表和 ACL 快照，那是逐目录读的 */
-async function loadProjectDetail(id, offset) {
+async function loadProjectDetail(id, offset, size) {
     const host = el("projDetailBody");
     if (host) host.innerHTML = '<div class="empty">加载中…</div>';
     const pageOffset = Math.max(0, Number(offset) || 0);
+    const pageSize = Number(size) || PROJECT_STATE.memorySize || MEMORY_PAGE_SIZE;
     try {
         const data = await api(`/api/projects/detail?id=${encodeURIComponent(id)}`
-            + `&offset=${pageOffset}&limit=${MEMORY_PAGE_SIZE}`);
+            + `&offset=${pageOffset}&limit=${pageSize}`);
         if (PROJECT_STATE.open !== id) return;          // 加载期间用户已切走
         PROJECT_STATE.detail = data;
         PROJECT_STATE.memoryOffset = Number(data.memory_offset) || 0;
+        PROJECT_STATE.memorySize = Number(data.memory_limit) || pageSize;
         const body = el("projDetailBody");
         if (body) body.innerHTML = projectDetailHtml(data);
         // 详情是**这里**渲染的，不走 renderDetailPanel —— 绑定必须跟着放这儿，
@@ -399,6 +405,7 @@ async function loadProjectDetail(id, offset) {
         bindMemoryRows();
         bindMemoryPager(id);
         bindMilestones();
+        bindMilestonePager(id);
     } catch (error) {
         const body = el("projDetailBody");
         if (body) body.innerHTML = `<div class="notice err">加载失败：${esc(error.message)}</div>`;
@@ -495,6 +502,7 @@ function renderDetailPanel(scroll) {
         bindMemoryRows();
         bindMemoryPager(id);
         bindMilestones();
+        bindMilestonePager(id);
     }
     if (scroll) {
         const scroller = el("projectDetailScroll");

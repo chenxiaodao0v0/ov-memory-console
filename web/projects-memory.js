@@ -371,7 +371,30 @@ function bindMemoryPager(projectId) {
             const size = Number(detail.memory_limit) || MEMORY_PAGE_SIZE;
             const current = Number(detail.memory_offset) || 0;
             const next = Math.max(0, current + Number(btn.dataset.memPage) * size);
-            loadProjectDetail(projectId || PROJECT_STATE.open, next);
+            loadProjectDetail(projectId || PROJECT_STATE.open, next, size);
+        };
+    });
+    const size = el("memSize");
+    if (size) {
+        size.onchange = () => {
+            PROJECT_STATE.memorySize = Number(size.value) || MEMORY_PAGE_SIZE;
+            loadProjectDetail(projectId || PROJECT_STATE.open, 0, PROJECT_STATE.memorySize);
+        };
+    }
+}
+
+/** 里程碑翻页（前端分页，每页 5 条） */
+function bindMilestonePager(projectId) {
+    document.querySelectorAll("[data-ms-page]").forEach((btn) => {
+        btn.onclick = () => {
+            const detail = PROJECT_STATE.detail || {};
+            const total = (detail.milestones || []).length;
+            const pages = Math.max(1, Math.ceil(total / 5));
+            const page = Math.min(pages, Math.max(1,
+                (Number(PROJECT_STATE.milestonePage) || 1) + Number(btn.dataset.msPage)));
+            PROJECT_STATE.milestonePage = page;
+            // 只重绘详情正文（用已有数据，不再请求接口）
+            renderDetailPanel(false);
         };
     });
 }
