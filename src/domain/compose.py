@@ -208,6 +208,11 @@ def _linked_experiences(case_uri: str, case_body: str) -> list[str]:
     return uris
 
 
+def _mod_time(item: dict[str, Any]) -> str:
+    """记忆条目的修改时间：list_memories 用 mod_time，list_tree 用 modTime。"""
+    return str(item.get("mod_time") or item.get("mtime") or item.get("modTime") or "")
+
+
 def list_cases(client: OVClient, user: str, *, query: str = "",
                page: int = 1, size: int = 10) -> dict[str, Any]:
     """列出案例（服务端分页）。
@@ -223,7 +228,9 @@ def list_cases(client: OVClient, user: str, *, query: str = "",
     if keyword:
         items = [i for i in items
                  if keyword in str(i.get("uri") or "").split("/")[-1].lower()]
-    items.sort(key=lambda i: str(i.get("uri") or ""))
+    # 默认最近的排前面：531 个案例按文件名排序等于随机，找刚提炼的那篇要翻几十页。
+    # 注意 list_memories 返回的字段是 mod_time（下划线），不是 mtime/modTime。
+    items.sort(key=lambda i: (str(_mod_time(i)), str(i.get("uri") or "")), reverse=True)
 
     total = len(items)
     page = max(1, page)
@@ -242,7 +249,7 @@ def list_cases(client: OVClient, user: str, *, query: str = "",
         return {"uri": uri, "name": uri.split("/")[-1][:-3],
                 "signature": (sig[0].strip() if sig else "")[:120],
                 "linked_count": len(_linked_experiences(uri, body)),
-                "mtime": item.get("mtime") or item.get("modTime") or ""}
+                "mtime": _mod_time(item)}
 
     with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
         rows = [r for r in pool.map(inspect, window) if r]
