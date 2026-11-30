@@ -64,4 +64,9 @@ contextBridge.exposeInMainWorld("ovAgent", {
     // TeamAI 安装状态检测与引导安装
     teamaiInstallState: () => ipcRenderer.invoke("ov:skills:installState"),
     teamaiInstall: () => ipcRenderer.invoke("ov:skills:install"),
+    onTeamaiInstallProgress: (handler) => {
+        const listener = (_event, progress) => handler(progress);
+        ipcRenderer.on("ov:skills:installProgress", listener);
+        return () => ipcRenderer.removeListener("ov:skills:installProgress", listener);
+    },
 });

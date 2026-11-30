@@ -15,6 +15,7 @@
 
     let cached = null;          // 最近一次 listSkills 结果
     let lastInstall = null;     // 最近一次一键安装的结果（重建引导卡片时保留）
+    let installProgress = {};   // 安装中每步的实时状态：{ stepIndex: "running"|"ok"|"fail" }
     let keyword = "";
 
     function esc(value) {
@@ -120,6 +121,7 @@
                 </div>
             </div>`).join("");
         const notInstalled = state.state === "not-installed";
+        const supported = state.supported !== false;
         box.innerHTML = `
             <div class="teamai-guide">
                 <div class="teamai-guide-head">
@@ -132,11 +134,14 @@
                     </div>
                 </div>
                 <div class="teamai-guide-steps">${steps}</div>
-                <div class="teamai-guide-actions">
-                    <button class="btn btn-primary" id="teamaiInstallBtn">一键安装</button>
-                    <span class="hint" id="teamaiInstallHint">安装会执行上面的命令，可能需要几分钟；请确保已连公司内网。</span>
-                </div>
-                <div class="teamai-install-result" id="teamaiInstallResult"></div>
+                ${supported
+                    ? `<div class="teamai-install-progress" id="teamaiInstallProgress"></div>
+                       <div class="teamai-guide-actions">
+                           <button class="btn btn-primary" id="teamaiInstallBtn">一键安装</button>
+                           <span class="hint" id="teamaiInstallHint">安装会执行上面的命令，可能需要几分钟；请确保已连公司内网。</span>
+                       </div>
+                       <div class="teamai-install-result" id="teamaiInstallResult"></div>`
+                    : `<div class="teamai-guide-sub">当前仅支持 Windows，请在 Windows 电脑上按上面步骤手动安装。</div>`}
             </div>`;
 
         box.querySelectorAll("[data-cmd]").forEach((btn) => {
@@ -154,6 +159,21 @@
         const installBtn = $("teamaiInstallBtn");
         if (installBtn) installBtn.addEventListener("click", runInstall);
         renderInstallResult();
+    }
+
+    /** 安装中的实时进度条：每步一个圆点，跑完一步点亮一步 */
+    function renderProgress() {
+        const box = $("teamaiInstallProgress");
+        if (!box) return;
+        const labels = ["安装 CLI", "指向 GitLab", "初始化"];
+        const icons = { running: "◐", ok: "✓", fail: "✗" };
+        box.innerHTML = labels.map((label, i) => {
+            const status = installProgress[i] || "";
+            return `<span class="progress-step ${status}">
+                <span class="progress-dot">${icons[status] || "○"}</span>
+                <span class="progress-label">${esc(label)}</span>
+            </span>`;
+        }).join('<span class="progress-line"></span>');
     }
 
     /** 把安装结果按步骤列出来——之前只改一句 hint，界面看不出发生了什么 */
@@ -184,8 +204,15 @@
         btn.textContent = "安装中…";
         if (hint) hint.textContent = "正在执行安装命令，可能需要几分钟，请不要关闭 App…";
         lastInstall = null;
+        installProgress = {};
+        renderProgress();
         const resultBox = $("teamaiInstallResult");
-        if (resultBox) resultBox.innerHTML = '<div class="install-running">正在安装…</div>';
+        if (resultBox) resultBox.innerHTML = "";
+        // 订阅主进程流式进度：每完成一步立即点亮，不用等全部跑完
+        const off = window.ovAgent.onTeamaiInstallProgress((p) => {
+            installProgress[p.step] = p.status;
+            renderProgress();
+        });
         try {
             const result = await window.ovAgent.teamaiInstall();
             lastInstall = result || { ok: false, error: "没有收到安装结果" };
@@ -201,6 +228,7 @@
             renderInstallResult();
             if (hint) hint.textContent = "安装失败：" + error.message;
         } finally {
+            off();   // 退订进度监听，避免下次点击重复订阅
             if (btn) { btn.disabled = false; btn.textContent = "一键安装"; }
         }
     }

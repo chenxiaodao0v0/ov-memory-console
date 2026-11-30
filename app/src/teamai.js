@@ -379,6 +379,9 @@ function installState() {
     return {
         ok: true,
         state,
+        // 一键安装目前只实现了 Windows 脚本（.cmd），mac/linux 明确告知，
+        // 不再用 sh 去跑批处理语法（那样只会报一堆 command not found）。
+        supported: process.platform === "win32",
         teamaiHome: TEAMAI_HOME,
         cliPath: CLI_CMD,
         repoPath: repo,
@@ -466,31 +469,68 @@ function buildInstallScript() {
     return lines.join("\r\n") + "\r\n";
 }
 
-function runInstall() {
+/**
+ * 一键安装。onProgress(step, status, titles) 可选：流式回报每一步的进度。
+ *
+ * 用 spawn 而非 execFile：execFile 要等进程结束才一次性给输出，界面只能干等；
+ * spawn 能边跑边读 stdout，把 __OV_STEP/OK/FAIL 标记实时推给渲染层。
+ */
+function runInstall(onProgress) {
     return new Promise((resolve) => {
-        const { execFile } = require("node:child_process");
+        if (process.platform !== "win32") {
+            resolve({
+                ok: false,
+                results: [],
+                error: "TeamAI 一键安装目前仅支持 Windows，请在 Windows 电脑上操作。",
+                state: installState().state,
+            });
+            return;
+        }
+        const { spawn } = require("node:child_process");
         const script = buildInstallScript();
         const scriptPath = path.join(os.tmpdir(), `ov-teamai-install-${process.pid}.cmd`);
         fs.writeFileSync(scriptPath, script, "utf8");
 
         const env = { ...process.env, GITLAB_URL };
-        const options = { cwd: os.homedir(), env, timeout: 600000, windowsHide: true,
-                          maxBuffer: 8 * 1024 * 1024 };
-        // Windows 上必须走 cmd.exe /c 执行 .cmd；所有参数都是本文件的常量，无注入风险。
-        const command = process.platform === "win32"
-            ? (process.env.ComSpec || "cmd.exe") : "sh";
-        // execFile 会自己处理引号，这里不要再包一层，否则 cmd 收到 '"C:\..."' 找不到文件。
-        const args = process.platform === "win32"
-            ? ["/c", scriptPath] : [scriptPath];
+        const options = { cwd: os.homedir(), env, windowsHide: true };
+        const command = process.env.ComSpec || "cmd.exe";
+        // execFile 会自己处理引号，这里不要再包一层；spawn 同理。
+        const child = spawn(command, ["/c", scriptPath], options);
 
-        execFile(command, args, options, (error, stdout, stderr) => {
+        let raw = "";
+        let lineBuf = "";
+        const titles = installSteps().map((s) => s.title);
+        const report = (step, status) => {
+            if (typeof onProgress === "function") onProgress(step, status, titles);
+        };
+        const consumeLine = (line) => {
+            raw += line + "\n";
+            let m = /__OV_STEP_(\d+)__/.exec(line);
+            if (m) { report(parseInt(m[1], 10) - 1, "running"); return; }
+            m = /__OV_OK_(\d+)__/.exec(line);
+            if (m) { report(parseInt(m[1], 10) - 1, "ok"); return; }
+            m = /__OV_FAIL_(\d+)__/.exec(line);
+            if (m) { report(parseInt(m[1], 10) - 1, "fail"); return; }
+        };
+        const consume = (chunk) => {
+            lineBuf += String(chunk || "");
+            const parts = lineBuf.split(/\r?\n/);
+            lineBuf = parts.pop();
+            parts.forEach(consumeLine);
+        };
+        child.stdout.on("data", consume);
+        child.stderr.on("data", consume);
+
+        let done = false;
+        const finish = (errorText) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            if (lineBuf.trim()) consumeLine(lineBuf.trim());
             try { fs.unlinkSync(scriptPath); } catch (e) { /* 临时文件删不掉无妨 */ }
-            const raw = `${stdout || ""}${stderr || ""}`;
-            const lines = raw.split(/\r?\n/);
-            const titles = installSteps().map((s) => s.title);
-            const contents = installSteps().map((s) => s.cmd);
 
-            // 按 __OV_STEP_n__ 标记把输出分段
+            const lines = raw.split(/\r?\n/);
+            const contents = installSteps().map((s) => s.cmd);
             const results = [];
             let current = -1;
             let buffer = [];
@@ -514,8 +554,7 @@ function runInstall() {
             flush();
 
             const fail = /__OV_FAIL_\d+__/.test(raw);
-            const ok = !error && !fail && /__OV_DONE__/.test(raw);
-            // 每段 ok 用是否发生失败来判断（脚本里失败会 goto :fail）
+            const ok = !errorText && !fail && /__OV_DONE__/.test(raw);
             let failedStep = -1;
             const fm = /__OV_FAIL_(\d+)__/.exec(raw);
             if (fm) failedStep = parseInt(fm[1], 10) - 1;
@@ -527,10 +566,16 @@ function runInstall() {
                 state: installState().state,
                 error: ok ? "" : (failedStep >= 0
                     ? `${titles[failedStep] || "某个步骤"} 失败`
-                    : (error ? error.message : "安装脚本未完成")),
+                    : (errorText || "安装脚本未完成")),
                 raw: raw.slice(-2000),
             });
-        });
+        };
+        const timer = setTimeout(() => {
+            try { child.kill(); } catch (e) { /* 已退出 */ }
+            finish("安装超时（10 分钟）");
+        }, 600000);
+        child.on("error", (e) => finish(e.message));
+        child.on("close", () => finish(""));
     });
 }
 function registerIpc(ipcMain) {
@@ -544,7 +589,9 @@ function registerIpc(ipcMain) {
     });
     ipcMain.handle("ov:skills:apply", () => applyToClients());
     ipcMain.handle("ov:skills:installState", () => installState());
-    ipcMain.handle("ov:skills:install", () => runInstall());
+    ipcMain.handle("ov:skills:install", (event) => runInstall((step, status, titles) => {
+        event.sender.send("ov:skills:installProgress", { step, status, titles });
+    }));
 }
 
 module.exports = {

@@ -461,3 +461,43 @@
     word-break: break-all;
     white-space: pre-wrap;
 }
+
+/* ---------- 一键安装的实时进度条 ---------- */
+
+.teamai-install-progress {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 12px 0 4px;
+}
+.progress-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    white-space: nowrap;
+}
+.progress-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1px solid var(--border-1);
+    font-size: 11px;
+    font-weight: 700;
+}
+.progress-step.running .progress-dot {
+    border-color: var(--brand);
+    color: var(--brand);
+    animation: ov-pulse 1s ease-in-out infinite;
+}
+.progress-step.ok { color: var(--ok); }
+.progress-step.ok .progress-dot { border-color: var(--ok); color: var(--ok); }
+.progress-step.fail { color: var(--err); }
+.progress-step.fail .progress-dot { border-color: var(--err); color: var(--err); }
+.progress-line { flex: 1; height: 1px; background: var(--border-1); }
+
+@keyframes ov-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
