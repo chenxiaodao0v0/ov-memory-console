@@ -1261,3 +1261,38 @@
 }
 .ms-detail-actions li { margin-bottom: 3px; }
 .ms-detail-empty { display: block; margin-top: 10px; line-height: 1.6; }
+
+/* ---------- 存放位置（默认收起，排查时展开） ---------- */
+.proj-path {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--border);
+}
+.proj-path > summary {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    cursor: pointer;
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    user-select: none;
+    list-style: none;
+}
+.proj-path > summary::-webkit-details-marker { display: none; }
+.proj-path > summary::before {
+    content: "▸";
+    font-size: 10px;
+    color: var(--text-3);
+    transition: transform 0.12s;
+}
+.proj-path[open] > summary::before { transform: rotate(90deg); }
+.proj-path > summary:hover { color: var(--text-1); }
+.proj-path:not([open]) .proj-value { display: none; }
+.proj-path .proj-value {
+    margin-top: 6px;
+    padding: 6px 8px;
+    border-radius: var(--r-sm);
+    background: var(--bg-subtle);
+    font-size: 11px;
+    word-break: break-all;
+}

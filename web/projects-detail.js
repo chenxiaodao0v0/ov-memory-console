@@ -141,8 +141,8 @@ function projectDetailHtml(project) {
                 : '<div class="empty">还没有归集记忆。点上方「判定全部项目」把候选记忆归入本项目。</div>'}
             ${matched.length > 100 ? '<div class="hint">只显示前 100 条</div>' : ""}
         </div>
-        <div class="proj-section">
-            <div class="proj-label">目录</div>
+        <details class="proj-path">
+            <summary>存放位置<span class="hint">排查问题时才需要</span></summary>
             <div class="proj-value mono">${esc(project.uri || "")}</div>
-        </div>`;
+        </details>`;
 }
