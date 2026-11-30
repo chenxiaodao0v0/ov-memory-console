@@ -191,6 +191,18 @@
     cursor: pointer;
 }
 .job-ball-clear:hover { background: var(--bg-hover); color: var(--text-1); }
+.job-ball-clearall {
+    flex-shrink: 0;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--bg-panel);
+    color: var(--text-2);
+    font-size: 11px;
+    font-family: inherit;
+    cursor: pointer;
+}
+.job-ball-clearall:hover { border-color: var(--text-2); color: var(--text-1); }
 .job-ball-list {
     padding: 8px;
     display: flex;

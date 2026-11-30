@@ -185,13 +185,16 @@ function renderJobBoard() {
             ? `<span class="job-ball-count">${running.length}</span>`
             : '<span class="job-ball-count job-ball-check">✓</span>');
 
+    const finishedCount = jobs.filter((job) => job.status !== "running").length;
     host.innerHTML = `
         <div class="job-ball-panel" id="jobBallPanel"${jobPanelOpen ? "" : " hidden"}>
             <div class="job-ball-panel-head">
                 <span>任务</span>
                 <span class="hint">${idle ? "暂无任务" : (running.length ? `${running.length} 个进行中` : "全部完成")}</span>
                 <span class="grow"></span>
-                <button class="job-ball-clear" id="jobBallClear" title="清空已完成">×</button>
+                ${finishedCount ? `<button class="job-ball-clearall" id="jobBallClearDone"
+                    title="从列表里移除已完成的任务">清空已完成</button>` : ""}
+                <button class="job-ball-clear" id="jobBallClear" title="关闭面板">×</button>
             </div>
             <div class="job-ball-list">${jobs.length
                 ? jobs.map(jobCardHtml).join("")
@@ -209,9 +212,17 @@ function renderJobBoard() {
         jobPanelOpen = !jobPanelOpen;
         renderJobBoard();
     };
-    const clear = el("jobBallClear");
-    if (clear) {
-        clear.onclick = (event) => {
+    const closePanel = el("jobBallClear");
+    if (closePanel) {
+        closePanel.onclick = (event) => {
+            event.stopPropagation();
+            jobPanelOpen = false;
+            renderJobBoard();
+        };
+    }
+    const clearDone = el("jobBallClearDone");
+    if (clearDone) {
+        clearDone.onclick = (event) => {
             event.stopPropagation();
             Object.values(jobTracked).forEach((job) => {
                 if (job.status !== "running") delete jobTracked[job.id];
