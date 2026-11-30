@@ -120,9 +120,10 @@
     <a href="#landing">3 · 落点规则</a>
     <a href="#pipeline">4 · 判定链路</a>
     <a href="#decisions">5 · 关键决策</a>
-    <a href="#ui">6 · 界面</a>
-    <a href="#engineering">7 · 工程细节</a>
-    <a href="#status">8 · 现状与下一步</a>
+    <a href="#guard">6 · 怎么防止幻觉</a>
+    <a href="#ui">7 · 界面</a>
+    <a href="#engineering">8 · 工程细节</a>
+    <a href="#status">9 · 交付现状</a>
   </nav>
 
   <main>
@@ -297,8 +298,94 @@
       <div class="note">条目数量不设上限，由内容决定；小项目全收，超过输入上限才按周截断（否则 6 条记忆的项目会被砍掉一半）。</div>
     </section>
 
+    <section id="guard">
+      <h2><span class="num">06</span>怎么防止记忆幻觉</h2>
+      <p>大模型在这套流程里只做「选择题」——从固定的项目卡片里选一个，或者明确说不属于。
+        <b>它不写正文、不生成文件名、不直接落盘。</b>四道闸门：</p>
+
+      <div class="grid2">
+        <div class="card">
+          <h3>① 输入有界</h3>
+          <ul>
+            <li>候选项目一次性给全，模型在有限集合里选，不是自由作答</li>
+            <li>单条记忆正文截断到 4000 字，只给标题 + 摘要 + 正文</li>
+            <li>卡片字段固定：名称 / 目标 / 干系人 / 产品 / 周期</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>② 输出受限</h3>
+          <ul>
+            <li>JSON 只有四个字段：<code>project_id</code> / <code>stakeholders</code> / <code>confidence</code> / <code>reason</code>（≤30 字）</li>
+            <li><b>project_id 必须命中给定候选</b>：编一个不存在的 id，解析直接失败，整条不落盘</li>
+            <li>允许判 <code>none</code>、里程碑允许返回 <code>[]</code>——给它「不知道」的出口，不逼它硬归</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>③ 内容不由模型产生</h3>
+          <ul>
+            <li>副本正文是<b>原样搬运</b>：模型只决定归属，一个字都不改</li>
+            <li>英文记忆的中文导读是独立一步翻译，块后固定标注「（以下为原文，未改动）」，原文完整保留</li>
+            <li>文件头记 <code>source</code>（原始记忆 URI）和 <code>digest</code>（正文 sha256），随时可核验是不是同一份</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>④ 结论不自动生效</h3>
+          <ul>
+            <li>判定结果<b>一律标「待复核」</b>，不因为分数高就自动转正</li>
+            <li>原因：模型自评置信度实测全落在 0.90~1.00，<b>零区分度</b>，不能拿来做自动放行</li>
+            <li>副本头记 <code>matched_in</code>：阶段 + 分数 + 是否复核，事后可追溯是怎么判的</li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>模型真要编，会卡在哪一步</h3>
+      <table>
+        <thead><tr><th>可能的编造</th><th>卡在哪</th><th>实测结果</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>编一个不存在的项目</td>
+            <td>解析时校验 <code>project_id</code> 必须在候选集内，否则整条判无效</td>
+            <td>不会落盘</td>
+          </tr>
+          <tr>
+            <td>干系人乱填（把项目全部客户都列上）</td>
+            <td>正文证据校验：名字没在正文里出现，一律丢掉</td>
+            <td>校验前有 4 条把客户全列出来，校验后<b>全部拦掉</b></td>
+          </tr>
+          <tr>
+            <td>编里程碑</td>
+            <td>每条必须指回时间线的编号；编号不存在整条丢弃，并计入丢弃数</td>
+            <td>机制常态运行，正常批次丢弃数为 0</td>
+          </tr>
+          <tr>
+            <td>编日期</td>
+            <td>只接受 <code>YYYY-MM-DD</code>；取不到真实日期就标「近似（以归集时间）」，不假装精确</td>
+            <td>日期三级兜底：正文日期 → 来源 URI 日期目录 → 归集时间</td>
+          </tr>
+          <tr>
+            <td>客户 / 产品标签乱猜</td>
+            <td>标签<b>不交给模型</b>，用确定性关键词匹配（谁的名字出现了就是谁）</td>
+            <td>一条标题明写「星巴克」的记忆，模型只给 0.545（等于抛硬币）；关键词匹配 100%</td>
+          </tr>
+          <tr>
+            <td>改写 / 概括原文</td>
+            <td>正文原样搬运，不经过模型；<code>digest</code> 记录内容哈希</td>
+            <td>内容可校验，与原文一致</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="note"><b>为什么把「允许说不知道」当成机制：</b>幻觉很多时候不是模型想编，
+        而是被迫在两个都不像的选项里选一个。所以提示词里明确写了「确实不属于任何一项时判 none」
+        「材料不足就返回空数组」——宁可漏判进收件箱，也不要硬塞进某个项目。</div>
+
+      <div class="good"><b>可复核性：</b>每条落盘副本都能回答三个问题 ——
+        它来自哪条原始记忆（<code>source</code>）、内容有没有被动过（<code>digest</code>）、
+        是怎么被判成这个项目的（<code>matched_in</code> + 判定理由）。</div>
+    </section>
+
     <section id="ui">
-      <h2><span class="num">06</span>界面</h2>
+      <h2><span class="num">07</span>界面</h2>
 
       <h3>项目记忆：左侧项目列表 + 右侧卡片</h3>
       <div class="mock">
@@ -332,7 +419,7 @@
     </section>
 
     <section id="engineering">
-      <h2><span class="num">07</span>工程细节（踩过的坑）</h2>
+      <h2><span class="num">08</span>工程细节（踩过的坑）</h2>
       <table>
         <thead><tr><th>问题</th><th>真因</th></tr></thead>
         <tbody>
@@ -348,7 +435,7 @@
     </section>
 
     <section id="status">
-      <h2><span class="num">08</span>交付现状</h2>
+      <h2><span class="num">09</span>交付现状</h2>
       <div class="card">
         <h3>已交付并验证</h3>
         <ul>
@@ -356,6 +443,7 @@
           <li><b>候选池口径</b>：只收过程型记忆，附三种口径的对比实测</li>
           <li><b>干系人</b>：模型给候选 + 正文证据校验，支持一条记忆多个干系人</li>
           <li><b>落点与机制</b>：项目 / 收件箱 / 不归集三类去处；按来源 URI 去重，重复执行不重写</li>
+          <li><b>防幻觉</b>：输出白名单校验、干系人正文取证、里程碑编号回指、正文原样搬运、结果一律待复核</li>
           <li><b>增量执行</b>：只处理上次之后新增或变更的记忆（有新增约 76 秒、无新增约 20 秒）</li>
           <li><b>里程碑提炼</b>：一键生成、整段覆盖幂等、每条都能指回原记忆</li>
           <li><b>控制台</b>：项目工作台、记忆详情（按结构渲染）、收件箱分拣（归入 / 建项目 / 丢弃）</li>
