@@ -567,35 +567,43 @@ async function refineMilestones(id) {
     const button = el("milestoneBtn");
     if (button) {
         button.disabled = true;
-        button.textContent = "提炼中…";
+        button.textContent = "已提交";
     }
-    setStatus("正在提炼里程碑（单次模型调用，约 10~20 秒）…");
+    setStatus("里程碑提炼已提交，进度见右下角任务悬浮球");
     try {
         const res = await api("/api/projects/milestones", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id }),
+            body: JSON.stringify({ id, async: true }),
         });
-        if (res.error) {
-            setStatus(`提炼失败：${res.error}`, "err");
+        if (!res.id) {
+            setStatus(`提交失败：${res.error || "没有返回任务 id"}`, "err");
             return;
         }
-        const count = (res.milestones || []).length;
-        const dropped = res.dropped || 0;
-        setStatus(`提炼完成：${count} 条里程碑`
-            + `（源 ${res.source_count} 条记忆${dropped ? `，丢弃 ${dropped} 条证据无效` : ""}）`,
-            count ? "ok" : "warn");
-        await loadProjectDetail(id);
-        // 按钮在面板头部，loadProjectDetail 只刷新正文 —— 重渲染整个面板才能
-        // 把按钮文字从「提炼中…」恢复、并按新的 updated_at 更新「有新增」小圆点
-        renderDetailPanel(false);
+        trackJob(res, {
+            onDone: async (job) => {
+                const result = (job && job.result) || {};
+                if (job.status === "failed") {
+                    setStatus(`提炼失败：${((job.errors || [])[0] || {}).error || "未知原因"}`,
+                        "err");
+                } else {
+                    const count = (result.milestones || []).length;
+                    const dropped = result.dropped || 0;
+                    setStatus(`提炼完成：${count} 条里程碑`
+                        + `（源 ${result.source_count} 条记忆${dropped ? `，丢弃 ${dropped} 条证据无效` : ""}）`,
+                        count ? "ok" : "warn");
+                }
+                await loadProjectDetail(id);
+                renderDetailPanel(false);
+            },
+        });
     } catch (error) {
         setStatus(`提炼失败：${error.message}`, "err");
     } finally {
         const fresh = el("milestoneBtn");
         if (fresh) {
             fresh.disabled = false;
-            if (fresh.textContent.includes("提炼中")) fresh.textContent = "提炼里程碑";
+            if (fresh.textContent.includes("已提交")) fresh.textContent = "提炼里程碑";
         }
     }
 }

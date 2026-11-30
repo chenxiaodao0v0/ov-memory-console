@@ -1,23 +1,35 @@
-/* 任务看板：显示批量操作的实时进度
+/* 任务悬浮球：把所有异步任务的进度收在一个球里
  *
- * 后端把耗时的批量操作（共享 / 撤销）放到后台线程跑，逐条回报进度。
- * 这里固定渲染在页面底部，轮询 /api/jobs/get 更新。
+ * 覆盖的任务来源：
+ *   · 批量共享 / 撤销 / 发布（走 /api/jobs，逐条推进）
+ *   · 案例包生成（kind=compose，单任务）
+ *   · 里程碑提炼（kind=milestone，单任务 + 阶段进度）
+ * 提炼（distill）走 OV 自己的任务接口，暂不并入这个球。
  *
- * 关键点：任务在服务端执行，关掉页面也会继续；重新进入时用 /api/jobs/active
- * 恢复显示，不会「看起来消失了但其实还在跑」。
+ * 设计要点：
+ *   · 球在右下角，显示「在跑几个 + 总进度环」，点开是任务面板；
+ *   · 轮询只打一个接口 `/api/jobs/active`（在跑的），发现某条消失了再按 id 取终态，
+ *     比逐条轮询省请求；
+ *   · 关掉页面任务照样在服务端跑，重新进入用 active + recent 恢复显示。
  */
 
-const JOB_POLL_MS = 900;
+const JOB_POLL_MS = 1200;
+const JOB_PANEL_KEEP_MS = 5 * 60 * 1000;   // 完成的任务在面板里留 5 分钟
 let jobPollTimer = null;
-let jobTracked = {};      // job_id -> 最近一次快照，避免重复渲染
+let jobTracked = {};                       // job_id -> 最近快照
+let jobCallbacks = {};                     // job_id -> { onDone }
+let jobPanelOpen = false;
+let jobBallHideTimer = null;
 
 const JOB_KIND_LABEL = {
     share: "共享",
     revoke: "撤销共享",
     publish: "发布",
+    compose: "案例包生成",
+    milestone: "里程碑提炼",
 };
 
-/** 启动任务并开始跟踪 */
+/** 启动一个批量任务并开始跟踪 */
 async function runJob(payload) {
     const job = await api("/api/jobs", {
         method: "POST",
@@ -28,40 +40,90 @@ async function runJob(payload) {
     return job;
 }
 
-function trackJob(job) {
+/** 跟踪一个任务；options.onDone(job) 在结束时回调一次 */
+function trackJob(job, options) {
+    if (!job || !job.id) return;
     jobTracked[job.id] = job;
+    if (options && typeof options.onDone === "function") {
+        jobCallbacks[job.id] = { onDone: options.onDone };
+    }
+    ensurePolling();
     renderJobBoard();
-    if (!jobPollTimer) {
-        jobPollTimer = setInterval(pollJobs, JOB_POLL_MS);
+    if (job.status && job.status !== "running" && jobCallbacks[job.id]) {
+        fireDone(job);
     }
 }
 
-/** 轮询所有在跑的任务 */
+function fireDone(job) {
+    const entry = jobCallbacks[job.id];
+    if (!entry) return;
+    delete jobCallbacks[job.id];
+    try {
+        entry.onDone(job);
+    } catch (error) {
+        console.error("任务完成回调失败", error);
+    }
+}
+
+function ensurePolling() {
+    if (!jobPollTimer) {
+        jobPollTimer = setInterval(pollJobs, JOB_POLL_MS);
+        pollJobs();
+    }
+}
+
+/** 轮询：只问「还在跑哪些」，消失的再补一次终态 */
 async function pollJobs() {
-    const ids = Object.values(jobTracked)
-        .filter((j) => j.status === "running")
-        .map((j) => j.id);
-    if (!ids.length) {
-        clearInterval(jobPollTimer);
-        jobPollTimer = null;
+    const tracked = Object.values(jobTracked);
+    const runningIds = tracked.filter((j) => j.status === "running").map((j) => j.id);
+    if (!runningIds.length) {
+        // 没有在跑的任务就停止轮询：否则每轮重绘都会重置「完成后 3 秒自动收起」的计时器
+        stopPolling();
+        renderJobBoard();
         return;
     }
-    await Promise.all(ids.map(async (id) => {
+    let active = [];
+    try {
+        const data = await api("/api/jobs/active");
+        active = (data.jobs || []).map((job) => job.id);
+        (data.jobs || []).forEach((job) => { jobTracked[job.id] = job; });
+    } catch (error) {
+        /* 一次失败不打断，下一轮再试 */
+    }
+    // 之前认为在跑、但这轮不在 active 里 → 取一次终态
+    const finished = runningIds.filter((id) => !active.includes(id));
+    await Promise.all(finished.map(async (id) => {
         try {
             const job = await api(`/api/jobs/get?id=${encodeURIComponent(id)}`);
             const before = jobTracked[id];
             jobTracked[id] = job;
-            if (job.status !== "running" && before && before.status === "running") {
+            if (before && before.status === "running") {
                 finishJobStatus(job);
-                // 完成一条就刷新列表，让共享状态立即反映
-                if (state.user && job.ok) await selectUser(state.user, true);
+                fireDone(job);
             }
         } catch (error) {
-            // 任务被清理也算结束
             delete jobTracked[id];
         }
     }));
+    pruneFinished();
     renderJobBoard();
+}
+
+function stopPolling() {
+    if (jobPollTimer) {
+        clearInterval(jobPollTimer);
+        jobPollTimer = null;
+    }
+}
+
+/** 完成超过 5 分钟的任务从面板里移除 */
+function pruneFinished() {
+    const now = Date.now();
+    Object.values(jobTracked).forEach((job) => {
+        if (job.status === "running") return;
+        const finished = (job.finished_ts || 0) * 1000;
+        if (finished && now - finished > JOB_PANEL_KEEP_MS) delete jobTracked[job.id];
+    });
 }
 
 function finishJobStatus(job) {
@@ -71,11 +133,11 @@ function finishJobStatus(job) {
     } else if (job.failed) {
         setStatus(`${kind}完成：成功 ${job.ok} 条、失败 ${job.failed} 条`, "err");
     } else {
-        setStatus(`${kind}完成：共 ${job.total} 条`, "ok");
+        setStatus(`${kind}完成：共 ${job.total} 步`, "ok");
     }
 }
 
-/** 渲染任务看板（固定在页面底部） */
+/** 渲染悬浮球 + 面板（容器一直是 #jobBoard） */
 function renderJobBoard() {
     const host = el("jobBoard");
     if (!host) return;
@@ -84,38 +146,104 @@ function renderJobBoard() {
     if (!jobs.length) {
         host.hidden = true;
         host.innerHTML = "";
+        jobPanelOpen = false;
+        stopPolling();
         return;
     }
     host.hidden = false;
-    host.innerHTML = jobs.map(jobCardHtml).join("");
+    const running = jobs.filter((job) => job.status === "running");
+    const percent = running.length
+        ? Math.round(running.reduce((sum, job) => sum + jobPercent(job), 0) / running.length)
+        : 100;
+    const failed = jobs.some((job) => job.status === "failed" || job.failed);
+    const stateClass = running.length ? "is-running" : (failed ? "is-err" : "is-ok");
+    const badge = running.length
+        ? `<span class="job-ball-count">${running.length}</span>`
+        : '<span class="job-ball-count job-ball-check">✓</span>';
+
+    host.innerHTML = `
+        <div class="job-ball-panel" id="jobBallPanel"${jobPanelOpen ? "" : " hidden"}>
+            <div class="job-ball-panel-head">
+                <span>任务</span>
+                <span class="hint">${running.length ? `${running.length} 个进行中` : "全部完成"}</span>
+                <span class="grow"></span>
+                <button class="job-ball-clear" id="jobBallClear" title="清空已完成">×</button>
+            </div>
+            <div class="job-ball-list">${jobs.map(jobCardHtml).join("")}</div>
+        </div>
+        <button class="job-ball ${stateClass}" id="jobBallBtn" title="任务进度">
+            <span class="job-ball-ring" style="--pct:${percent}"></span>
+            <span class="job-ball-inner">
+                <span class="job-ball-icon">${running.length ? "◔" : "✓"}</span>
+                ${badge}
+            </span>
+        </button>`;
+
+    el("jobBallBtn").onclick = () => {
+        jobPanelOpen = !jobPanelOpen;
+        renderJobBoard();
+    };
+    const clear = el("jobBallClear");
+    if (clear) {
+        clear.onclick = (event) => {
+            event.stopPropagation();
+            Object.values(jobTracked).forEach((job) => {
+                if (job.status !== "running") delete jobTracked[job.id];
+            });
+            renderJobBoard();
+        };
+    }
     host.querySelectorAll("[data-job-dismiss]").forEach((btn) => {
-        btn.onclick = () => {
+        btn.onclick = (event) => {
+            event.stopPropagation();
             delete jobTracked[btn.dataset.jobDismiss];
             renderJobBoard();
         };
     });
+    scheduleBallHide(running.length, jobs.length);
+}
+
+/** 全部完成 → 3 秒后自动收起球（不打扰继续操作） */
+function scheduleBallHide(runningCount, total) {
+    if (jobBallHideTimer) {
+        clearTimeout(jobBallHideTimer);
+        jobBallHideTimer = null;
+    }
+    if (runningCount || !total) return;
+    jobBallHideTimer = setTimeout(() => {
+        const host = el("jobBoard");
+        if (!host) return;
+        const hasRunning = Object.values(jobTracked).some((job) => job.status === "running");
+        if (!hasRunning) {
+            host.hidden = true;
+            jobPanelOpen = false;
+        }
+    }, 3000);
+}
+
+function jobPercent(job) {
+    const total = Math.max(1, job.total || 1);
+    return Math.min(100, Math.round(((job.done || 0) / total) * 100));
 }
 
 function jobCardHtml(job) {
     const kind = JOB_KIND_LABEL[job.kind] || job.kind;
     const total = Math.max(1, job.total);
-    const percent = Math.min(100, Math.round((job.done / total) * 100));
+    const percent = jobPercent(job);
     const running = job.status === "running";
     const elapsed = job.started_ts
         ? Math.max(0, Math.round((running ? Date.now() / 1000 : job.finished_ts) - job.started_ts))
         : 0;
-    // 已用时长 / 预估剩余：按当前速率外推，让用户知道大概还要多久
     let eta = "";
-    if (running && job.done > 0) {
-        const perItem = elapsed / job.done;
-        const left = Math.max(0, Math.round(perItem * (job.total - job.done)));
-        eta = ` · 约剩 ${left}s`;
+    if (running && job.done > 0 && job.done < total) {
+        const perStep = elapsed / job.done;
+        eta = ` · 约剩 ${Math.max(0, Math.round(perStep * (total - job.done)))}s`;
     }
     const state = running
-        ? `<span class="job-state is-running">进行中</span>`
+        ? '<span class="job-state is-running">进行中</span>'
         : job.failed
-            ? `<span class="job-state is-err">部分失败</span>`
-            : `<span class="job-state is-ok">已完成</span>`;
+            ? '<span class="job-state is-err">部分失败</span>'
+            : '<span class="job-state is-ok">已完成</span>';
     const errors = (job.errors || []).length
         ? `<div class="job-errors">${job.errors.slice(0, 5).map((e) =>
             `<div>${esc(e.item || "")}：${esc(e.error || "")}</div>`).join("")}</div>`
@@ -131,7 +259,7 @@ function jobCardHtml(job) {
         </div>
         <div class="job-bar"><span style="width:${percent}%"></span></div>
         <div class="job-foot">
-            <span>${percent}%${eta}</span>
+            <span>${percent}%${eta} · ${elapsed}s</span>
             <span class="grow"></span>
             <span class="job-current">${esc(running ? (job.current || "") : (job.failed ? `${job.failed} 条失败` : ""))}</span>
         </div>
@@ -139,18 +267,27 @@ function jobCardHtml(job) {
     </div>`;
 }
 
-/** 进入控制台时恢复未结束的任务（刷新页面后仍能看到进度） */
+/** 进入控制台时恢复任务：在跑的 + 最近完成的（刷新页面后仍能看到进度） */
 async function resumeJobBoard() {
     try {
-        const data = await api("/api/jobs/active");
-        (data.jobs || []).forEach((job) => { jobTracked[job.id] = job; });
-        if ((data.jobs || []).length) {
-            renderJobBoard();
-            if (!jobPollTimer) {
-                jobPollTimer = setInterval(pollJobs, JOB_POLL_MS);
+        const [activeData, recentData] = await Promise.all([
+            api("/api/jobs/active"),
+            api("/api/jobs/recent?limit=6").catch(() => ({ jobs: [] })),
+        ]);
+        const now = Date.now() / 1000;
+        (activeData.jobs || []).forEach((job) => { jobTracked[job.id] = job; });
+        (recentData.jobs || []).forEach((job) => {
+            if (job.status === "running") return;
+            // 只恢复最近 5 分钟完成的，避免把昨天的任务翻出来
+            if (job.finished_ts && now - job.finished_ts <= JOB_PANEL_KEEP_MS / 1000) {
+                jobTracked[job.id] = job;
             }
+        });
+        if (Object.keys(jobTracked).length) {
+            ensurePolling();
+            renderJobBoard();
         }
     } catch (error) {
-        /* 恢复失败不影响主流程 */
+        /* 任务看板失败不影响主流程 */
     }
 }

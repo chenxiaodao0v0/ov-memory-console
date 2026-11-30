@@ -142,19 +142,116 @@
     color: var(--warning);
 }
 
-/* 任务看板：底部悬浮，显示批量操作进度 */
+/* 任务悬浮球：右下角，点开是任务面板 */
 .job-board {
     position: fixed;
-    right: 16px;
-    bottom: 16px;
+    right: 20px;
+    bottom: 20px;
     z-index: 300;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    width: 340px;
-    max-height: 60vh;
-    overflow: auto;
+    align-items: flex-end;
+    gap: 10px;
 }
+
+/* 面板（在球上方） */
+.job-ball-panel {
+    width: 340px;
+    max-height: 58vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+}
+.job-ball-panel[hidden] { display: none !important; }
+.job-ball-panel-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--text-1);
+    flex-shrink: 0;
+}
+.job-ball-clear {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-3);
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+}
+.job-ball-clear:hover { background: var(--bg-hover); color: var(--text-1); }
+.job-ball-list {
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+}
+.job-ball-list .job-card { box-shadow: none; }
+
+/* 球本体 */
+.job-ball {
+    position: relative;
+    width: 54px;
+    height: 54px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+.job-ball-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: conic-gradient(var(--brand) calc(var(--pct, 0) * 1%), var(--bg-active) 0);
+    mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
+}
+.job-ball.is-running .job-ball-ring { animation: job-ball-spin 6s linear infinite; }
+@keyframes job-ball-spin { to { transform: rotate(360deg); } }
+.job-ball-inner {
+    position: absolute;
+    inset: 4px;
+    border-radius: 50%;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    box-shadow: var(--shadow-md);
+}
+.job-ball-icon { font-size: 15px; color: var(--text-2); line-height: 1; }
+.job-ball.is-running .job-ball-icon { color: var(--brand); }
+.job-ball.is-ok .job-ball-icon { color: var(--success); }
+.job-ball.is-err .job-ball-icon { color: var(--warning); }
+.job-ball-count {
+    min-width: 16px;
+    padding: 0 4px;
+    height: 16px;
+    line-height: 16px;
+    border-radius: 8px;
+    background: var(--brand);
+    color: #fff;
+    font-size: 11px;
+    font-weight: 600;
+    text-align: center;
+}
+.job-ball-check { background: var(--success); }
+.job-ball:hover .job-ball-inner { border-color: var(--brand); }
 .job-card {
     padding: 10px 12px;
     border: 1px solid var(--border);

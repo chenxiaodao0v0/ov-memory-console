@@ -131,6 +131,65 @@ def start(kind: str, label: str, items: list[str],
     return snapshot(job_id)
 
 
+def progress(job_id: str, *, done: int | None = None, total: int | None = None,
+             current: str | None = None) -> None:
+    """手动推进进度（单任务模式用：任务自己知道走到第几步）。"""
+    with _LOCK:
+        job = _JOBS.get(job_id)
+        if job is None:
+            return
+        if total is not None:
+            job["total"] = max(1, int(total))
+        if done is not None:
+            job["done"] = max(0, int(done))
+        if current is not None:
+            job["current"] = str(current)[:80]
+
+
+def start_task(kind: str, label: str, task: Callable[[str], None], *,
+               actor: str = "", total: int = 4) -> dict[str, Any]:
+    """启动一个**单任务**（不是逐条处理），worker 自己用 `progress()` 报进度。
+
+    适合「调一次模型、分几步」的任务（如里程碑提炼），进度分母是阶段数而不是条目数。
+    """
+    job_id = uuid.uuid4().hex
+    job = {
+        "id": job_id, "kind": kind, "label": label, "actor": actor,
+        "total": max(1, int(total)), "done": 0, "ok": 0, "failed": 0,
+        "status": "running", "current": "", "errors": [], "result": None,
+        "started_at": _now(), "finished_at": None,
+        "started_ts": time.time(), "finished_ts": 0.0,
+    }
+    with _LOCK:
+        _prune()
+        _JOBS[job_id] = job
+
+    def run() -> None:
+        try:
+            task(job_id)
+        except Exception as exc:                             # noqa: BLE001
+            with _LOCK:
+                current = _JOBS.get(job_id)
+                if current is not None:
+                    current["status"] = "failed"
+                    current["errors"].append({"item": "", "error": str(exc)[:200]})
+                    current["finished_at"] = _now()
+                    current["finished_ts"] = time.time()
+            return
+        with _LOCK:
+            current = _JOBS.get(job_id)
+            if current is not None and current["status"] == "running":
+                current["status"] = "done"
+                current["done"] = current["total"]
+                current["ok"] = current["total"]
+                current["current"] = ""
+                current["finished_at"] = _now()
+                current["finished_ts"] = time.time()
+
+    threading.Thread(target=run, daemon=True).start()
+    return snapshot(job_id)
+
+
 def set_result(job_id: str, result: Any) -> None:
     """给任务挂产出（生成类任务用）。完成后前端从快照里取。"""
     with _LOCK:

@@ -442,6 +442,7 @@ def route_project_milestones(client: OVClient, query: dict[str, list[str]],
 
     body {id, dry_run}。整段覆盖（幂等），不追加。
     """
+    from src.domain import jobs
     from src.domain.tenantmem.milestones import refine
 
     payload = body or {}
@@ -449,7 +450,18 @@ def route_project_milestones(client: OVClient, query: dict[str, list[str]],
     if not project_id:
         raise OVError(HTTP_BAD_REQUEST, "缺少项目 id")
     key, _ = _require_admin(client)
-    # settings 传 None：走 compose.vlm_settings()（模型连接参数）。
-    # 判定用的 jev_settings() 是「判什么、怎么判」的参数，不是连接参数，别混用。
-    return refine(client, key, project_id,
-                  dry_run=bool(payload.get("dry_run", False)))
+    dry_run = bool(payload.get("dry_run", False))
+    # 默认异步：提炼要调一次大模型（约 40 秒），同步请求会让页面干等。
+    # 进度由右下角「任务悬浮球」显示；dry_run 保持同步，方便排查。
+    if payload.get("async", True) and not dry_run:
+        def task(job_id: str) -> None:
+            def report(done: int, total: int, current: str) -> None:
+                jobs.progress(job_id, done=done, total=total, current=current)
+
+            result = refine(client, key, project_id, progress=report)
+            jobs.set_result(job_id, result)
+            if result.get("error"):
+                raise RuntimeError(result["error"])
+
+        return jobs.start_task("milestone", project_id, task, total=4)
+    return refine(client, key, project_id, dry_run=dry_run)

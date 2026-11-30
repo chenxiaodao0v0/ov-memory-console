@@ -222,21 +222,31 @@ __all__ = ["collect_timeline", "now_iso", "parse_section", "refine", "render_sec
 
 def refine(client: OVClient, key: str, project_id: str,
            settings: dict[str, Any] | None = None,
-           *, dry_run: bool = False) -> dict[str, Any]:
+           *, dry_run: bool = False,
+           progress: Any = None) -> dict[str, Any]:
     """提炼一个项目的里程碑并写回 `_project.md`。
 
     一次执行 = 收集时间线 → 1 次模型调用 → 校验 → 整段覆盖写回（幂等）。
     """
     from src.domain.tenantmem.semantic.genllm import extract_milestones
 
+    def step(done: int, total: int, current: str) -> None:
+        if callable(progress):
+            try:
+                progress(done, total, current)
+            except Exception:                                # noqa: BLE001
+                pass
+
     project = load_project(client, key, project_id)
     if project is None:
         return {"project_id": project_id, "error": "项目不存在"}
 
+    step(1, 4, "读取项目记忆")
     timeline = collect_timeline(client, key, project_id)
     if not timeline:
         return {"project_id": project_id, "error": "项目里还没有记忆，无法提炼"}
 
+    step(2, 4, "大模型提炼里程碑")
     milestones, dropped, error = extract_milestones(
         project.to_dict(), timeline, settings)
     report: dict[str, Any] = {
@@ -253,6 +263,7 @@ def refine(client: OVClient, key: str, project_id: str,
         report["message"] = "材料不足以提炼里程碑，已保留上次结果"
         return report
 
+    step(3, 4, "写回项目卡")
     generated_at = now_iso()
     section = render_section(milestones, generated_at=generated_at,
                              source_count=len(timeline))
@@ -264,4 +275,5 @@ def refine(client: OVClient, key: str, project_id: str,
     project.milestones_updated_at = generated_at
     project.milestones_source_count = len(timeline)
     write_card(client, key, project, section)
+    step(4, 4, "完成")
     return report
