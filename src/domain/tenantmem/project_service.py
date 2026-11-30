@@ -215,7 +215,10 @@ def jev_settings() -> dict[str, Any]:
         #   jev           —— 4B CPU 决策模型；同客户相似项目实测 0/9，已不推荐
         "judge_provider": str(section.get("judge_provider") or "genllm").strip().lower(),
         # 生成式模型置信度饱和（实测全是 0.9~1.0），默认一律标待复核
-        "force_review": bool(section.get("force_review", True)),
+        # 默认不标「待复核」：模型给出的归属结论直接采用。
+        # 原来默认 True，但 review 只是副本头里的一个标记，结果照样落盘 ——
+        # 没有人工复核闸门，标了也只是个没人处理的标签，反而误导。
+        "force_review": bool(section.get("force_review", False)),
     }
 
 
@@ -573,7 +576,7 @@ def decide_memory(feature: Any, projects: list[dict[str, Any]],
         verdict = genllm.judge(memory, candidates,
                                auto=settings["auto_threshold"],
                                review=settings["review_threshold"],
-                               force_review=bool(settings.get("force_review", True)))
+                               force_review=bool(settings.get("force_review", False)))
         backend_label = "大模型"
     else:
         verdict = decide(memory, candidates, provider,

@@ -354,9 +354,9 @@ function jevStatusBar() {
     const label = isLlm ? "大模型判定" : "语义判定";
     if (info.ok) {
         const where = isLlm
-            ? (info.force_review ? "· 大模型自评置信度不可靠，结果一律标待复核" : "")
+            ? (info.force_review ? "· 结果标待复核" : "")
             : `on ${esc(info.device || "cpu")}`;
-        const thresholds = isLlm ? "判定后需人工确认" :
+        const thresholds = isLlm ? "判定结论直接采用，依据记在副本头" :
             `自动 ≥${info.auto_threshold}，复核 ≥${info.review_threshold}`;
         return `<div class="jev-bar ok">
             <span class="jev-dot"></span>

@@ -66,7 +66,7 @@ async function openProjectForm(id, preset) {
         </div>
         <div class="proj-form-actions">
             <button class="btn btn-primary" id="saveProject">保存</button>
-            <span class="hint" id="projFormHint">保存后即可看到卡片；判定由大模型执行，结果默认标「待复核」，确认后转正。</span>
+            <span class="hint" id="projFormHint">保存后即可看到卡片；判定由大模型执行，结论直接落盘，判定依据可在记忆详情里查看。</span>
         </div>
     </div>`;
     el("projectFormHost").scrollIntoView({ behavior: "smooth", block: "nearest" });
