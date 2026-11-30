@@ -285,6 +285,7 @@ async function openMilestoneDrawer(project, index) {
             <div class="ms-drawer-body">
                 <div class="ms-drawer-label">里程碑结论</div>
                 <div class="ms-drawer-summary">${esc(milestone.summary || "（没有概括）")}</div>
+                ${milestoneDetailHtml(milestone.detail)}
                 <div class="ms-drawer-label">证据记忆（${files.length} 条）<span class="hint">点一条展开正文</span></div>
                 ${files.length
                     ? `<div class="ms-evidence-list" id="msEvidenceList">${files.map((file) => `
@@ -320,6 +321,34 @@ async function openMilestoneDrawer(project, index) {
             if (button) button.querySelector(".ms-ev-meta").textContent = "读取失败";
         }
     }));
+}
+
+/** 里程碑的结构化细节：背景 / 关键动作 / 结论与交付 / 影响与遗留 */
+function milestoneDetailHtml(detail) {
+    const info = detail || {};
+    const actions = Array.isArray(info.actions) ? info.actions.filter(Boolean) : [];
+    const blocks = [];
+    if (info.background) {
+        blocks.push({ label: "背景", body: `<div class="ms-detail-text">${esc(info.background)}</div>` });
+    }
+    if (actions.length) {
+        blocks.push({ label: "关键动作",
+            body: `<ul class="ms-detail-actions">${actions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` });
+    }
+    if (info.result) {
+        blocks.push({ label: "结论与交付", body: `<div class="ms-detail-text">${esc(info.result)}</div>` });
+    }
+    if (info.impact) {
+        blocks.push({ label: "影响与遗留", body: `<div class="ms-detail-text">${esc(info.impact)}</div>` });
+    }
+    if (!blocks.length) {
+        return '<div class="hint ms-detail-empty">这条里程碑只有一句话结论。重新点一次「提炼里程碑」会生成背景、关键动作、结论与影响。</div>';
+    }
+    return `<div class="ms-detail">${blocks.map((block) => `
+        <div class="ms-detail-sec">
+            <div class="ms-detail-label">${esc(block.label)}</div>
+            ${block.body}
+        </div>`).join("")}</div>`;
 }
 
 /** 在抽屉里展开某条证据记忆的正文（与记忆行同一套结构化渲染） */

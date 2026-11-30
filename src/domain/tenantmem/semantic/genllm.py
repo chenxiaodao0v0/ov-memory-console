@@ -197,19 +197,28 @@ def judge(memory: Mapping[str, Any], projects: Sequence[Any], *,
 
 __all__ = ["BODY_LIMIT", "LLM_CONCURRENCY", "SYSTEM", "available", "judge"]
 
-MILESTONE_SYSTEM = """你是项目复盘助手。任务：从项目记忆时间线里提炼「关键里程碑」。
+MILESTONE_SYSTEM = """你是项目复盘助手。任务：从项目记忆时间线里提炼「关键里程碑」，并写清来龙去脉。
 
 里程碑是：决策、结论、交付节点、口径确定、方案定稿、故障定界。
 不是：做了某件活、开了个会、普通进展、写了一份文档、敲定了某个细节。
+
+每条除了标题和一句话结论，还要写成结构化的一条「小复盘」：
+  · background 背景：当时要解决什么问题 / 为什么做（不超过 80 字）
+  · actions    关键动作：2~4 条，每条不超过 40 字，写做了什么、怎么做的
+  · result     结论与交付：最后定了什么、交付了什么（不超过 80 字）
+  · impact     影响与遗留：对后续的影响或还没解决的事（不超过 60 字，没有就填空串）
 
 硬性要求：
 1. 每条必须有日期，取该里程碑相关记忆里最早的事件日期，格式 YYYY-MM-DD
 2. 每条必须给出 evidence：时间线清单里的编号数组（1~3 个），编号必须真实存在
 3. 条目数量由内容决定，**不设上限**；宁可少而准，不要凑数
 4. title 不超过 20 字（是「里程碑名」，不是事情全称）；summary 不超过 60 字（一句话结论）
-5. 材料不足以支撑任何里程碑时，输出 []
-6. 只输出 JSON 数组，不要任何额外文字：
-   [{"date":"2026-11-24","title":"方案定稿","summary":"一句话结论","evidence":[3,7]}]
+5. background / result 尽量别空；只写给定材料里有的东西，不要编造
+6. 材料不足以支撑任何里程碑时，输出 []
+7. 只输出 JSON 数组，不要任何额外文字：
+   [{"date":"2026-11-24","title":"方案定稿","summary":"一句话结论",
+     "background":"解决什么问题","actions":["做了什么","怎么做的"],
+     "result":"最终结论","impact":"后续影响","evidence":[3,7]}]
 """
 
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -296,8 +305,27 @@ def extract_milestones(project: Mapping[str, Any],
             dropped += 1
             continue
         seen.add(key)
+        detail: dict[str, Any] = {}
+        background = str(row.get("background") or "").strip()[:160]
+        result_text = str(row.get("result") or "").strip()[:160]
+        impact = str(row.get("impact") or "").strip()[:120]
+        raw_actions = row.get("actions")
+        actions: list[str] = []
+        for piece in (raw_actions if isinstance(raw_actions, list) else []):
+            text = str(piece).strip()[:80]
+            if text and text not in actions:
+                actions.append(text)
+        if background:
+            detail["background"] = background
+        if actions:
+            detail["actions"] = actions[:6]
+        if result_text:
+            detail["result"] = result_text
+        if impact:
+            detail["impact"] = impact
         milestones.append({
             "date": date, "title": title, "summary": summary,
+            "detail": detail,
             "evidence": indices,
             "evidence_files": [str(by_index[i].get("file") or "") for i in indices],
         })

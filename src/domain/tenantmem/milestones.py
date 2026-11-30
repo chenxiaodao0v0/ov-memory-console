@@ -153,28 +153,64 @@ def render_section(milestones: list[dict[str, Any]], *, generated_at: str,
         lines.append(
             f"- **{item['date']}**｜{item['title']} —— {item['summary']}"
             f"（证据 {len(item.get('evidence') or [])} 条）<!-- ev: {files} -->")
+        # 结构化细节写成缩进子项（markdown 的二级列表），读起来是一小段复盘
+        detail = item.get("detail") or {}
+        if detail.get("background"):
+            lines.append(f"  - 背景：{detail['background']}")
+        actions = detail.get("actions") or []
+        if actions:
+            lines.append(f"  - 关键动作：{'；'.join(actions)}")
+        if detail.get("result"):
+            lines.append(f"  - 结论与交付：{detail['result']}")
+        if detail.get("impact"):
+            lines.append(f"  - 影响与遗留：{detail['impact']}")
     return "\n".join(lines) + "\n"
 
 
 def parse_section(section: str) -> list[dict[str, Any]]:
     """把里程碑段解析回结构化列表（界面渲染用）。"""
     out: list[dict[str, Any]] = []
-    for line in (section or "").splitlines():
-        line = line.strip()
-        evidence = _EVIDENCE.search(line)
+
+    def flush(row: dict[str, Any] | None) -> None:
+        if row is not None:
+            out.append(row)
+
+    current: dict[str, Any] | None = None
+    for raw in (section or "").splitlines():
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        # 缩进子项 = 上一条里程碑的结构化细节（旧格式没有这些行）
+        if current is not None and raw[:1] in (" ", "\t"):
+            detail = current["detail"]
+            if stripped.startswith("- 背景："):
+                detail["background"] = stripped[len("- 背景："):].strip()
+            elif stripped.startswith("- 关键动作："):
+                text = stripped[len("- 关键动作："):].strip()
+                detail["actions"] = [piece.strip() for piece in text.split("；") if piece.strip()]
+            elif stripped.startswith("- 结论与交付："):
+                detail["result"] = stripped[len("- 结论与交付："):].strip()
+            elif stripped.startswith("- 影响与遗留："):
+                detail["impact"] = stripped[len("- 影响与遗留："):].strip()
+            continue
+
+        evidence = _EVIDENCE.search(stripped)
         files = [piece.strip() for piece in (evidence.group(1) if evidence else "").split(",")
                  if piece.strip()]
-        cleaned = _EVIDENCE.sub("", line).strip()
+        cleaned = _EVIDENCE.sub("", stripped).strip()
         cleaned = re.sub(r"（证据 \d+ 条）$", "", cleaned).rstrip()
         found = _LINE.match(cleaned)
         if not found:
             continue
-        out.append({
+        flush(current)
+        current = {
             "date": found.group("date").strip(),
             "title": found.group("title").strip(),
             "summary": found.group("summary").strip(),
+            "detail": {},
             "evidence_files": files,
-        })
+        }
+    flush(current)
     return out
 
 

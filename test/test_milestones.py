@@ -160,3 +160,79 @@ class TimelineFilterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class MilestoneDetailTests(unittest.TestCase):
+    """里程碑的结构化细节：渲染成缩进子项、解析可往返、旧格式仍兼容。"""
+
+    def _row(self, **detail):
+        base = {"date": "2026-11-24", "title": "方案定稿", "summary": "走 ePaaS 直连",
+                "detail": detail, "evidence": [1, 2], "evidence_files": ["a.md", "b.md"]}
+        return base
+
+    def test_render_writes_detail_sublines(self):
+        section = ms.render_section([self._row(
+            background="中间表双写导致口径不一致",
+            actions=["拉通字段口径", "确认走直连"],
+            result="定为直连，去掉中间表",
+            impact="存量数据需回填",
+        )], generated_at="2026-11-30T10:00:00+08:00", source_count=6)
+        self.assertIn("  - 背景：中间表双写导致口径不一致", section)
+        self.assertIn("  - 关键动作：拉通字段口径；确认走直连", section)
+        self.assertIn("  - 结论与交付：定为直连，去掉中间表", section)
+        self.assertIn("  - 影响与遗留：存量数据需回填", section)
+
+    def test_parse_round_trip_keeps_detail(self):
+        section = ms.render_section([self._row(
+            background="背景一句话", actions=["动作一", "动作二"],
+            result="结论一句话", impact="影响一句话",
+        )], generated_at="x", source_count=1)
+        parsed = ms.parse_section(section)
+        self.assertEqual(len(parsed), 1)
+        detail = parsed[0]["detail"]
+        self.assertEqual(detail["background"], "背景一句话")
+        self.assertEqual(detail["actions"], ["动作一", "动作二"])
+        self.assertEqual(detail["result"], "结论一句话")
+        self.assertEqual(detail["impact"], "影响一句话")
+        self.assertEqual(parsed[0]["evidence_files"], ["a.md", "b.md"])
+
+    def test_old_single_line_still_parses(self):
+        """0.38 之前写下的里程碑只有一行，必须照样能读。"""
+        old = (ms.MILESTONE_HEADING + "\n"
+               "- **2026-11-24**｜老格式 —— 只有一句话（证据 1 条）<!-- ev: a.md -->\n")
+        parsed = ms.parse_section(old)
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["summary"], "只有一句话")
+        self.assertEqual(parsed[0]["detail"], {})
+
+    def test_multiple_milestones_detail_not_mixed(self):
+        rows = [self._row(background="第一条背景"),
+                {"date": "2026-11-26", "title": "故障定界", "summary": "空过滤",
+                 "detail": {"background": "第二条背景"}, "evidence": [3],
+                 "evidence_files": ["c.md"]}]
+        parsed = ms.parse_section(ms.render_section(rows, generated_at="x", source_count=2))
+        self.assertEqual([row["detail"].get("background") for row in parsed],
+                         ["第一条背景", "第二条背景"])
+
+    def test_extract_parses_detail_from_model(self):
+        """模型返回的 detail 要落进里程碑，并做长度与类型清洗。"""
+        from src.domain.tenantmem.semantic import genllm
+
+        timeline = [{"index": 1, "date": "2026-11-24", "category": "events",
+                     "title": "T1", "summary": "S1", "file": "a.md"}]
+        reply = ('[{"date":"2026-11-24","title":"方案定稿","summary":"定稿",'
+                 '"background":"' + "背" * 300 + '",'
+                 '"actions":["做了一","做了一","做了二"],'
+                 '"result":"结论","impact":"影响","evidence":[1]}]')
+        original = genllm._chat
+        genllm._chat = lambda messages, settings, timeout=120: reply      # noqa: ARG005
+        try:
+            milestones, dropped, error = genllm.extract_milestones({"name": "P"}, timeline)
+        finally:
+            genllm._chat = original
+        self.assertEqual(error, "")
+        self.assertEqual(dropped, 0)
+        detail = milestones[0]["detail"]
+        self.assertEqual(len(detail["background"]), 160, "背景要截断到上限")
+        self.assertEqual(detail["actions"], ["做了一", "做了二"], "动作去重")
+        self.assertEqual(detail["result"], "结论")
+        self.assertEqual(detail["impact"], "影响")

@@ -53,6 +53,8 @@
       "experiences",
       "entities",
       "preferences"
-    ]
+    ],
+    "auto_threshold": 0.9,
+    "review_threshold": 0.6
   }
 }
