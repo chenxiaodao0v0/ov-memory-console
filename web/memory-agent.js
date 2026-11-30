@@ -138,7 +138,6 @@ function maMineHtml(profile) {
         </div>
         <div class="ma-facts">
             <div class="ma-fact"><span>记忆归属</span><b>${esc(profile.active_label || "—")}</b></div>
-            <div class="ma-fact"><span>配置版本</span><b>v${profile.config_version}</b></div>
             <div class="ma-fact"><span>最近变更</span><b>${esc(shortTime(profile.updated_at)) || "—"}</b></div>
             <div class="ma-fact"><span>厂商钥匙</span><b>只在你本机</b></div>
         </div>
@@ -367,7 +366,6 @@ async function maOpenMember(userId) {
                 <div class="ma-drawer-label">配置</div>
                 <div class="ma-facts">
                     <div class="ma-fact"><span>记忆归属</span><b>${esc(profile.active_label || "—")}</b></div>
-                    <div class="ma-fact"><span>配置版本</span><b>v${profile.config_version}</b></div>
                     <div class="ma-fact"><span>最近变更</span><b>${esc(shortTime(profile.updated_at)) || "—"}</b></div>
                 </div>
             </div>
