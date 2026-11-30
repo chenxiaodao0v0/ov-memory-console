@@ -233,6 +233,19 @@ async function toggleMemoryDetail(uri, row) {
     }
 }
 
+/** 记忆列表分页：上一页 / 下一页（服务端分页，只读那一页的文件） */
+function bindMemoryPager(projectId) {
+    document.querySelectorAll("[data-mem-page]").forEach((btn) => {
+        btn.onclick = () => {
+            const detail = PROJECT_STATE.detail || {};
+            const size = Number(detail.memory_limit) || MEMORY_PAGE_SIZE;
+            const current = Number(detail.memory_offset) || 0;
+            const next = Math.max(0, current + Number(btn.dataset.memPage) * size);
+            loadProjectDetail(projectId || PROJECT_STATE.open, next);
+        };
+    });
+}
+
 /** 给记忆表的每一行绑展开事件（详情渲染后统一调用） */
 function bindMemoryRows() {
     document.querySelectorAll("tr.pmem-row").forEach((row) => {

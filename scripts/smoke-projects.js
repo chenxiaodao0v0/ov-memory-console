@@ -77,7 +77,8 @@ function makeEl(id) {
             id, innerHTML: "", hidden: false, disabled: false,
             onclick: null, onkeydown: null, dataset: {}, value: "", textContent: "",
             querySelector: () => null, querySelectorAll: () => [],
-            scrollIntoView: () => {},
+            scrollIntoView: () => {}, focus: () => {}, remove: () => {},
+            addEventListener: () => {}, removeEventListener: () => {},
             classList: { add: () => {}, remove: () => {}, toggle: () => {} },
         };
     }
@@ -92,6 +93,11 @@ const sandbox = {
         querySelectorAll: () => [],
         querySelector: () => null,
         getElementById: (id) => makeEl(id),
+        createElement: (tag) => ({ tagName: tag, className: "", id: "", innerHTML: "",
+                                   style: {}, appendChild: () => {}, remove: () => {} }),
+        body: { appendChild: () => {}, style: {}, innerHTML: "" },
+        addEventListener: () => {},
+        removeEventListener: () => {},
     },
     el: (id) => makeEl(id),
     esc: (value) => String(value == null ? "" : value)

@@ -16,6 +16,9 @@ const PROJ_STATUS_META = {
 };
 
 // open = 当前展开详情的项目 ID；filter = 状态筛选（all/active/done/archived）
+// 项目记忆一页多少条（与服务端 MEMORY_PAGE_SIZE 对齐；服务端还会用返回的 memory_limit 校正）
+const MEMORY_PAGE_SIZE = 20;
+
 let PROJECT_STATE = {
     projects: [], inbox: {}, jev: null, users: null, tenants: null,
     editing: null, filter: "all", open: null, scrollToDetail: false,
@@ -29,6 +32,8 @@ let PROJECT_STATE = {
     inboxMemories: [],
     // 从收件箱「建新项目」时暂存勾选项，项目建好后自动归入
     pendingInboxMove: null,
+    // 项目记忆列表当前页偏移（服务端分页，只读这一页的文件）
+    memoryOffset: 0,
 };
 
 async function renderProjectsPage() {
@@ -87,16 +92,10 @@ function paintProjects() {
             <button class="btn btn-sm" id="judgeAllBtn">判定全部项目</button>`;
     }
 
-    // 左栏正文：判定服务状态 → 收件箱 → 项目卡片列表 → 租户名单（折叠）
+    // 左栏正文：项目卡片列表（租户名单不在界面展示，由管理员直接下达配置）
     const list = el("projectList");
     if (list) {
-        list.innerHTML = `<div class="proj-side-list" id="projectTiles">${tiles}</div>
-            <div class="panel proj-whitelist">
-                <details>
-                    <summary>租户名单 <span class="hint">客户已降级为标签，但标签候选仍取自这份名单</span></summary>
-                    <div id="whitelistHost"></div>
-                </details>
-            </div>`;
+        list.innerHTML = `<div class="proj-side-list" id="projectTiles">${tiles}</div>`;
     }
 
     // 收件箱固定在左栏底部（它不属于任何项目，放列表里会被项目淹没）
@@ -135,10 +134,6 @@ function paintProjects() {
     if (judgeAllBtn) judgeAllBtn.onclick = () => judgeAllProjects(false);
     if (typeof paintBatchJudge === "function") paintBatchJudge();
 
-    const wlHost = el("whitelistHost");
-    if (wlHost && !wlHost.innerHTML.trim()) {
-        if (typeof renderWhitelistPanel === "function") renderWhitelistPanel("whitelistHost");
-    }
 }
 
 /** 左下角收件箱：计数 + 展开客户列表；点客户在右栏看里面有哪些记忆 */
@@ -380,6 +375,7 @@ function selectProject(id) {
     PROJECT_STATE.inboxCustomer = "";
     PROJECT_STATE.inboxMemories = [];
     PROJECT_STATE.open = PROJECT_STATE.open === id ? null : id;
+    PROJECT_STATE.memoryOffset = 0;
     PROJECT_STATE.scrollToDetail = Boolean(PROJECT_STATE.open);
     PROJECT_STATE.detail = null;
     paintProjects();
@@ -387,19 +383,23 @@ function selectProject(id) {
 }
 
 /** 详情要单独拉一次：列表接口不带记忆列表和 ACL 快照，那是逐目录读的 */
-async function loadProjectDetail(id) {
+async function loadProjectDetail(id, offset) {
     const host = el("projDetailBody");
     if (host) host.innerHTML = '<div class="empty">加载中…</div>';
+    const pageOffset = Math.max(0, Number(offset) || 0);
     try {
-        const data = await api(`/api/projects/detail?id=${encodeURIComponent(id)}`);
+        const data = await api(`/api/projects/detail?id=${encodeURIComponent(id)}`
+            + `&offset=${pageOffset}&limit=${MEMORY_PAGE_SIZE}`);
         if (PROJECT_STATE.open !== id) return;          // 加载期间用户已切走
         PROJECT_STATE.detail = data;
+        PROJECT_STATE.memoryOffset = Number(data.memory_offset) || 0;
         const body = el("projDetailBody");
         if (body) body.innerHTML = projectDetailHtml(data);
         // 详情是**这里**渲染的，不走 renderDetailPanel —— 绑定必须跟着放这儿，
         // 否则记忆行和干系人胶囊都没事件（点了没反应）
         bindStakeholderChips();
         bindMemoryRows();
+        bindMemoryPager(id);
     } catch (error) {
         const body = el("projDetailBody");
         if (body) body.innerHTML = `<div class="notice err">加载失败：${esc(error.message)}</div>`;
@@ -494,6 +494,7 @@ function renderDetailPanel(scroll) {
         // 胶囊和记忆行都要等详情 HTML 插进去之后才存在
         bindStakeholderChips();
         bindMemoryRows();
+        bindMemoryPager(id);
     }
     if (scroll) {
         const scroller = el("projectDetailScroll");
@@ -686,7 +687,18 @@ function projectDetailHtml(project) {
             : '<div class="empty">还没有提炼里程碑。点右上角「提炼里程碑」，用项目记忆生成时间线。</div>'}
     </div>`;
 
-    const memoryRows = matched.slice(0, 100).map((item) => `<tr class="pmem-row"
+    const pageSize = project.memory_limit || MEMORY_PAGE_SIZE;
+    const memoryTotal = Number(project.memory_total);
+    const totalSafe = Number.isFinite(memoryTotal) ? memoryTotal : matched.length;
+    const page = Math.floor((Number(project.memory_offset) || 0) / pageSize) + 1;
+    const pages = Math.max(1, Math.ceil(totalSafe / pageSize));
+    const pager = totalSafe > pageSize ? `<div class="mem-pager">
+        <span class="hint">共 ${totalSafe} 条 · 第 ${page} / ${pages} 页</span>
+        <span class="grow"></span>
+        <button class="btn btn-sm" data-mem-page="-1"${page <= 1 ? " disabled" : ""}>上一页</button>
+        <button class="btn btn-sm" data-mem-page="1"${page >= pages ? " disabled" : ""}>下一页</button>
+    </div>` : (totalSafe ? `<div class="mem-pager"><span class="hint">共 ${totalSafe} 条</span></div>` : "");
+    const memoryRows = matched.map((item) => `<tr class="pmem-row"
         data-mem-uri="${esc(item.uri)}" title="点击展开详情">
         <td class="mem-title"><span class="mem-caret">▸</span>${esc(item.title)}${item.title_en ? `<div class="mem-title-en">${esc(item.title_en)}</div>` : ""}</td>
         <td>${esc((item.stakeholder || "").trim() || "通用")}</td>
@@ -723,7 +735,8 @@ function projectDetailHtml(project) {
         </div>
         ${milestoneHtml}
         <div class="proj-section">
-            <div class="proj-label">关联记忆（${memories.length}）</div>
+            <div class="proj-label">关联记忆（共 ${totalSafe} 条${totalSafe > memories.length
+                ? `，本页 ${memories.length}` : ""}）</div>
             ${memories.length ? `<div class="proj-filters">${chips}</div>
             <table class="mem-table">
                 <colgroup>
@@ -731,7 +744,7 @@ function projectDetailHtml(project) {
                     <col class="col-owner"><col class="col-time">
                 </colgroup>
                 <thead><tr><th>标题</th><th>干系人</th><th>来源</th><th>归集时间</th></tr></thead>
-                <tbody>${memoryRows}</tbody></table>`
+                <tbody>${memoryRows}</tbody></table>${pager}`
                 : '<div class="empty">还没有归集记忆。点上方「判定全部项目」把候选记忆归入本项目。</div>'}
             ${matched.length > 100 ? '<div class="hint">只显示前 100 条</div>' : ""}
         </div>

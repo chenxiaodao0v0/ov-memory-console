@@ -14,64 +14,103 @@
 async function openProjectForm(id, preset) {
     PROJECT_STATE.editing = id;
     const source = id ? (PROJECT_STATE.projects.find((p) => p.project_id === id) || {}) : {};
-    // 从收件箱「建新项目」时把客户标签带进来，省得再造一遍名字对不上
+    // 从收件箱「建新项目」时把客户标签带进来，省得再挑一遍
     const seed = (preset && preset.customers) || [];
-    const customers = (source.customers || seed).join(", ");
     const products = (source.products || []).join(", ");
     PROJECT_STATE.formMembers = new Map(
         (source.members || []).map((m) => [m.user, (m.level || "read").toLowerCase()]));
     PROJECT_STATE.formAdmin = source.admin || "";
-    // 客户标签也改成从白名单选，避免手打出的名字和租户词表对不上
     PROJECT_STATE.formCustomers = [...(source.customers || seed)];
 
-    el("projectFormHost").innerHTML = `<div class="panel proj-form">
-        <div class="panel-head">
-            <span class="panel-title">${id ? "编辑项目" : "新建项目"}</span>
-            <span class="grow"></span>
-            <button class="btn btn-sm" id="cancelProject">取消</button>
-        </div>
-        <div class="panel-note">
-            项目 ID 建后不可改（ACL 挂在目录上，改名不能重配）。项目范围里写明「<b>不包含哪些工作</b>」很关键：实测能正确排除同客户的其他业务线（准确率 5/10 → 9/10）。
-        </div>
-        <div class="proj-form-grid">
-            <label>项目 ID<input id="pId" value="${esc(source.project_id || "")}" placeholder="anta-peilian-01" ${id ? "readonly" : ""}></label>
-            <label>项目名称<input id="pName" value="${esc(source.name || "")}" placeholder="安踏AI陪练一期上线"></label>
-            <label>开始时间<input id="pStart" value="${esc(source.started_at || "")}" placeholder="2026-11-01"></label>
-            <label class="proj-wide">项目范围（这次交付做什么 + 明确不做什么）
-                <input id="pGoal" value="${esc(source.goal || "")}"
-                       placeholder="12月前让课程学习数据在报表里完整可见，修复学时重复计算；不含待办、会员积分等其他业务线"></label>
-            <label>客户标签（逗号分隔，≤3）<input id="pCustomers" value="${esc(customers)}" placeholder="安踏, 福耀"></label>
-            <label>产品标签（逗号分隔，≤2）<input id="pProducts" value="${esc(products)}" placeholder="AI陪练"></label>
-            <div class="proj-wide proj-customers">
-                <div class="proj-members-head">
-                    <span class="proj-label">客户标签（从租户白名单选，最多 3 个）</span>
-                    <span class="grow"></span>
-                    <input id="pCustomerSearch" class="member-search" placeholder="搜索客户…">
+    closeProjectForm();
+    const node = document.createElement("div");
+    node.className = "proj-modal";
+    node.id = "projectModal";
+    node.innerHTML = `
+        <div class="proj-modal-mask" id="projectModalMask"></div>
+        <div class="proj-modal-card" role="dialog" aria-modal="true">
+            <div class="proj-modal-head">
+                <div>
+                    <div class="proj-modal-title">${id ? "编辑项目" : "新建项目"}</div>
+                    <div class="proj-modal-sub">一个项目 = 一次有始有终的交付</div>
                 </div>
-                <div class="customer-chips" id="pCustomerChips"></div>
-                <div class="hint" id="pCustomerHint"></div>
-            </div>
-        </div>
-        <div class="proj-members">
-            <div class="proj-members-head">
-                <span class="proj-label">项目成员（从用户列表勾选）</span>
                 <span class="grow"></span>
-                <input id="pMemberSearch" class="member-search" placeholder="搜索用户…">
+                <button class="btn btn-sm" id="closeProject">关闭</button>
             </div>
-            <div class="member-picker" id="pMemberPicker"><div class="empty">加载用户列表…</div></div>
-            <div class="proj-members-head" style="margin-top:10px">
-                <span class="proj-label">管理员（自动获得 manage，成员全离职也能进）</span>
-                <select id="pAdmin" class="admin-select"></select>
+            <div class="proj-modal-body">
+
+                <section class="pf-sec">
+                    <div class="pf-sec-head"><span class="pf-step">1</span><span>基本信息</span>
+                        <span class="pf-sec-hint">项目 ID 建后不可改（权限挂在目录上）</span></div>
+                    <div class="pf-grid">
+                        <label class="pf-field">项目 ID
+                            <input id="pId" value="${esc(source.project_id || "")}"
+                                   placeholder="anta-peilian-01" ${id ? "readonly" : ""}>
+                            <span class="pf-tip">小写字母 / 数字 / 连字符，2~40 位</span></label>
+                        <label class="pf-field">项目名称
+                            <input id="pName" value="${esc(source.name || "")}" placeholder="安踏 AI 陪练一期上线"></label>
+                        <label class="pf-field">开始时间
+                            <input id="pStart" type="date" value="${esc(source.started_at || "")}"></label>
+                    </div>
+                </section>
+
+                <section class="pf-sec">
+                    <div class="pf-sec-head"><span class="pf-step">2</span><span>项目范围</span>
+                        <span class="pf-sec-hint">大模型据此判断记忆归属，最影响结果</span></div>
+                    <label class="pf-field pf-wide">这次交付要达成什么，明确不做什么
+                        <textarea id="pGoal" rows="4" placeholder="例：12 月前让课程学习数据在报表里完整可见，修复学时重复计算、派生字段为空的问题；不含待办、会员积分等其他业务线">${esc(source.goal || "")}</textarea>
+                    </label>
+                    <div class="pf-tip">先写「要达成什么」，补一句「不做什么」（涉及哪些客户或业务线之外的工作）。判不出的记忆会进收件箱，不会硬塞进别的项目。</div>
+                </section>
+
+                <section class="pf-sec">
+                    <div class="pf-sec-head"><span class="pf-step">3</span><span>干系人与产品</span>
+                        <span class="pf-sec-hint">可只填一项；都空则只按项目范围判断</span></div>
+                    <div class="pf-two">
+                        <div class="pf-col">
+                            <div class="pf-label-row">
+                                <span class="pf-label">客户标签<span class="pf-count">（最多 3 个）</span></span>
+                                <input id="pCustomerSearch" class="pf-search" placeholder="搜索客户">
+                            </div>
+                            <div class="customer-chips" id="pCustomerChips"></div>
+                            <div class="hint" id="pCustomerHint"></div>
+                        </div>
+                        <label class="pf-field pf-col">产品标签<span class="pf-count">（逗号分隔，最多 2 个）</span>
+                            <input id="pProducts" value="${esc(products)}" placeholder="AI陪练">
+                        </label>
+                    </div>
+                </section>
+
+                <section class="pf-sec">
+                    <div class="pf-sec-head"><span class="pf-step">4</span><span>成员与权限</span>
+                        <span class="pf-sec-hint">目录权限按成员生效，管理员必须有 manage</span></div>
+                    <div class="pf-label-row">
+                        <span class="pf-label">项目成员</span>
+                        <input id="pMemberSearch" class="pf-search" placeholder="搜索成员">
+                    </div>
+                    <div class="proj-member-picker" id="pMemberPicker"><div class="empty">加载用户列表…</div></div>
+                    <div class="pf-label-row pf-admin-row">
+                        <span class="pf-label">管理员<span class="pf-count">（自动获得 manage，成员全离职也能进）</span></span>
+                        <select id="pAdmin" class="admin-select"></select>
+                    </div>
+                </section>
+
             </div>
-        </div>
-        <div class="proj-form-actions">
-            <button class="btn btn-primary" id="saveProject">保存</button>
-            <span class="hint" id="projFormHint">保存后即可看到卡片；判定由大模型执行，结论直接落盘，判定依据可在记忆详情里查看。</span>
-        </div>
-    </div>`;
-    el("projectFormHost").scrollIntoView({ behavior: "smooth", block: "nearest" });
+            <div class="proj-modal-foot">
+                <span class="hint" id="projFormHint">保存后即可看到卡片；判定结论直接落盘，依据可在记忆详情里查看。</span>
+                <span class="grow"></span>
+                <button class="btn" id="cancelProject">取消</button>
+                <button class="btn btn-primary" id="saveProject">保存项目</button>
+            </div>
+        </div>`;
+    document.body.appendChild(node);
+    document.body.style.overflow = "hidden";
+
     el("saveProject").onclick = saveProjectForm;
-    el("cancelProject").onclick = () => { el("projectFormHost").innerHTML = ""; };
+    el("cancelProject").onclick = closeProjectForm;
+    el("closeProject").onclick = closeProjectForm;
+    el("projectModalMask").onclick = closeProjectForm;
+    document.addEventListener("keydown", projectFormEsc);
     el("pMemberSearch").oninput = () => paintMemberPicker(el("pMemberSearch").value);
     el("pCustomerSearch").oninput = () => paintCustomerChips(el("pCustomerSearch").value);
 
@@ -79,9 +118,21 @@ async function openProjectForm(id, preset) {
     paintMemberPicker("");
     await ensureTenants();
     paintCustomerChips("");
+    el("pName").focus();
 }
 
-/** 拉一次客户白名单并缓存（来源：/api/tenant/whitelist 的 tenant_tenants） */
+/** Esc 关闭表单 */
+function projectFormEsc(event) {
+    if (event.key === "Escape" && el("projectModal")) closeProjectForm();
+}
+
+function closeProjectForm() {
+    const node = el("projectModal");
+    if (node) node.remove();
+    document.body.style.overflow = "";
+    document.removeEventListener("keydown", projectFormEsc);
+}
+
 /** 从收件箱「建新项目」后，把当时勾选的记忆归入新项目 */
 async function movePendingInbox(projectId) {
     const pending = PROJECT_STATE.pendingInboxMove;
@@ -103,6 +154,7 @@ async function movePendingInbox(projectId) {
     }
 }
 
+/** 拉一次客户白名单并缓存（来源：/api/tenant/whitelist） */
 async function ensureTenants() {
     if (PROJECT_STATE.tenants && PROJECT_STATE.tenants.length) return;
     try {
@@ -291,7 +343,7 @@ async function saveProjectForm() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(record),
         });
-        el("projectFormHost").innerHTML = "";
+        closeProjectForm();
         const aclNote = data.acl_changed ? "，目录权限已更新" : "";
         setStatus(`项目「${name}」已保存${aclNote}`, "ok");
         PROJECT_STATE.detail = null;

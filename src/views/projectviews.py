@@ -9,11 +9,13 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from src.core.ovclient import OVClient, OVError
 from src.domain.tenantmem.project_service import judge_project, jev_settings, provider_or_error
 from src.domain.tenantmem.projects import (
+    MEMORY_PAGE_SIZE, MEMORY_PAGE_SIZE_MAX, MEMORY_READ_WORKERS,
     PROJECT_FILE, compile_project, delete_project, inbox_summary, list_projects,
     load_project, project_uri, save_project, validate_project,
 )
@@ -94,9 +96,27 @@ def route_project_detail(client: OVClient, query: dict[str, list[str]],
     if not project_id:
         raise OVError(HTTP_BAD_REQUEST, "缺少项目 id")
     key, _ = _require_admin(client)
+    # 记忆列表分页：默认每页 20 条，上限 100（一次读太多文件会明显变慢）
+    try:
+        offset = max(0, int(_param(query, "offset") or 0))
+    except ValueError:
+        offset = 0
+    try:
+        limit = int(_param(query, "limit") or MEMORY_PAGE_SIZE)
+    except ValueError:
+        limit = MEMORY_PAGE_SIZE
+    limit = max(1, min(MEMORY_PAGE_SIZE_MAX, limit))
+
     card = _project_view(client, key, project_id)
-    card["memories"] = _memories(client, key, project_id)
-    card["acl"] = _acl_snapshot(client, key, project_uri(project_id))
+    # ACL 快照与记忆列表互不依赖，并行取，节省一次串行等待
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        acl_future = pool.submit(_acl_snapshot, client, key, project_uri(project_id))
+        memories, total = _memories(client, key, project_id, offset=offset, limit=limit)
+        card["acl"] = acl_future.result()
+    card["memories"] = memories
+    card["memory_total"] = total
+    card["memory_offset"] = offset
+    card["memory_limit"] = limit
     return card
 
 
@@ -236,7 +256,15 @@ def route_jev_health(client: OVClient, query: dict[str, list[str]],
 
 # ---------- 内部 ----------
 
-def _memories(client: OVClient, key: str, project_id: str) -> list[dict[str, Any]]:
+def _memories(client: OVClient, key: str, project_id: str, *,
+              offset: int = 0, limit: int = 20
+              ) -> tuple[list[dict[str, Any]], int]:
+    """项目记忆列表，**分页返回**：只读当前页的文件。
+
+    原实现把目录下每个文件都读一遍（要解析文件头拿标题/干系人），
+    80 条记忆就是 80 次串行读 —— 点一下卡片要等好几秒。
+    现在先用 list_tree 的 modTime 排序，只读 offset~offset+limit 这一段。
+    """
     from src.domain.tenantmem.collector import MEMORY_SUBDIR, parse_header, sanitize_title
     from src.domain.tenantmem.features import build_feature
 
@@ -244,19 +272,37 @@ def _memories(client: OVClient, key: str, project_id: str) -> list[dict[str, Any
     try:
         nodes = client.list_tree(key, folder)
     except OVError:
-        return []
+        return [], 0
 
-    out: list[dict[str, Any]] = []
+    files: list[tuple[str, str]] = []
     for node in nodes:
         if not isinstance(node, dict) or node.get("isDir"):
             continue
         name = str(node.get("rel_path") or node.get("name") or "").strip("/")
         if not name.endswith(".md") or "/" in name:
             continue
+        files.append((name, str(node.get("modTime") or "")))
+    # 最近写的排前面；modTime 缺失时退回文件名，保证顺序稳定
+    files.sort(key=lambda item: (item[1], item[0]), reverse=True)
+    total = len(files)
+    offset = max(0, offset)
+    window = files[offset:offset + limit] if limit else files[offset:]
+
+    def read_one(name: str) -> tuple[str, str]:
         uri = f"{folder}/{name}"
         try:
-            text = client.read_uri(key, uri)
+            return uri, client.read_uri(key, uri)
         except OVError:
+            return uri, ""
+
+    # 读文件是逐个 HTTP 请求：20 个串行要 8 秒，并发后约 1~2 秒
+    uris = [f"{folder}/{name}" for name, _stamp in window]
+    with ThreadPoolExecutor(max_workers=min(MEMORY_READ_WORKERS, max(1, len(uris)))) as pool:
+        texts = list(pool.map(read_one, [name for name, _stamp in window]))
+
+    out: list[dict[str, Any]] = []
+    for uri, text in texts:
+        if not text:
             continue
         meta = parse_header(text)
         feature = build_feature({"uri": uri, "user_id": meta.get("owner", "")}, text)
@@ -278,8 +324,7 @@ def _memories(client: OVClient, key: str, project_id: str) -> list[dict[str, Any
                     "collected_at": meta.get("collected_at", ""),
                     # 项目内干系人（客户），多值用「、」连接；空 = 产品级/通用
                     "stakeholder": meta.get("tenant", "")})
-    out.sort(key=lambda item: item.get("collected_at") or "", reverse=True)
-    return out
+    return out, total
 
 
 def _acl_snapshot(client: OVClient, key: str, uri: str) -> dict[str, Any]:

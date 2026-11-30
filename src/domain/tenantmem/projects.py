@@ -39,6 +39,11 @@ PROJECT_FILE = "_project.md"
 MILESTONE_HEADING = "## 关键里程碑"
 MILESTONE_PLACEHOLDER = "（由提炼任务填充）"
 MEMORY_SUBDIR = "memory"
+# 项目记忆列表分页：一页读多少条（读文件是逐个请求，多了明显变慢）
+MEMORY_PAGE_SIZE = 20
+MEMORY_PAGE_SIZE_MAX = 100
+# 读记忆副本时并发几路（每个文件一次 HTTP GET）
+MEMORY_READ_WORKERS = 8
 
 # 纯英文 ID：2-40 位小写字母/数字/连字符，**首尾必须是字母或数字**。
 # 首尾允许连字符会建出 `abc-` 这种看着像被截断的目录名，先禁掉。

@@ -806,6 +806,27 @@ events/trajectories 的入选量从 147 涨到 205。
 2. 元素 id 写岔（`projDetailHost` vs `projectDetailHost`）时，`el()` 拿到 null 就静默返回，
    页面看着"没报错但什么都不显示"。冒烟桩按 id 缓存元素，必须和 `index.html` 逐个对齐。
 
+### 11.4.2.2 记忆列表分页（首屏提速）
+
+项目卡片的记忆列表**原来把目录下每个文件都读一遍**（要解析文件头拿标题/干系人），
+80 条记忆就是 80 次串行读 —— 点一下卡片要等二十多秒。
+
+现在：
+
+- `_memories()` 先用 `list_tree` 的 `modTime` 排序，**只读 offset~offset+limit 这一段**；
+- 每页 `MEMORY_PAGE_SIZE = 20`（上限 100），接口 `GET /api/projects/detail?id=&offset=&limit=` 返回
+  `memory_total / memory_offset / memory_limit`；
+- 页内文件**并发读**（`MEMORY_READ_WORKERS = 8`），ACL 快照与记忆列表**并行取**。
+
+实测公司数据（aitr 80 条 / signup 46 条）：
+
+| | 改前（全量串行） | 改后（首屏 20 条） |
+|---|---|---|
+| aitr | 27.38 s | **1.32 s** |
+| signup | 15.41 s | **1.17 s** |
+
+侧栏的干系人筛选只作用于**当前页**（服务端不为此重读全部文件）。
+
 ### 11.4.3 记忆详情：点行展开，按结构美化
 
 项目记忆副本的正文是结构化的（中文化的记忆先有中文导读，再 `（以下为原文，未改动）`
