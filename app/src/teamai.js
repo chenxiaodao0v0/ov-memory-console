@@ -400,10 +400,40 @@ function installSteps() {
 }
 
 /**
+ * 把一个 shell 命令解析成 execFile 可直接执行的 (command, args)。
+ *
+ * Windows 上 npm/teamai 都是 .cmd 批处理，execFile 用 shell:false 直接 spawn
+ * .cmd 会报 `spawn EINVAL`——必须绕开：
+ *   1) npm：找到 node.exe + npm-cli.js，直接 `node npm-cli.js ...`
+ *   2) teamai：解析 .cmd 里的 node + script 路径（teamai 自己的 wrapper 就是这种格式）
+ *   3) 兜底：cmd.exe /c，但参数都是本文件里的常量，没有用户拼接，无注入风险。
+ */
+function resolveCommand(command, args) {
+    if (process.platform !== "win32") return { command, args };
+    const lower = String(command || "").toLowerCase();
+    if (lower === "npm.cmd" || lower === "npm") {
+        const nodeDir = path.dirname(process.execPath);
+        const npmCli = path.join(nodeDir, "node_modules", "npm", "bin", "npm-cli.js");
+        if (fs.existsSync(npmCli)) return { command: process.execPath, args: [npmCli, ...args] };
+    }
+    if (lower.endsWith(".cmd")) {
+        const text = readSafe(command);
+        const hit = /"([^"]+)node\.exe"\s+"([^"]+\.js)"\s*%\*/mi.exec(text)
+            || /^\s*"([^"]+)"\s+"([^"]+)"\s*%\*/m.exec(text);
+        if (hit && fs.existsSync(hit[1]) && fs.existsSync(hit[2])) {
+            return { command: hit[1], args: [hit[2], ...args] };
+        }
+        // cmd.exe /c 兜底：所有参数都来自本文件的常量，不接受外部输入
+        return { command: process.env.ComSpec || "cmd.exe", args: ["/c", `"${command}"`, ...args] };
+    }
+    return { command, args };
+}
+
+/**
  * 一键安装：分步跑三条命令。
  *
  * 不能用 runCli：它的参数过滤会把 URL 里的 : / 抹掉，而且安装时 teamai 还不存在。
- * 这里直接 execFile + shell:false，参数作为数组传递，天然没有 shell 注入风险。
+ * 这里直接 execFile + 参数数组，命令经 resolveCommand 处理（见上）。
  */
 function runInstall() {
     return new Promise((resolve) => {
@@ -421,8 +451,9 @@ function runInstall() {
             let command, args, env;
 
             if (index === 0) {
-                command = npmCmd;
-                args = ["install", "-g", "teamai-cli@latest"];
+                const resolved = resolveCommand(npmCmd, ["install", "-g", "teamai-cli@latest"]);
+                command = resolved.command;
+                args = resolved.args;
                 env = { ...process.env };
             } else if (index === 1) {
                 // 只是设置环境变量，对当前进程无效（子进程独立），但保留步骤记录；
@@ -439,19 +470,9 @@ function runInstall() {
                 }
                 const initArgs = ["init", TEAM_REPO, "--provider", "git", "--scope", "user",
                                   "--agent", "dsh", "--agent", "axon"];
-                // 解析 .cmd 里的 node+script（避开 execFile 跑 .cmd 的 shell 问题）
-                const cmdText = readSafe(cli);
-                const hit = /^\s*"([^"]+)"\s+"([^"]+)"\s*%\*/m.exec(cmdText);
-                if (hit && fs.existsSync(hit[1]) && fs.existsSync(hit[2])) {
-                    command = hit[1];
-                    args = [hit[2], ...initArgs];
-                } else if (isWin) {
-                    command = process.env.ComSpec || "cmd.exe";
-                    args = ["/c", `"${cli}"`, ...initArgs];
-                } else {
-                    command = cli;
-                    args = initArgs;
-                }
+                const resolved = resolveCommand(cli, initArgs);
+                command = resolved.command;
+                args = resolved.args;
                 env = { ...process.env, GITLAB_URL };
             }
 
@@ -487,5 +508,6 @@ function registerIpc(ipcMain) {
 }
 
 module.exports = {
-    listSkills, readSkill, setSkillEnabled, applyToClients, runCli, registerIpc, installState, runInstall,
+    listSkills, readSkill, setSkillEnabled, applyToClients, runCli, registerIpc,
+    installState, runInstall, resolveCommand,
 };
