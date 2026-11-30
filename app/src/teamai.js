@@ -256,7 +256,8 @@ function runCli(args, timeoutMs = 120000) {
         const command = resolved.command;
         const argv = resolved.args;
         const options = {
-            shell: !invocation,
+            // resolveCommand 已把 .cmd 转成 cmd.exe /c 或 node script，
+            // 都是可执行文件，不需要 shell（shell:true 反而会二次解析参数）。
             cwd: os.homedir(),
             timeout: timeoutMs,
             windowsHide: true,
@@ -444,8 +445,9 @@ function resolveCommand(command, args) {
         if (hit && fs.existsSync(hit[1]) && fs.existsSync(hit[2])) {
             return { command: hit[1], args: [hit[2], ...args] };
         }
-        // cmd.exe /c 兜底：所有参数都来自本文件的常量，不接受外部输入
-        return { command: process.env.ComSpec || "cmd.exe", args: ["/c", `"${command}"`, ...args] };
+        // cmd.exe /c 兜底：不要给路径再加引号——execFile 会自己处理，
+        // 多包一层后 cmd 收到 '"C:\...teamai.cmd"' 反而找不到文件。
+        return { command: process.env.ComSpec || "cmd.exe", args: ["/c", command, ...args] };
     }
     return { command, args };
 }
