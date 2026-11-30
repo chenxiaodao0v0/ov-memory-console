@@ -27,7 +27,7 @@
     /** 技能条目：折叠行 + 紧跟其后的展开区（详情就地展开，不再跑到页面最下方） */
     function rowHtml(skill) {
         const installed = skill.installedCount;
-        const total = (cached && cached.targets ? cached.targets.length : 8);
+        const total = (cached && cached.targets ? cached.targets.length : 5);
         const badge = skill.excluded
             ? '<span class="badge warn">已取消载入</span>'
             : (installed === total

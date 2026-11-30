@@ -47,6 +47,18 @@ function repoPath() {
  * （记忆代理使用的就是这种单行格式）。读不到就退回内置默认表，
  * 免得配置语法一变整个技能页就空掉。
  */
+/**
+ * App 只适配 5 个客户端（与 suppliers 页一致），技能页的"已装 N/5"也按这 5 个算。
+ * 键是 teamai 的 agent 名，值是 skills 相对路径。
+ */
+const SKILL_TOOLS = {
+    claude: ".claude/skills",
+    codex: ".codex/skills",
+    dsh: ".dsh/skills",
+    workbuddy: ".workbuddy/skills",
+    "trae-cn": ".trae-cn/skills",
+};
+
 function skillTargets() {
     const yaml = readSafe(path.join(repoPath(), "teamai.yaml"));
     const targets = [];
@@ -55,19 +67,18 @@ function skillTargets() {
         const line = /^[ \t]+([\w-]+):\s*\{\s*skills:\s*([^\s},]+)/gm;
         let hit = line.exec(block[1]);
         while (hit) {
-            targets.push({ tool: hit[1], dir: path.join(os.homedir(), hit[2].trim()) });
+            // 只保留 App 适配的 5 个客户端，不跟随 teamai.yaml 里其它 agent
+            if (Object.prototype.hasOwnProperty.call(SKILL_TOOLS, hit[1])) {
+                targets.push({ tool: hit[1], dir: path.join(os.homedir(), hit[2].trim()) });
+            }
             hit = line.exec(block[1]);
         }
     }
     if (targets.length) return targets.map(probeDir);
 
-    // 兜底：teamai 内置表的 skills 路径
-    return [
-        ["claude", ".claude/skills"], ["codex", ".codex/skills"],
-        ["codebuddy", ".codebuddy/skills"], ["copilot", ".github/skills"],
-        ["qoder", ".qoder/skills"], ["trae-cn", ".trae-cn/skills"],
-        ["workbuddy", ".workbuddy/skills"], ["dsh", ".dsh/skills"],
-    ].map(([tool, rel]) => probeDir({ tool, dir: path.join(os.homedir(), rel) }));
+    // 兜底：5 个客户端的 skills 路径
+    return Object.entries(SKILL_TOOLS)
+        .map(([tool, rel]) => probeDir({ tool, dir: path.join(os.homedir(), rel) }));
 }
 
 /**
@@ -76,7 +87,6 @@ function skillTargets() {
  * 配置里只能写一份，所以这里按已存在的目录纠正一次。
  */
 const DIR_ALTERNATIVES = {
-    copilot: [".copilot/.github/skills", ".copilot/skills", ".github/skills"],
     "trae-cn": [".trae-cn/skills", ".trae/skills"],
 };
 
@@ -390,13 +400,11 @@ function installState() {
 }
 
 /**
- * teamai 的 agent 名（与 skillTargets 的 8 个 tool 对应，另加 axon）。
- * init 时只写 `--agent dsh --agent axon` 会让 enabledAgents 只有这两个，
- * 后续 pull 只往它们投递技能，技能页因此显示 0/8 —— 必须把 App 管理的
- * 全部客户端都列上。
+ * init 时启用的 agent = App 适配的 5 个客户端。
+ * 只写 `--agent dsh --agent axon` 会让 enabledAgents 只有这两个，
+ * 后续 pull 只往它们投递技能，技能页因此显示 0/5。
  */
-const INIT_AGENTS = ["claude", "codex", "codebuddy", "copilot", "qoder",
-                     "trae-cn", "workbuddy", "dsh", "axon"];
+const INIT_AGENTS = Object.keys(SKILL_TOOLS);
 
 /** 按平台给出可直接复制的安装命令（bash 的 export 在 Windows 上要转 $env:） */
 function installSteps() {
