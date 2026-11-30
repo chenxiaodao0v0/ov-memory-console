@@ -14,7 +14,7 @@ import time
 import uuid
 from typing import Any
 
-from src.domain.compose import compose, list_cases
+from src.domain.compose import case_detail, compose, list_cases
 from src.core.ovclient import OVClient, OVError, audit
 from src.domain.share import STATUS_ACTIVE, STATUS_REVOKED, utc_now
 
@@ -62,16 +62,9 @@ def route_compose_start(client: OVClient,
 
     payload = body or {}
     user = _need(str(payload.get("user") or ""), "user")
-    case_uris = [str(u) for u in (payload.get("case_uris") or []) if u]
-    if not case_uris:
-        raise OVError(HTTP_BAD_REQUEST, "请至少选择一个案例")
-    own_prefix = f"viking://user/{user}/memories/cases/"
-    for uri in case_uris:
-        if not uri.startswith(own_prefix):
-            raise OVError(HTTP_FORBIDDEN, f"只能使用自己目录下的案例: {uri}")
-    topic = str(payload.get("topic") or "")
+    case_uri = _picked_case(payload, user)
     instruction = str(payload.get("instruction") or "")
-    label = f"{len(case_uris)} 个案例"
+    label = case_uri.rsplit("/", 1)[-1][:-3][:40]
 
     # 预分配 job_id：worker 一启动就需要知道往哪个任务回写结果，
     # 否则要等 jobs.start 返回，存在竞态
@@ -80,8 +73,8 @@ def route_compose_start(client: OVClient,
 
     def worker(item: str, report) -> None:
         try:
-            result = compose(client, user, case_uris=case_uris,
-                             topic=topic, instruction=instruction)
+            result = compose(client, user, case_uri=case_uri,
+                             instruction=instruction)
             jobs.set_result(job_id, {"result": result})
             report(item, True, None)
         except Exception as exc:                  # noqa: BLE001
@@ -91,8 +84,32 @@ def route_compose_start(client: OVClient,
     job = jobs.start("compose", label, ["生成案例包"], worker,
                      actor=user, job_id=job_id)
     audit(client.config.audit_log, {"action": "compose_start", "user": user,
-                                    "cases": len(case_uris), "job_id": job["id"]})
+                                    "cases": 1, "case": label, "job_id": job["id"]})
     return job
+
+
+def _picked_case(payload: dict[str, Any], user: str) -> str:
+    """取出并校验「当前这一个案例」。只允许自己目录下的案例，防止构造别人的 URI。"""
+    case_uri = str(payload.get("case_uri") or "").strip()
+    legacy = [str(u) for u in (payload.get("case_uris") or []) if u]
+    if not case_uri and legacy:
+        if len(legacy) > 1:
+            raise OVError(HTTP_BAD_REQUEST, "一次只能分享一个案例")
+        case_uri = legacy[0]
+    if not case_uri:
+        raise OVError(HTTP_BAD_REQUEST, "请选择一个案例")
+    own_prefix = f"viking://user/{user}/memories/cases/"
+    if not case_uri.startswith(own_prefix):
+        raise OVError(HTTP_FORBIDDEN, f"只能使用自己目录下的案例: {case_uri}")
+    return case_uri
+
+
+def route_compose_case(client: OVClient,
+                       query: dict[str, list[str]]) -> dict[str, Any]:
+    """单个案例的详情（前端点案例展开抽屉）。"""
+    user = _need((query.get("user") or [""])[0], "user")
+    case_uri = _picked_case({"case_uri": (query.get("uri") or [""])[0]}, user)
+    return case_detail(client, user, case_uri)
 
 
 def route_compose_preview(client: OVClient,
@@ -100,16 +117,8 @@ def route_compose_preview(client: OVClient,
     """生成案例包内容，只返回不落盘。"""
     payload = body or {}
     user = _need(str(payload.get("user") or ""), "user")
-    case_uris = [str(u) for u in (payload.get("case_uris") or []) if u]
-    if not case_uris:
-        raise OVError(HTTP_BAD_REQUEST, "请至少选择一个案例")
-    # 只允许读自己命名空间下的案例，防止构造别人的 URI
-    own_prefix = f"viking://user/{user}/memories/cases/"
-    for uri in case_uris:
-        if not uri.startswith(own_prefix):
-            raise OVError(HTTP_FORBIDDEN, f"只能使用自己目录下的案例: {uri}")
-    return compose(client, user, case_uris=case_uris,
-                   topic=str(payload.get("topic") or ""),
+    case_uri = _picked_case(payload, user)
+    return compose(client, user, case_uri=case_uri,
                    instruction=str(payload.get("instruction") or ""))
 
 

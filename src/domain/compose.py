@@ -29,15 +29,11 @@ from src.core.ovclient import OVClient, OVError
 PER_DOC_CHAR_CAP = 6000
 # 单次送给模型的总材料上限（约 40k token）
 MATERIAL_CHAR_CAP = 120_000
-# 超过这个案例数才触发主题预筛，少量直接全读
-PRESELECT_THRESHOLD = 10
 # 读正文并发数
 FETCH_WORKERS = 8
 
-SYSTEM_PROMPT = """你在为团队整理一份可分享的案例文档。材料包含**一个或多个**案例
-（问题场景、验收标准）以及它们关联的经验（具体做法、踩过的坑）。
-多个案例时，要把它们**综合成一份**文档：同一类做法合并成一条（不要按案例分节重复写），
-不同案例的结论冲突时保留双方并标注各自适用前提。
+SYSTEM_PROMPT = """你在为团队整理一份可分享的案例文档。材料包含一个案例（问题场景、验收标准）
+和它关联的经验（具体做法、踩过的坑）。
 
 要求：
 1. 只使用材料里出现的事实，不要编造、不要补充常识。材料没写的不要写。
@@ -289,36 +285,34 @@ def list_cases(client: OVClient, user: str, *, query: str = "",
             "pages": max(1, (total + size - 1) // size), "cases": rows}
 
 
-def _collect(client: OVClient, user: str, case_uris: list[str]
-             ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """读案例与其关联经验。返回 (materials, missing)。"""
+def _collect_case(client: OVClient, user: str, case_uri: str
+                  ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """读**一个**案例和它关联的经验。返回 (materials, missing)。"""
     key = client.user_key(user)
     materials: list[dict[str, Any]] = []
     missing: list[dict[str, Any]] = []
-    wanted: list[tuple[str, str]] = []      # (type, uri)
-    # 案例里的相对链接常常丢前缀（`TeamRD-`），先用真实经验清单建索引
-    experience_index = _experience_index(client, user) if case_uris else {}
-    for uri in case_uris:
-        try:
-            body = _strip_fields(client.read_uri(key, uri, raw=True))
-        except OVError:
-            missing.append({"uri": uri, "reason": "案例已不存在"})
-            continue
-        materials.append({"type": "case", "uri": uri,
-                          "name": uri.split("/")[-1][:-3], "body": _clip(body)})
-        for exp in _linked_experiences(uri, body):
-            exp = _resolve_experience(exp, experience_index)
-            if (exp, "experience") not in [(u, t) for t, u in wanted]:
-                wanted.append(("experience", exp))
+    try:
+        body = _strip_fields(client.read_uri(key, case_uri, raw=True))
+    except OVError:
+        return [], [{"uri": case_uri, "reason": "案例已不存在"}]
+    materials.append({"type": "case", "uri": case_uri,
+                      "name": case_uri.split("/")[-1][:-3], "body": _clip(body)})
 
-    def fetch(pair: tuple[str, str]) -> tuple[str, dict[str, Any] | None]:
-        kind, uri = pair
+    # 案例里的相对链接常常丢前缀（`TeamRD-`），先用真实经验清单建索引
+    experience_index = _experience_index(client, user)
+    wanted: list[str] = []
+    for exp in _linked_experiences(case_uri, body):
+        exp = _resolve_experience(exp, experience_index)
+        if exp not in wanted:
+            wanted.append(exp)
+
+    def fetch(uri: str) -> tuple[str, dict[str, Any] | None]:
         try:
-            body = _strip_fields(client.read_uri(key, uri, raw=True))
+            exp_body = _strip_fields(client.read_uri(key, uri, raw=True))
         except OVError:
             return uri, None
-        return uri, {"type": kind, "uri": uri,
-                     "name": uri.split("/")[-1][:-3], "body": _clip(body)}
+        return uri, {"type": "experience", "uri": uri,
+                     "name": uri.split("/")[-1][:-3], "body": _clip(exp_body)}
 
     with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
         for uri, got in pool.map(fetch, wanted):
@@ -344,48 +338,43 @@ def _render_material(materials: list[dict[str, Any]]) -> str:
     return "".join(parts)
 
 
-def _preselect(client: OVClient, user: str, case_uris: list[str],
-               topic: str, settings: dict[str, Any]) -> tuple[list[str], bool]:
-    """案例太多时先按主题挑出相关的，避免材料超限。"""
+def case_detail(client: OVClient, user: str, case_uri: str) -> dict[str, Any]:
+    """单个案例的详情（抽屉里展示）：正文 + 关联经验名。"""
+    if not case_uri:
+        raise OVError(400, "请选择一个案例")
     key = client.user_key(user)
-    names = [u.split("/")[-1][:-3] for u in case_uris]
-    listing = "\n".join(f"- {n}" for n in names)
-    prompt = (f"从下面的案例名里挑出与「{topic}」相关的。\n"
-              f"只输出被选中案例的名字，一行一个，不要解释。\n"
-              f"如果没有相关的，输出 NONE。\n\n{listing}")
-    try:
-        picked = _chat([{"role": "user", "content": prompt}], settings, timeout=120)
-    except OVError:
-        return case_uris, False
-    if "NONE" in picked.upper() and len(picked) < 20:
-        return case_uris, False
-    keep = {line.strip().lstrip("-*• ").strip() for line in picked.splitlines()}
-    chosen = [u for u in case_uris if u.split("/")[-1][:-3] in keep]
-    return (chosen or case_uris), True
+    body = _strip_fields(client.read_uri(key, case_uri, raw=True))
+    sig = _section(body, "Task Signature").splitlines()
+    index = _experience_index(client, user)
+    linked = []
+    for exp in _linked_experiences(case_uri, body):
+        resolved = _resolve_experience(exp, index)
+        linked.append(resolved.rsplit("/", 1)[-1][:-3])
+    return {
+        "uri": case_uri,
+        "name": case_uri.rsplit("/", 1)[-1][:-3],
+        "signature": (sig[0].strip() if sig else "")[:200],
+        "content": body,
+        "chars": len(body),
+        "linked": linked,
+    }
 
 
-def compose(client: OVClient, user: str, *, case_uris: list[str],
-            topic: str = "", instruction: str = "") -> dict[str, Any]:
-    """生成案例包内容（不落盘）。"""
-    if not case_uris:
-        raise OVError(400, "请至少选择一个案例")
+def compose(client: OVClient, user: str, *, case_uri: str,
+            instruction: str = "") -> dict[str, Any]:
+    """生成案例包内容（单个案例，不落盘）。"""
+    if not case_uri:
+        raise OVError(400, "请选择一个案例")
     settings = vlm_settings()
-    selected = list(case_uris)
-    preselected = False
-    if len(selected) > PRESELECT_THRESHOLD and topic.strip():
-        selected, preselected = _preselect(client, user, selected, topic, settings)
-
-    materials, missing = _collect(client, user, selected)
+    materials, missing = _collect_case(client, user, case_uri)
     if not materials:
-        raise OVError(400, "所选案例都读不到内容")
+        raise OVError(400, "案例读不到内容")
     material = _render_material(materials)
     truncated = len(material) > MATERIAL_CHAR_CAP
     if truncated:
         material = material[:MATERIAL_CHAR_CAP]
 
     user_msg = material
-    if topic.strip():
-        user_msg = f"本次主题：{topic.strip()}\n\n{material}"
     if instruction.strip():
         user_msg = f"{user_msg}\n\n---\n\n额外要求：{instruction.strip()}"
 
@@ -405,7 +394,7 @@ def compose(client: OVClient, user: str, *, case_uris: list[str],
                 "experiences": [m["name"] for m in materials if m["type"] == "experience"],
             },
             "missing": missing, "truncated": truncated,
-            "preselected": preselected, "selected": len(selected)}
+            "case_uri": case_uri, "case": materials[0]["name"]}
 
 
 def _make_title(body: str, settings: dict[str, Any]) -> str:

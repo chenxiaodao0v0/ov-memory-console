@@ -532,3 +532,45 @@
     background: transparent;
 }
 .cmp-drawer .compose-preview-body { max-height: none; }
+
+/* ---------- 单选案例行 ---------- */
+.compose-item input[type="radio"] {
+    margin-top: 3px;
+    flex-shrink: 0;
+    width: 15px;
+    height: 15px;
+    accent-color: var(--text-1);
+    cursor: pointer;
+}
+.compose-item-arrow { font-size: 15px; line-height: 1; color: var(--text-3); }
+.compose-item:hover .compose-item-arrow { color: var(--text-1); }
+.compose-picked-case {
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    background: var(--bg-subtle);
+    font-size: var(--fs-sm);
+    color: var(--text-1);
+    line-height: 1.5;
+    word-break: break-word;
+}
+
+/* ---------- 抽屉底部按钮条 ---------- */
+.cmp-drawer-foot {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 20px;
+    border-top: 1px solid var(--border);
+    flex-shrink: 0;
+    background: var(--bg-panel);
+}
+.cmp-signature {
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    background: var(--bg-page);
+    border: 1px solid var(--border);
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    line-height: 1.6;
+}
+.cmp-chips { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -150,11 +150,15 @@ GET /api/compose/cases?user=alice&size=200&page=1&q=<关键词>
 
 ### ② 预览生成
 
+> **0.46.0 变更**：一次只分享**一个**案例。原来支持多选后综合成一份，
+> 实测把不同案例揉在一起会稀释细节，改为「一个案例 = 一份文档」。
+> 旧参数 `case_uris`（单个元素）仍兼容，多于一个直接 400。
+
 ```
 POST /api/compose/preview
 {
   "user": "alice",
-  "case_uris": ["viking://user/alice/memories/cases/xxx.md"],
+  "case_uri": "viking://user/alice/memories/cases/xxx.md",
   "instruction": "可选，额外要求"
 }
 ```
@@ -177,6 +181,15 @@ POST /api/compose/preview
 ```
 
 **`missing` 必须显式返回**：关联经验可能已被删除（我们遇到过死链），要告诉用户而不是静默跳过。
+
+### ②' 案例详情（点列表里的案例展开）
+
+```
+GET /api/compose/case?user=alice&uri=viking://user/alice/memories/cases/xxx.md
+```
+
+返回 `name / signature / content / chars / linked[]`。前端用它做右侧抽屉，
+抽屉里可直接「用这个案例生成」。
 
 ### ③ 发布到选定的目标空间（可多选）
 

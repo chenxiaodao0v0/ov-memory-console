@@ -178,3 +178,90 @@ function bindComposeDrawerActions(detail) {
     });
 }
 
+/* ---------- 抽屉：单个案例的详情 ---------- */
+
+function composeCaseEsc(event) {
+    if (event.key === "Escape" && el("composeCaseDrawer")) closeComposeCase();
+}
+
+function closeComposeCase() {
+    const node = el("composeCaseDrawer");
+    if (node) node.remove();
+    document.body.style.overflow = "";
+    document.removeEventListener("keydown", composeCaseEsc);
+}
+
+/** 点案例 → 右侧抽屉看详情；可直接用这个案例生成 */
+async function openComposeCase(uri) {
+    if (!uri) return;
+    closeComposeCase();
+    const node = document.createElement("div");
+    node.className = "cmp-drawer";
+    node.id = "composeCaseDrawer";
+    node.innerHTML = `
+        <div class="cmp-drawer-mask" id="cmpCaseMask"></div>
+        <aside class="cmp-drawer-panel is-preview" role="dialog" aria-modal="true" aria-label="案例详情">
+            <div class="cmp-drawer-head">
+                <div class="cmp-drawer-heading">
+                    <div class="cmp-drawer-kicker">案例详情</div>
+                    <div class="cmp-drawer-title">${esc(uri.split("/").pop().replace(/\.md$/, ""))}</div>
+                </div>
+                <span class="grow"></span>
+                <button class="btn btn-sm" id="cmpCaseClose">关闭</button>
+            </div>
+            <div class="cmp-drawer-body" id="cmpCaseBody">
+                <div class="empty">正在读取案例…</div>
+            </div>
+            <div class="cmp-drawer-foot">
+                <span class="hint" id="cmpCaseHint"></span>
+                <span class="grow"></span>
+                <button class="btn btn-sm" id="cmpCaseCancel">取消</button>
+                <button class="btn btn-primary" id="cmpCaseUse">用这个案例生成</button>
+            </div>
+        </aside>`;
+    document.body.appendChild(node);
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", composeCaseEsc);
+    el("cmpCaseClose").onclick = closeComposeCase;
+    el("cmpCaseCancel").onclick = closeComposeCase;
+    el("cmpCaseMask").onclick = closeComposeCase;
+
+    try {
+        const detail = await api(`/api/compose/case?user=${encodeURIComponent(composeUser())}`
+            + `&uri=${encodeURIComponent(uri)}`);
+        const body = el("cmpCaseBody");
+        if (!body) return;
+        const linked = detail.linked || [];
+        body.innerHTML = `
+            ${detail.signature ? `<div class="cmp-section">
+                <div class="cmp-section-title">Task Signature</div>
+                <div class="cmp-signature">${esc(detail.signature)}</div>
+            </div>` : ""}
+            <div class="cmp-section">
+                <div class="cmp-section-title">关联经验
+                    <span class="hint">${linked.length ? `${linked.length} 条，生成时会一起读入` : "无"}</span>
+                </div>
+                ${linked.length
+                    ? `<div class="cmp-chips">${linked.map((name) =>
+                        `<span class="compose-chip">${esc(name)}</span>`).join("")}</div>`
+                    : '<div class="hint">这个案例没有关联经验。</div>'}
+            </div>
+            <div class="cmp-section">
+                <div class="cmp-section-title">正文 <span class="hint">${detail.chars} 字符</span></div>
+                <div class="md-body cmp-content">${renderMarkdown(detail.content || "")}</div>
+            </div>`;
+        const hint = el("cmpCaseHint");
+        if (hint) {
+            hint.textContent = composeState.picked === uri ? "当前已选中这个案例" : "";
+        }
+        const use = el("cmpCaseUse");
+        if (use) use.onclick = () => {
+            composeState.picked = uri;
+            paintComposePicked();
+            closeComposeCase();
+        };
+    } catch (error) {
+        const body = el("cmpCaseBody");
+        if (body) body.innerHTML = `<div class="notice err">读取失败：${esc(error.message)}</div>`;
+    }
+}

@@ -11,7 +11,7 @@ const composeState = {
     pages: 1,
     size: 20,
     query: "",
-    selected: new Set(),      // 选中的案例 URI
+    picked: "",               // 选中的案例 URI（单选：一次只分享一个案例）
     preview: null,            // 生成结果
     busy: false,
     bundles: [],              // 已发布的案例包
@@ -78,11 +78,7 @@ async function renderCompose() {
 PAGES.compose = renderCompose;
 
 function composeBodyHtml() {
-    const chosen = composeState.selected.size;
-    const picked = composeState.cases.filter((c) => composeState.selected.has(c.uri));
-    const linked = picked.reduce((sum, c) => sum + c.linked_count, 0);
-    const pageAllPicked = composeState.cases.length
-        && composeState.cases.every((c) => composeState.selected.has(c.uri));
+    const hasPicked = Boolean(composeState.picked);
     const sizeOptions = COMPOSE_PAGE_SIZES
         .map((size) => `<option value="${size}"${composeState.size === size ? " selected" : ""}>${size}</option>`)
         .join("");
@@ -100,10 +96,7 @@ function composeBodyHtml() {
                         <select id="composeSize" class="input">${sizeOptions}</select> 条
                     </label>
                     <span class="grow"></span>
-                    <button class="btn btn-sm" id="composePickPage" ${composeState.cases.length ? "" : "disabled"}>
-                        ${pageAllPicked ? "取消本页" : "全选本页"}
-                    </button>
-                    <button class="btn btn-sm" id="composeClear" ${chosen ? "" : "disabled"}>清空选择</button>
+                    <span class="hint">点案例可展开详情</span>
                 </div>
                 <div class="compose-list">
                     ${composeState.cases.length ? composeState.cases.map(caseRow).join("")
@@ -114,8 +107,8 @@ function composeBodyHtml() {
             </section>
 
             <aside class="compose-side">
-                <div class="compose-side-block" id="composeSelectedBlock">
-                    ${composeSelectedHtml()}
+                <div class="compose-side-block" id="composePickedBlock">
+                    ${composePickedHtml()}
                 </div>
                 <div class="compose-side-block">
                     <label class="compose-label" for="composeInstruction">额外要求（可选）</label>
@@ -123,7 +116,7 @@ function composeBodyHtml() {
                               placeholder="例如：重点写 ACL 权限模型的选择依据">${esc(composeState.instruction)}</textarea>
                 </div>
                 <button class="btn btn-primary compose-go" id="composeGo"
-                        ${chosen && !composeState.busy ? "" : "disabled"}>
+                        ${hasPicked && !composeState.busy ? "" : "disabled"}>
                     ${composeState.busy ? "生成中…" : "生成预览"}
                 </button>
                 <div id="composeTaskSlot">${composeState.task ? composeTaskHtml() : ""}</div>
@@ -147,13 +140,15 @@ function composeActionsHtml() {
 }
 
 function caseRow(item) {
-    const picked = composeState.selected.has(item.uri);
+    const picked = composeState.picked === item.uri;
     const badge = item.linked_count
         ? `<span class="compose-linked">关联 ${item.linked_count}</span>`
         : `<span class="compose-linked is-none">无关联</span>`;
     return `
-        <label class="compose-item${picked ? " is-picked" : ""}">
-            <input type="checkbox" data-uri="${esc(item.uri)}" ${picked ? "checked" : ""}>
+        <div class="compose-item${picked ? " is-picked" : ""}" data-case-uri="${esc(item.uri)}"
+             title="点击查看案例详情">
+            <input type="radio" name="composeCase" data-uri="${esc(item.uri)}"
+                   ${picked ? "checked" : ""} aria-label="选择这个案例">
             <span class="compose-item-main">
                 <span class="compose-item-name">${esc(item.name)}</span>
                 <span class="compose-item-sig">${esc(item.signature || "（无 Task Signature）")}</span>
@@ -161,50 +156,48 @@ function caseRow(item) {
             <span class="compose-item-side">
                 ${badge}
                 ${item.mtime ? `<span class="compose-item-date">${esc(fmtTime(item.mtime))}</span>` : ""}
+                <span class="compose-item-arrow" aria-hidden="true">›</span>
             </span>
-        </label>
+        </div>
     `;
 }
 
-/** 右栏「已选 N 个案例」块：勾选变化时只重绘这一块，不动 textarea */
-function composeSelectedHtml() {
-    const chosen = composeState.selected.size;
-    const picked = composeState.cases.filter((c) => composeState.selected.has(c.uri));
-    const linked = picked.reduce((sum, c) => sum + c.linked_count, 0);
+/** 右栏「当前案例」块：换选时只重绘这一块，不动 textarea */
+function pickedCase() {
+    return composeState.cases.find((c) => c.uri === composeState.picked) || null;
+}
+
+function composePickedHtml() {
+    const item = pickedCase();
+    if (!item) {
+        return `
+            <div class="compose-side-title">当前案例<span class="hint">未选择</span></div>
+            <div class="hint">在左边点一个案例（点标题看详情）。一次分享一个案例，
+                带「关联 N」的会连同关联经验一起整理。</div>`;
+    }
     return `
-        <div class="compose-side-title">
-            已选 ${chosen} 个案例
-            ${chosen ? '<button class="compose-link" id="composeClear2">清空</button>' : ""}
+        <div class="compose-side-title">当前案例
+            <button class="compose-link" id="composeCaseOpen">看详情</button>
         </div>
-        ${chosen ? `
-            <ul class="compose-picked">${picked.slice(0, 4).map((c) =>
-                `<li title="${esc(c.uri)}">${esc(c.name)}</li>`).join("")}</ul>
-            ${picked.length > 4 ? `<div class="hint">另有 ${picked.length - 4} 个已选</div>` : ""}
-            <div class="hint">约 ${linked} 条关联经验会一起读入</div>`
-        : '<div class="hint">在左边勾选案例。带「关联 N」的能生成更完整的内容</div>'}`;
+        <div class="compose-picked-case" title="${esc(item.uri)}">${esc(item.name)}</div>
+        <div class="hint">${item.linked_count
+            ? `${item.linked_count} 条关联经验会一起读入`
+            : "这个案例没有关联经验，只整理案例本身"}</div>`;
 }
 
-function paintComposeSelected() {
-    const block = el("composeSelectedBlock");
-    if (block) block.innerHTML = composeSelectedHtml();
-    const clear2 = el("composeClear2");
-    if (clear2) clear2.onclick = clearComposeSelection;
+function paintComposePicked() {
+    const block = el("composePickedBlock");
+    if (block) block.innerHTML = composePickedHtml();
+    const open = el("composeCaseOpen");
+    if (open) open.onclick = () => openComposeCase(composeState.picked);
     const go = el("composeGo");
-    if (go) go.disabled = !composeState.selected.size || composeState.busy;
-    const clear = el("composeClear");
-    if (clear) clear.disabled = !composeState.selected.size;
-}
-
-function clearComposeSelection() {
-    composeState.selected.clear();
-    document.querySelectorAll(".compose-item.is-picked").forEach((node) => {
-        node.classList.remove("is-picked");
-        const box = node.querySelector("input[data-uri]");
-        if (box) box.checked = false;
+    if (go) go.disabled = !composeState.picked || composeState.busy;
+    document.querySelectorAll(".compose-item").forEach((node) => {
+        node.classList.toggle("is-picked", node.dataset.caseUri === composeState.picked);
     });
-    paintComposeSelected();
-    const all = el("composePickPage");
-    if (all) all.textContent = "全选本页";
+    document.querySelectorAll(".compose-item input[type=radio]").forEach((box) => {
+        box.checked = box.dataset.uri === composeState.picked;
+    });
 }
 
 function composePagerHtml() {
@@ -352,13 +345,18 @@ function bindCompose() {
         };
     });
 
-    document.querySelectorAll(".compose-item input[data-uri]").forEach((box) => {
-        box.onchange = () => {
-            if (box.checked) composeState.selected.add(box.dataset.uri);
-            else composeState.selected.delete(box.dataset.uri);
-            // 只重绘右栏「已选」块，列表与输入框都不动
-            box.closest(".compose-item").classList.toggle("is-picked", box.checked);
-            paintComposeSelected();
+    // 单选：点圆点选中；点整行（标题/摘要）打开案例详情抽屉
+    document.querySelectorAll(".compose-item").forEach((row) => {
+        row.querySelector("input[type=radio]").onclick = (event) => {
+            event.stopPropagation();
+        };
+        row.querySelector("input[type=radio]").onchange = () => {
+            composeState.picked = row.dataset.caseUri;
+            paintComposePicked();
+        };
+        row.onclick = (event) => {
+            if (event.target.closest("input")) return;
+            openComposeCase(row.dataset.caseUri);
         };
     });
 
@@ -369,26 +367,8 @@ function bindCompose() {
         PAGES.compose();
     };
 
-    const pickPage = el("composePickPage");
-    if (pickPage) pickPage.onclick = () => {
-        const pageUris = composeState.cases.map((c) => c.uri);
-        const allPicked = pageUris.every((uri) => composeState.selected.has(uri));
-        pageUris.forEach((uri) => {
-            if (allPicked) composeState.selected.delete(uri);
-            else composeState.selected.add(uri);
-        });
-        document.querySelectorAll(".compose-item input[data-uri]").forEach((box) => {
-            box.checked = composeState.selected.has(box.dataset.uri);
-            box.closest(".compose-item").classList.toggle("is-picked", box.checked);
-        });
-        pickPage.textContent = allPicked ? "全选本页" : "取消本页";
-        paintComposeSelected();
-    };
-
-    const clear = el("composeClear");
-    if (clear) clear.onclick = clearComposeSelection;
-    const clear2 = el("composeClear2");
-    if (clear2) clear2.onclick = clearComposeSelection;
+    const openCase = el("composeCaseOpen");
+    if (openCase) openCase.onclick = () => openComposeCase(composeState.picked);
 
     const instruction = el("composeInstruction");
     if (instruction) instruction.oninput = () => {
@@ -461,7 +441,7 @@ function onComposeJobDone(job) {
         paintComposeTask();
         const go = el("composeGo");
         if (go) {
-            go.disabled = !composeState.selected.size;
+            go.disabled = !composeState.picked;
             go.textContent = "生成预览";
         }
     }
@@ -483,8 +463,11 @@ function paintComposeTask() {
 }
 
 async function startCompose() {
-    const chosen = Array.from(composeState.selected);
-    if (!chosen.length) return;
+    const caseUri = composeState.picked;
+    if (!caseUri) {
+        setStatus("请先选一个案例", "warn");
+        return;
+    }
     composeState.busy = true;
     composeState.task = null;
     closeComposePreviewDrawer();
@@ -493,7 +476,7 @@ async function startCompose() {
     try {
         const job = await postJson("/api/compose/start", {
             user: composeUser(),
-            case_uris: chosen,
+            case_uri: caseUri,
             instruction: (el("composeInstruction") || {}).value || "",
         });
         // 记到本地：刷新后靠它把进度条和结果接回来
@@ -541,7 +524,7 @@ async function publishCompose() {
             setStatus(`已发布到 ${ok} 处`, "ok");
         }
         composeState.preview = null;
-        composeState.selected.clear();
+        composeState.picked = "";
         closeComposePreviewDrawer();
         await PAGES.compose();
     } catch (error) {
