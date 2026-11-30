@@ -148,7 +148,7 @@ def _chat(messages: list[dict[str, str]], settings: dict[str, Any],
     key = str(settings.get("api_key") or "")
     model = str(settings.get("model") or "")
     if not (base and key and model):
-        raise OVError(500, "缺少模型配置（api_base / api_key / model），无法生成案例包")
+        raise OVError(500, "缺少模型配置（api_base / api_key / model），无法提炼案例文档")
     body = json.dumps({"model": model, "messages": messages,
                        "temperature": 0.2, "stream": False}).encode()
     req = urllib.request.Request(
@@ -362,7 +362,7 @@ def case_detail(client: OVClient, user: str, case_uri: str) -> dict[str, Any]:
 
 def compose(client: OVClient, user: str, *, case_uri: str,
             instruction: str = "") -> dict[str, Any]:
-    """生成案例包内容（单个案例，不落盘）。"""
+    """提炼案例文档（单个案例，不落盘）。"""
     if not case_uri:
         raise OVError(400, "请选择一个案例")
     settings = vlm_settings()

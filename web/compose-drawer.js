@@ -2,7 +2,7 @@
  *
  * 两种抽屉：
  *   · 生成结果预览（标题/正文/发布目标/发布动作）
- *   · 已发布案例包详情（发布位置 / 逐条撤回 / 正文）
+ *   · 已发布文档详情（发布位置 / 逐条撤回 / 正文）
  * 从 compose.js 拆出来：那边已经到 700 行硬约束边缘了。
  */
 
@@ -27,7 +27,7 @@ function composePreviewEsc(event) {
 function openComposePreviewDrawer() {
     const preview = composeState.preview;
     if (!preview) {
-        setStatus("还没有生成结果", "warn");
+        setStatus("还没有可查看的提炼结果", "warn");
         return;
     }
     closeComposePreviewDrawer();
@@ -41,10 +41,10 @@ function openComposePreviewDrawer() {
         <aside class="cmp-drawer-panel is-preview" role="dialog" aria-modal="true" aria-label="案例包预览">
             <div class="cmp-drawer-head">
                 <div class="cmp-drawer-heading">
-                    <div class="cmp-drawer-kicker">案例包预览</div>
+                    <div class="cmp-drawer-kicker">提炼结果 · 未分享</div>
                     <div class="cmp-drawer-title">${esc(preview.title || "（未命名）")}</div>
                     <div class="cmp-drawer-sub">${preview.chars} 字符 · 案例 ${cases.length}
-                        · 经验 ${experiences.length} · 结果保留 10 分钟</div>
+                        · 经验 ${experiences.length} · 草稿保留 10 分钟</div>
                 </div>
                 <span class="grow"></span>
                 <button class="btn btn-sm" id="cmpPreviewClose">关闭</button>
@@ -75,7 +75,7 @@ function bindPreviewActions() {
     if (publish) publish.onclick = publishCompose;
 }
 
-/* ---------- 抽屉：已发布案例包的详情 ---------- */
+/* ---------- 抽屉：已发布文档的详情 ---------- */
 
 function composeDrawerEsc(event) {
     if (event.key === "Escape" && el("composeDrawer")) closeComposeDrawer();
@@ -95,10 +95,10 @@ async function openComposeBundle(bundle) {
     node.id = "composeDrawer";
     node.innerHTML = `
         <div class="cmp-drawer-mask" id="cmpDrawerMask"></div>
-        <aside class="cmp-drawer-panel" role="dialog" aria-modal="true" aria-label="案例包详情">
+        <aside class="cmp-drawer-panel" role="dialog" aria-modal="true" aria-label="文档详情">
             <div class="cmp-drawer-head">
                 <div class="cmp-drawer-heading">
-                    <div class="cmp-drawer-kicker">已发布案例包</div>
+                    <div class="cmp-drawer-kicker">已分享的文档</div>
                     <div class="cmp-drawer-title">${esc(bundle.title || "（未命名）")}</div>
                     <div class="cmp-drawer-sub">${esc(fmtTime(bundle.created_at))}</div>
                 </div>
@@ -171,7 +171,7 @@ function bindComposeDrawerActions(detail) {
     document.querySelectorAll("#composeDrawer [data-revoke-bundle]").forEach((btn) => {
         btn.onclick = async () => {
             const count = (detail.targets || []).filter((t) => t.status !== "revoked").length;
-            if (!confirm(`确认撤回这个案例包在 ${count} 处的共享？`)) return;
+            if (!confirm(`确认撤回这份文档在 ${count} 处的分享？`)) return;
             await revokeCompose({ bundle_id: btn.dataset.revokeBundle });
             closeComposeDrawer();
         };

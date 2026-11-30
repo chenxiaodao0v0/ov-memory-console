@@ -2,7 +2,7 @@
  *
  * 覆盖的任务来源：
  *   · 批量共享 / 撤销 / 发布（走 /api/jobs，逐条推进）
- *   · 案例包生成（kind=compose，单任务）
+ *   · 「提炼并分享」（kind=compose，单任务）
  *   · 里程碑提炼（kind=milestone，单任务 + 阶段进度）
  * 提炼（distill）走 OV 自己的任务接口，暂不并入这个球。
  *
@@ -26,7 +26,7 @@ const JOB_KIND_LABEL = {
     share: "共享",
     revoke: "撤销共享",
     publish: "发布",
-    compose: "案例包生成",
+    compose: "提炼并分享",
     milestone: "里程碑提炼",
 };
 
@@ -186,7 +186,7 @@ function renderJobBoard() {
             </div>
             <div class="job-ball-list">${jobs.length
                 ? jobs.map(jobCardHtml).join("")
-                : '<div class="job-ball-empty">暂无任务。批量共享、案例包生成、里程碑提炼的进度会显示在这里。</div>'}</div>
+                : '<div class="job-ball-empty">暂无任务。批量共享、提炼并分享、里程碑提炼的进度会显示在这里。</div>'}</div>
         </div>
         <button class="job-ball ${stateClass}" id="jobBallBtn" title="任务进度">
             <span class="job-ball-ring" style="--pct:${percent}"></span>

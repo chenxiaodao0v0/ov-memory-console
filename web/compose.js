@@ -14,7 +14,7 @@ const composeState = {
     picked: "",               // 选中的案例 URI（单选：一次只分享一个案例）
     preview: null,            // 生成结果
     busy: false,
-    bundles: [],              // 已发布的案例包
+    bundles: [],              // 已发布的文档
     instruction: "",          // 额外要求（重绘时保留，避免输入丢失）
 };
 
@@ -154,20 +154,20 @@ function composeBodyHtml() {
                 </div>
                 <button class="btn btn-primary compose-go" id="composeGo"
                         ${hasPicked && !composeState.busy ? "" : "disabled"}>
-                    ${composeState.busy ? "生成中…" : "生成预览"}
+                    ${composeState.busy ? "提炼中…" : "提炼并分享"}
                 </button>
                 ${composeState.preview ? `<button class="btn compose-go" id="composePreviewOpen">
-                    查看生成结果 <span class="hint">10 分钟内有效</span>
+                    查看提炼结果 <span class="hint">10 分钟内有效</span>
                 </button>` : ""}
                 <div id="composeTaskSlot">${composeState.task ? composeTaskHtml() : ""}</div>
                 <div class="compose-side-block">
-                    <div class="compose-side-title">已发布
+                    <div class="compose-side-title">已分享
                         <span class="hint">${composeState.bundles.length
-                            ? `${composeState.bundles.length} 个包 · 点击看详情` : "还没有发布"}</span>
+                            ? `${composeState.bundles.length} 份 · 点击看详情` : "还没有分享"}</span>
                     </div>
                     ${composeState.bundles.length
                         ? `<div class="compose-bundle-scroll">${composeState.bundles.map(composeBundleHtml).join("")}</div>`
-                        : '<div class="hint">生成预览后选发布空间，发布过的包会出现在这里。</div>'}
+                        : '<div class="hint">提炼出文档后选发布空间，分享过的文档会出现在这里。</div>'}
                 </div>
             </aside>
         </div>
@@ -266,7 +266,7 @@ function composeTaskHtml() {
         return `
             <section class="compose-task is-running">
                 <span class="compose-task-dot" aria-hidden="true"></span>
-                <span class="compose-task-text">正在生成案例包（${esc(task.label || "")}）</span>
+                <span class="compose-task-text">正在提炼案例文档（${esc(task.label || "")}）</span>
                 <span class="compose-task-time">${secs}s</span>
                 <span class="hint">可以离开本页，任务在后台继续</span>
             </section>
@@ -326,7 +326,7 @@ function composePreviewHtml() {
                 `).join("")}
             </div>
             <div class="compose-preview-actions">
-                <button class="btn btn-sm" id="composeRegen">重新生成</button>
+                <button class="btn btn-sm" id="composeRegen">重新提炼</button>
                 <button class="btn btn-primary" id="composePublish">发布到选中空间</button>
                 <button class="btn btn-sm" id="composeDiscard">放弃</button>
             </div>
@@ -466,7 +466,7 @@ function startComposeTicker() {
         const node = document.querySelector("#composeTaskSlot .compose-task-time");
         const go = el("composeGo");
         if (node) node.textContent = `${secs}s`;
-        if (go && isOnComposePage()) go.textContent = `生成中 ${secs}s…`;
+        if (go && isOnComposePage()) go.textContent = `提炼中 ${secs}s…`;
     }, 1000);
 }
 
@@ -488,16 +488,16 @@ function onComposeJobDone(job) {
         composeState.preview = box.result;
         saveComposePreview(box.result);
         const cost = Math.round((job.finished_ts || 0) - (job.started_ts || 0));
-        setStatus(`生成完成（${cost}s）：点右下角悬浮球 →「查看」看结果`, "ok");
+        setStatus(`提炼完成（${cost}s）：点右下角悬浮球 →「查看」看结果`, "ok");
     } else {
-        setStatus(`生成失败：${box.error || "未知原因"}`, "err");
+        setStatus(`提炼失败：${box.error || "未知原因"}`, "err");
     }
     if (isOnComposePage()) {
         paintComposeTask();
         const go = el("composeGo");
         if (go) {
             go.disabled = !composeState.picked;
-            go.textContent = "生成预览";
+            go.textContent = "提炼并分享";
         }
     }
 }
@@ -545,13 +545,13 @@ async function startCompose() {
         startComposeTicker();
         if (isOnComposePage()) {
             paintComposeTask();
-            if (go) { go.disabled = true; go.textContent = "生成中…"; }
+            if (go) { go.disabled = true; go.textContent = "提炼中…"; }
         }
-        setStatus("已提交生成任务，进度见右下角悬浮球");
+        setStatus("已提交提炼任务，进度见右下角悬浮球");
     } catch (error) {
         composeState.busy = false;
         setStatus(`提交失败：${error.message}`, "err");
-        if (go) { go.disabled = false; go.textContent = "生成预览"; }
+        if (go) { go.disabled = false; go.textContent = "提炼并分享"; }
     }
 }
 
@@ -591,7 +591,7 @@ async function publishCompose() {
 async function revokeCompose(payload) {
     const isBundle = Boolean(payload.bundle_id);
     if (!confirm(isBundle
-        ? "撤回这个案例包的全部共享？内容会从所有目标空间删除。"
+        ? "撤回这份文档的全部分享？内容会从所有目标空间删除。"
         : "撤回这一处共享？内容会从该空间删除。")) return;
     try {
         const result = await postJson("/api/compose/revoke", {

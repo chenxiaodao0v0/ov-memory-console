@@ -21,7 +21,7 @@ from src.domain.share import STATUS_ACTIVE, STATUS_REVOKED, utc_now
 HTTP_BAD_REQUEST = 400
 HTTP_FORBIDDEN = 403
 HTTP_NOT_FOUND = 404
-# 案例包的落点：团队/全员区都放在 _distilled 下，和提炼产物同一个位置
+# 案例文档的落点：团队/全员区都放在 _distilled 下，和提炼产物同一个位置
 DISTILLED_DIR = "_distilled"
 # 账本里用这个前缀标记「来自案例分享」，便于与提炼产出区分
 BUNDLE_PREFIX = "compose:"
@@ -81,7 +81,7 @@ def route_compose_start(client: OVClient,
             jobs.set_result(job_id, {"error": str(exc)[:300]})
             report(item, False, str(exc)[:200])
 
-    job = jobs.start("compose", label, ["生成案例包"], worker,
+    job = jobs.start("compose", label, ["提炼并分享"], worker,
                      actor=user, job_id=job_id)
     audit(client.config.audit_log, {"action": "compose_start", "user": user,
                                     "cases": 1, "case": label, "job_id": job["id"]})
@@ -114,7 +114,7 @@ def route_compose_case(client: OVClient,
 
 def route_compose_preview(client: OVClient,
                           body: dict[str, Any] | None) -> dict[str, Any]:
-    """生成案例包内容，只返回不落盘。"""
+    """提炼案例文档内容，只返回不落盘。"""
     payload = body or {}
     user = _need(str(payload.get("user") or ""), "user")
     case_uri = _picked_case(payload, user)
@@ -183,7 +183,7 @@ def route_compose_publish(client: OVClient,
 
 def route_compose_published(client: OVClient,
                             query: dict[str, list[str]]) -> dict[str, Any]:
-    """列出自己发布过的案例包（按 bundle 聚合，便于整包撤回）。"""
+    """列出自己发布过的文档（按 bundle 聚合，便于整份撤回）。"""
     user = _need((query.get("user") or [""])[0], "user")
     records = client.share_service.store.list([STATUS_ACTIVE, STATUS_REVOKED],
                                               owner=user)
@@ -210,7 +210,7 @@ def route_compose_published(client: OVClient,
 
 def route_compose_bundle(client: OVClient,
                          query: dict[str, list[str]]) -> dict[str, Any]:
-    """单个案例包的详情：标题、发布时间、发布目标、**正文**（抽屉里展示）。
+    """单个案例文档的详情：标题、发布时间、发布目标、**正文**（抽屉里展示）。
 
     正文从发布落点读：落点在共享区，管理员 key 才读得到（用户 key 只能读自己空间）。
     """
@@ -220,7 +220,7 @@ def route_compose_bundle(client: OVClient,
                    [STATUS_ACTIVE, STATUS_REVOKED], owner=user)
                if (getattr(rec, "sync_policy", "") or "") == bundle_id]
     if not records:
-        raise OVError(HTTP_NOT_FOUND, f"案例包不存在：{bundle_id}")
+        raise OVError(HTTP_NOT_FOUND, f"案例文档不存在：{bundle_id}")
 
     records.sort(key=lambda rec: rec.shared_at, reverse=True)
     head = records[0]
@@ -309,7 +309,7 @@ def _record(client: OVClient, user: str, uri: str, team_id: str | None,
     store.upsert(ShareRecord(
         share_id=share_id, owner_user_id=user, category="cases",
         src_uri=uri, src_hash=digest, src_version=1, share_uri=uri,
-        # sync_policy 复用为案例包标识：撤回时按它整包定位
+        # sync_policy 复用为文档标识：撤回时按它整份定位
         sync_policy=bundle_id, status=STATUS_ACTIVE,
         shared_at=now, synced_at=now, revoked_at=None,
         last_checked_at=now, team_id=team_id,
