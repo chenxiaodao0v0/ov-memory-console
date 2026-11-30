@@ -64,12 +64,12 @@ viking://resources/
 │   │   ├── _project.md                ← 项目卡（元数据）
 │   │   ├── memory/                    ← 归集来的记忆副本
 │   │   │   └── alice-拜访小美谈排期.md
-│   │   └── cards/                     ← 提炼产物（时间线/里程碑）
+│   │   └── （里程碑直接写 _project.md，不单开目录）
 │   ├── fuyao-inventory-01/
 │   └── _inbox/                        ← 未归属暂存
 │       ├── 安踏/                       ← 客户明确、项目未定
 │       └── _unknown/                  ← 客户也不明确
-├── products/                          ← 产品通用知识（不属于任何项目）
+├── products/                          ← 产品通用知识（设计已留，**当前未启用**）
 │   └── ai-peilian/memory/
 └── （tenants/ 删除，不再使用）
 ```

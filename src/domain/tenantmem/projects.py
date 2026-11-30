@@ -39,7 +39,6 @@ PROJECT_FILE = "_project.md"
 MILESTONE_HEADING = "## 关键里程碑"
 MILESTONE_PLACEHOLDER = "（由提炼任务填充）"
 MEMORY_SUBDIR = "memory"
-CARDS_SUBDIR = "cards"
 
 # 纯英文 ID：2-40 位小写字母/数字/连字符，**首尾必须是字母或数字**。
 # 首尾允许连字符会建出 `abc-` 这种看着像被截断的目录名，先禁掉。
@@ -336,7 +335,6 @@ def save_project(client: OVClient, key: str, project: Project,
         return outcome
 
     client.mkdir(key, project_uri(project.project_id, MEMORY_SUBDIR))
-    client.mkdir(key, project_uri(project.project_id, CARDS_SUBDIR))
     _write_card_if_changed(client, key, project)
     return outcome
 
