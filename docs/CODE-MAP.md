@@ -82,7 +82,7 @@ ov-memory-console/
 | --- | --- | --- | --- |
 | 共享（人与人） | 共享清单 | `domain/share.py` + `core/aclops.py` | `viking://resources/share/<user>/…` |
 | 团队回流（团队 → 个人） | 定时器 / 面板按钮 | `domain/memcopy.py`（products 成品复制）+ `domain/teamsync.py` | 每个成员自己的空间 `memories/<类别>/<团队代号>-<文件名>.md` |
-| 提炼（会话 → 记忆） | 提炼页 | `domain/distill.py` + `distill_store.py` | 用户空间 `memories/` |
+| 提炼（会话 → 记忆） | ~~提炼页~~（0.41.0 已删；模块保留：启动对账 + 记忆库「提炼产出/改写」徽标） | `domain/distill.py` + `distill_store.py` | 用户空间 `memories/` |
 
 回流那条最绕：**当前实现**（`products` 成品复制，含增量语义、已知边界与 2026-11-25 踩过的坑）见 [`DESIGN-team-backflow.md`](DESIGN-team-backflow.md)；早期方案（`messages` 重放模式）见 [`TEAM-MEMORY-SCHEME.md`](TEAM-MEMORY-SCHEME.md) 第三章，时序图在 [`BACKFLOW-SEQUENCE.svg`](BACKFLOW-SEQUENCE.svg)。
 
