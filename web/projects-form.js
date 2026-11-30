@@ -45,27 +45,28 @@ async function openProjectForm(id, preset) {
                     <div class="pf-grid">
                         <label class="pf-field">项目 ID
                             <input id="pId" value="${esc(source.project_id || "")}"
-                                   placeholder="anta-peilian-01" ${id ? "readonly" : ""}>
+                                   placeholder="例：anta-peilian-01" ${id ? "readonly" : ""}>
                             <span class="pf-tip">小写字母 / 数字 / 连字符，2~40 位</span></label>
                         <label class="pf-field">项目名称
-                            <input id="pName" value="${esc(source.name || "")}" placeholder="安踏 AI 陪练一期上线"></label>
+                            <input id="pName" value="${esc(source.name || "")}"
+                                   placeholder="例：安踏 AI 陪练一期上线"></label>
                         <label class="pf-field">开始时间
                             <input id="pStart" type="date" value="${esc(source.started_at || "")}"></label>
                     </div>
                 </section>
 
                 <section class="pf-sec">
-                    <div class="pf-sec-head"><span class="pf-step">2</span><span>项目范围</span>
+                    <div class="pf-sec-head"><span class="pf-step">2</span><span>项目依据</span>
                         <span class="pf-sec-hint">大模型据此判断记忆归属，最影响结果</span></div>
-                    <label class="pf-field pf-wide">这次交付要达成什么，明确不做什么
+                    <label class="pf-field pf-wide">判断依据：这次交付要达成什么、明确不做什么
                         <textarea id="pGoal" rows="4" placeholder="例：12 月前让课程学习数据在报表里完整可见，修复学时重复计算、派生字段为空的问题；不含待办、会员积分等其他业务线">${esc(source.goal || "")}</textarea>
                     </label>
-                    <div class="pf-tip">先写「要达成什么」，补一句「不做什么」（涉及哪些客户或业务线之外的工作）。判不出的记忆会进收件箱，不会硬塞进别的项目。</div>
+                    <div class="pf-tip">先写「要达成什么」，再补一句「不做什么」（哪些客户或业务线之外）。判不出的记忆会进收件箱，不会硬塞进别的项目。</div>
                 </section>
 
                 <section class="pf-sec">
                     <div class="pf-sec-head"><span class="pf-step">3</span><span>干系人与产品</span>
-                        <span class="pf-sec-hint">可只填一项；都空则只按项目范围判断</span></div>
+                        <span class="pf-sec-hint">可只填一项；都空则只按项目依据判断</span></div>
                     <div class="pf-two">
                         <div class="pf-col">
                             <div class="pf-label-row">
@@ -76,7 +77,7 @@ async function openProjectForm(id, preset) {
                             <div class="hint" id="pCustomerHint"></div>
                         </div>
                         <label class="pf-field pf-col">产品标签<span class="pf-count">（逗号分隔，最多 2 个）</span>
-                            <input id="pProducts" value="${esc(products)}" placeholder="AI陪练">
+                            <input id="pProducts" value="${esc(products)}" placeholder="例：AI陪练">
                         </label>
                     </div>
                 </section>

@@ -1,7 +1,7 @@
 /* 项目卡片页（v2 模型）
  *
  * 项目是主角，客户和产品只是标签。
- * 一个项目 = 一次有始有终的交付（同一项目范围 + 同一批人 + 时间连续）。
+ * 一个项目 = 一次有始有终的交付（同一项目依据 + 同一批人 + 时间连续）。
  *
  * 数据全部走服务端：/api/projects、/api/projects/detail、/api/projects/delete。
  * 页面不缓存状态 —— 界面上看到的必须是 viking://resources/projects/ 里真实存在的。
@@ -331,7 +331,7 @@ function projectTileHtml(project) {
             <span class="badge ${meta.cls}">${meta.text}</span>
         </div>
         <div class="tile-id">${esc(project.project_id)}</div>
-        <div class="tile-goal">${esc(project.goal || "（未填项目范围）")}</div>
+        <div class="tile-goal">${esc(project.goal || "（未填项目依据）")}</div>
         <div class="tile-tags">${tags || '<span class="hint">无标签</span>'}</div>
         <div class="tile-foot">
             <span>${project.memory_count} 条记忆</span>
@@ -452,7 +452,7 @@ function renderDetailPanel(scroll) {
         if (hint) hint.textContent = "";
         host.innerHTML = `<div class="proj-placeholder">
             <div class="proj-placeholder-title">从左侧选择项目</div>
-            <div class="hint">右侧显示该项目的卡片：项目范围、干系人、关键里程碑、关联记忆与目录权限。</div>
+            <div class="hint">右侧显示该项目的卡片：项目依据、干系人、关键里程碑、关联记忆与目录权限。</div>
         </div>`;
         return;
     }

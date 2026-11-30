@@ -94,7 +94,7 @@ function projectDetailHtml(project) {
     return `
         <div class="proj-fields">
             <div class="proj-field proj-goal">
-                <div class="proj-label">项目范围（同时是语义检索查询串与大模型判定依据）</div>
+                <div class="proj-label">项目依据（同时用于语义检索与大模型判定）</div>
                 <div class="proj-value">${esc(project.goal || "（未填）")}</div>
             </div>
             <div class="proj-field">
