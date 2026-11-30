@@ -10,6 +10,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import socket
 import signal
 import threading
@@ -22,6 +23,7 @@ from typing import Any
 
 from src.core import db
 from src.core.ovclient import OVClient, OVError, load_config
+from src.domain.agent_installer import DOWNLOAD_PATH, latest_installer
 from src.paths import DATA
 from src.views.tenantviews import init_tenant_scheduler
 from src.views.api_routes import (BASE_DIR, HTTP_BAD_GATEWAY, HTTP_BAD_REQUEST, HTTP_NOT_FOUND,
@@ -33,6 +35,11 @@ from src.domain.agentcfg import AgentService, AgentStore
 from src.domain.share import ShareService, ShareStore
 from src.domain.teams import TeamService, TeamStore
 from src.domain.teamsync import TeamSyncService, TeamSyncStore, start_scheduler
+
+# 安装包下载：Range 头（断点续传）+ HTTP 状态码
+_RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)$")
+HTTP_PARTIAL_CONTENT = 206
+HTTP_RANGE_NOT_SATISFIABLE = 416
 
 # 免 token 的 API：健康检查；以及 /api/team/join —— 插件在同事机器上用这把接口
 # 自助登记回流关系，身份由「贴进来的 gateway key 能反查到本账号用户」保证，
@@ -74,6 +81,9 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if method == "GET" and parsed.path in ("/", "/index.html"):
             self._send_index()
             return
+        if method == "GET" and parsed.path == DOWNLOAD_PATH:
+            self._send_installer()
+            return
         if method == "GET" and self._send_static(parsed.path):
             return
         route = ROUTES.get((method, parsed.path))
@@ -100,6 +110,54 @@ class ConsoleHandler(BaseHTTPRequestHandler):
             return True
         supplied = self.headers.get("X-Console-Token") or (query.get("token") or [""])[0]
         return hmac.compare_digest(str(supplied or ""), expected)
+
+    def _send_installer(self) -> None:
+        """下载最新的记忆代理安装包。
+
+        125MB 不能一次读进内存，按块流式发送；支持 Range 以支持浏览器断点续传。
+        免 token：浏览器直接点链接下载时带不了自定义头，且安装包本身不是机密。
+        """
+        target = latest_installer()
+        if target is None or not target.is_file():
+            self._send_json(HTTP_NOT_FOUND,
+                            {"error": "还没有构建安装包（app/dist 下没有 exe）"})
+            return
+        size = target.stat().st_size
+        start, end = 0, size - 1
+        partial = False
+        match = _RANGE_RE.match(self.headers.get("Range") or "")
+        if match and (match.group(1) or match.group(2)):
+            if match.group(1):
+                start = int(match.group(1))
+                end = int(match.group(2)) if match.group(2) else size - 1
+            else:                                   # 后缀区间：bytes=-1024
+                start = max(0, size - int(match.group(2)))
+            if start >= size or start > end:
+                self.send_response(HTTP_RANGE_NOT_SATISFIABLE)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            partial = True
+        length = end - start + 1
+        self.send_response(HTTP_PARTIAL_CONTENT if partial else HTTP_OK)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Disposition", f'attachment; filename="{target.name}"')
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        with target.open("rb") as stream:
+            stream.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = stream.read(min(1024 * 1024, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
 
     def _send_static(self, path: str) -> bool:
         """提供 web/ 下的静态资源（css/js）。只允许白名单后缀，杜绝路径穿越。"""

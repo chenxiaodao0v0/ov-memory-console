@@ -29,7 +29,7 @@ EXTRA_FILES = ("memory.css",)
 SHARED = {
     "btn", "input", "hint", "panel", "row", "chip", "field", "field-label",
     "select-sm", "md-body", "meta-label", "pager-btn", "pager-info",
-    "distill-badge", "empty", "notice", "grow",
+    "distill-badge", "empty", "notice", "grow", "panel-head", "panel-title", "panel-note",
     # 状态类：由 JS 动态加，天然跨页面
     "is-active", "is-current", "is-empty", "is-err", "is-ok", "is-on", "is-off",
     "is-running", "is-picked", "is-missing", "is-divergence", "is-duplicate",

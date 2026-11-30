@@ -179,6 +179,18 @@ def route_agent_members(client: OVClient, query: dict[str, list[str]],
     return _service(client).overview()
 
 
+def route_agent_installer(client: OVClient, query: dict[str, list[str]],
+                          body: dict[str, Any] | None) -> dict[str, Any]:
+    """桌面端安装包信息（最新产物 + 下载地址）。
+
+    页面上的「下载」按钮走免 token 的 /download/memory-agent.exe，
+    这里只提供文件名/版本/大小用于展示。
+    """
+    from src.domain.agent_installer import installer_info
+
+    return installer_info()
+
+
 def route_agent_events(client: OVClient, query: dict[str, list[str]],
                        body: dict[str, Any] | None) -> dict[str, Any]:
     try:

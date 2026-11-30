@@ -24,6 +24,7 @@ from src.views.agentviews import (route_agent_bind, route_agent_bundle, route_ag
     route_agent_ovkey,
     route_agent_teamkeys,
                                   route_agent_events, route_agent_identity,
+                                  route_agent_installer,
                                   route_agent_members, route_agent_models,
                                   route_agent_profile, route_agent_report,
                                   route_agent_token)
@@ -669,6 +670,7 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/agent/bundle"): route_agent_bundle,
     ("POST", "/api/agent/report"): route_agent_report,
     ("GET", "/api/agent/members"): route_agent_members,
+    ("GET", "/api/agent/installer"): route_agent_installer,
     ("GET", "/api/agent/events"): route_agent_events,
 }
 
