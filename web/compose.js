@@ -126,7 +126,7 @@ function composeBodyHtml() {
                         ${chosen && !composeState.busy ? "" : "disabled"}>
                     ${composeState.busy ? "生成中…" : "生成预览"}
                 </button>
-                ${composeState.task ? composeTaskHtml() : ""}
+                <div id="composeTaskSlot">${composeState.task ? composeTaskHtml() : ""}</div>
                 <div class="compose-side-block">
                     <div class="compose-side-title">已发布
                         <span class="hint">${composeState.bundles.length
@@ -139,7 +139,6 @@ function composeBodyHtml() {
             </aside>
         </div>
 
-        ${composeState.preview ? composePreviewHtml() : ""}
     `;
 }
 
@@ -165,109 +164,6 @@ function caseRow(item) {
             </span>
         </label>
     `;
-}
-
-/* ---------- 抽屉：已发布案例包的详情 ---------- */
-
-function composeDrawerEsc(event) {
-    if (event.key === "Escape" && el("composeDrawer")) closeComposeDrawer();
-}
-
-function closeComposeDrawer() {
-    const node = el("composeDrawer");
-    if (node) node.remove();
-    document.body.style.overflow = "";
-    document.removeEventListener("keydown", composeDrawerEsc);
-}
-
-async function openComposeBundle(bundle) {
-    closeComposeDrawer();
-    const node = document.createElement("div");
-    node.className = "cmp-drawer";
-    node.id = "composeDrawer";
-    node.innerHTML = `
-        <div class="cmp-drawer-mask" id="cmpDrawerMask"></div>
-        <aside class="cmp-drawer-panel" role="dialog" aria-modal="true" aria-label="案例包详情">
-            <div class="cmp-drawer-head">
-                <div class="cmp-drawer-heading">
-                    <div class="cmp-drawer-kicker">已发布案例包</div>
-                    <div class="cmp-drawer-title">${esc(bundle.title || "（未命名）")}</div>
-                    <div class="cmp-drawer-sub">${esc(fmtTime(bundle.created_at))}</div>
-                </div>
-                <span class="grow"></span>
-                <button class="btn btn-sm" id="cmpDrawerClose">关闭</button>
-            </div>
-            <div class="cmp-drawer-body" id="cmpDrawerBody">
-                <div class="empty">正在读取正文…</div>
-            </div>
-        </aside>`;
-    document.body.appendChild(node);
-    document.body.style.overflow = "hidden";
-    document.addEventListener("keydown", composeDrawerEsc);
-    el("cmpDrawerClose").onclick = closeComposeDrawer;
-    el("cmpDrawerMask").onclick = closeComposeDrawer;
-
-    try {
-        const detail = await api(`/api/compose/bundle?user=${encodeURIComponent(composeUser())}`
-            + `&bundle_id=${encodeURIComponent(bundle.bundle_id)}`);
-        const body = el("cmpDrawerBody");
-        if (!body) return;
-        body.innerHTML = composeBundleDetailHtml(detail);
-        bindComposeDrawerActions(detail);
-    } catch (error) {
-        const body = el("cmpDrawerBody");
-        if (body) body.innerHTML = `<div class="notice err">读取失败：${esc(error.message)}</div>`;
-    }
-}
-
-function composeBundleDetailHtml(detail) {
-    const targets = detail.targets || [];
-    const active = targets.filter((t) => t.status !== "revoked");
-    return `
-        <div class="cmp-section">
-            <div class="cmp-section-title">发布位置（${targets.length} 处）</div>
-            <ul class="cmp-targets">
-                ${targets.map((t) => `
-                    <li>
-                        <span class="compose-chip">${t.scope === "global"
-                            ? "全员共享区" : "团队 " + esc(teamName(t.team_id))}</span>
-                        ${t.status === "revoked"
-                            ? '<span class="cmp-state is-off">已撤销</span>'
-                            : `<span class="cmp-state is-on">生效中</span>
-                               <button class="btn btn-sm" data-revoke="${esc(t.share_id)}">撤回</button>`}
-                    </li>`).join("")}
-            </ul>
-            ${active.length > 1 ? `
-                <button class="btn btn-sm" data-revoke-bundle="${esc(detail.bundle_id)}">
-                    全部撤回（${active.length} 处）
-                </button>` : ""}
-        </div>
-        <div class="cmp-section">
-            <div class="cmp-section-title">正文
-                <span class="hint">${detail.chars} 字符</span>
-            </div>
-            ${detail.read_error
-                ? `<div class="notice warn">正文读取失败：${esc(detail.read_error)}</div>`
-                : `<div class="md-body cmp-content">${renderMarkdown(detail.content || "")}</div>`}
-        </div>`;
-}
-
-function bindComposeDrawerActions(detail) {
-    document.querySelectorAll("#composeDrawer [data-revoke]").forEach((btn) => {
-        btn.onclick = async () => {
-            if (!confirm("确认撤回这一处的共享？")) return;
-            await revokeCompose({ share_id: btn.dataset.revoke });
-            closeComposeDrawer();
-        };
-    });
-    document.querySelectorAll("#composeDrawer [data-revoke-bundle]").forEach((btn) => {
-        btn.onclick = async () => {
-            const count = (detail.targets || []).filter((t) => t.status !== "revoked").length;
-            if (!confirm(`确认撤回这个案例包在 ${count} 处的共享？`)) return;
-            await revokeCompose({ bundle_id: btn.dataset.revokeBundle });
-            closeComposeDrawer();
-        };
-    });
 }
 
 /** 右栏「已选 N 个案例」块：勾选变化时只重绘这一块，不动 textarea */
@@ -503,30 +399,13 @@ function bindCompose() {
     if (go) go.onclick = startCompose;
 
     const view = el("composeView");
-    if (view) view.onclick = () => {
-        // 展开预览：内容已经在 composeState.preview 里
-        const box = composeState.preview;
-        if (!box) return;
-        document.querySelector(".compose-preview")?.scrollIntoView({ block: "start" });
-    };
+    if (view) view.onclick = openComposePreviewDrawer;
     const drop = el("composeDropTask");
     if (drop) drop.onclick = () => {
         composeState.task = null;
         localStorage.removeItem(COMPOSE_TASK_KEY);
         renderCompose();
     };
-
-    if (composeState.preview) {
-        const regen = el("composeRegen");
-        if (regen) regen.onclick = startCompose;
-        const discard = el("composeDiscard");
-        if (discard) discard.onclick = () => {
-            composeState.preview = null;
-            PAGES.compose();
-        };
-        const publish = el("composePublish");
-        if (publish) publish.onclick = publishCompose;
-    }
 
     document.querySelectorAll("[data-bundle]").forEach((btn) => {
         const bundle = composeState.bundles.find((b) => b.bundle_id === btn.dataset.bundle);
@@ -541,11 +420,74 @@ function bindCompose() {
     });
 }
 
+let composeTicker = null;
+
+/** 生成任务每秒更新一下已用时间（只改文字，不重绘页面、不轮询接口） */
+function startComposeTicker() {
+    stopComposeTicker();
+    composeTicker = setInterval(() => {
+        const task = composeState.task;
+        if (!task || task.status !== "running") { stopComposeTicker(); return; }
+        const secs = Math.round((Date.now() / 1000) - (task.started_ts || 0));
+        const node = document.querySelector("#composeTaskSlot .compose-task-time");
+        const go = el("composeGo");
+        if (node) node.textContent = `${secs}s`;
+        if (go && isOnComposePage()) go.textContent = `生成中 ${secs}s…`;
+    }, 1000);
+}
+
+function stopComposeTicker() {
+    if (composeTicker) {
+        clearInterval(composeTicker);
+        composeTicker = null;
+    }
+}
+
+/** 任务结束（由悬浮球回调）：取回结果，**不跳页面、不把结果铺到页面底部** */
+function onComposeJobDone(job) {
+    composeState.busy = false;
+    composeState.task = job;
+    stopComposeTicker();
+    localStorage.removeItem(COMPOSE_TASK_KEY);
+    const box = job.result || {};
+    if (box.result) {
+        composeState.preview = box.result;
+        const cost = Math.round((job.finished_ts || 0) - (job.started_ts || 0));
+        setStatus(`生成完成（${cost}s）：点右下角悬浮球 →「查看」看结果`, "ok");
+    } else {
+        setStatus(`生成失败：${box.error || "未知原因"}`, "err");
+    }
+    if (isOnComposePage()) {
+        paintComposeTask();
+        const go = el("composeGo");
+        if (go) {
+            go.disabled = !composeState.selected.size;
+            go.textContent = "生成预览";
+        }
+    }
+}
+
+/** 只重绘侧栏任务条，不重新拉列表（避免"突然跳回页面"） */
+function paintComposeTask() {
+    const slot = el("composeTaskSlot");
+    if (!slot) return;
+    slot.innerHTML = composeState.task ? composeTaskHtml() : "";
+    const view = el("composeView");
+    if (view) view.onclick = openComposePreviewDrawer;
+    const drop = el("composeDropTask");
+    if (drop) drop.onclick = () => {
+        composeState.task = null;
+        localStorage.removeItem(COMPOSE_TASK_KEY);
+        paintComposeTask();
+    };
+}
+
 async function startCompose() {
     const chosen = Array.from(composeState.selected);
     if (!chosen.length) return;
     composeState.busy = true;
     composeState.task = null;
+    closeComposePreviewDrawer();
     const go = el("composeGo");
     if (go) { go.disabled = true; go.textContent = "提交中…"; }
     try {
@@ -558,52 +500,19 @@ async function startCompose() {
         localStorage.setItem(COMPOSE_TASK_KEY, JSON.stringify({
             job_id: job.id, user: composeUser(), at: Date.now(),
         }));
-        composeState.task = { id: job.id, status: "running", label: job.label };
-        renderCompose();
-        pollComposeTask(job.id);
+        composeState.task = job;
+        // 进任务悬浮球：进度、完成涟漪、点「查看」弹结果都在球里
+        trackJob(job, { onDone: onComposeJobDone, onOpen: openComposePreviewDrawer });
+        startComposeTicker();
+        if (isOnComposePage()) {
+            paintComposeTask();
+            if (go) { go.disabled = true; go.textContent = "生成中…"; }
+        }
+        setStatus("已提交生成任务，进度见右下角悬浮球");
     } catch (error) {
         composeState.busy = false;
         setStatus(`提交失败：${error.message}`, "err");
         if (go) { go.disabled = false; go.textContent = "生成预览"; }
-    }
-}
-
-/** 轮询生成任务；完成后取回结果并渲染预览。 */
-async function pollComposeTask(jobId) {
-    for (let i = 0; i < 200; i += 1) {
-        await new Promise((r) => setTimeout(r, 1500));
-        let job = null;
-        try {
-            job = await api(`/api/jobs/get?id=${encodeURIComponent(jobId)}`);
-        } catch (error) {
-            // 任务过期（服务端只保留 10 分钟）或服务重启：明确告知，别让人干等
-            composeState.busy = false;
-            composeState.task = null;
-            localStorage.removeItem(COMPOSE_TASK_KEY);
-            setStatus("生成任务已失效，请重新生成", "err");
-            renderCompose();
-            return;
-        }
-        composeState.task = job;
-        if (job.status === "running") {
-            const secs = Math.round(((Date.now() / 1000) - (job.started_ts || 0)));
-            const go = el("composeGo");
-            if (go) go.textContent = `生成中 ${secs}s…`;
-            continue;
-        }
-        // 结束
-        composeState.busy = false;
-        const box = job.result || {};
-        if (box.result) {
-            composeState.preview = box.result;
-            localStorage.removeItem(COMPOSE_TASK_KEY);
-            setStatus(`生成完成，用时约 ${
-                Math.round((job.finished_ts || 0) - (job.started_ts || 0))} 秒`, "ok");
-        } else {
-            setStatus(`生成失败：${box.error || "未知原因"}`, "err");
-        }
-        renderCompose();
-        return;
     }
 }
 
@@ -633,6 +542,7 @@ async function publishCompose() {
         }
         composeState.preview = null;
         composeState.selected.clear();
+        closeComposePreviewDrawer();
         await PAGES.compose();
     } catch (error) {
         setStatus(`发布失败：${error.message}`, "err");
@@ -675,7 +585,8 @@ async function resumeComposeTask() {
         if (job.status === "running") {
             composeState.busy = true;
             composeState.task = job;
-            pollComposeTask(saved.job_id);
+            trackJob(job, { onDone: onComposeJobDone, onOpen: openComposePreviewDrawer });
+            startComposeTicker();
             return;
         }
         const box = job.result || {};

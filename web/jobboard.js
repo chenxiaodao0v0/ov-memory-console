@@ -18,6 +18,7 @@ const JOB_PANEL_KEEP_MS = 5 * 60 * 1000;   // 完成的任务在面板里留 5 �
 let jobPollTimer = null;
 let jobTracked = {};                       // job_id -> 最近快照
 let jobCallbacks = {};                     // job_id -> { onDone }
+let jobOpeners = {};                       // job_id -> 打开结果的函数
 let jobPanelOpen = false;
 
 
@@ -47,6 +48,9 @@ function trackJob(job, options) {
     if (options && typeof options.onDone === "function") {
         jobCallbacks[job.id] = { onDone: options.onDone };
     }
+    if (options && typeof options.onOpen === "function") {
+        jobOpeners[job.id] = options.onOpen;
+    }
     ensurePolling();
     renderJobBoard();
     if (job.status && job.status !== "running" && jobCallbacks[job.id]) {
@@ -55,6 +59,8 @@ function trackJob(job, options) {
 }
 
 function fireDone(job) {
+    // 完成提醒：绿色涟漪，提示「有结果了」
+    if (job.status === "done" && !job.failed) flashJobBall();
     const entry = jobCallbacks[job.id];
     if (!entry) return;
     delete jobCallbacks[job.id];
@@ -63,6 +69,18 @@ function fireDone(job) {
     } catch (error) {
         console.error("任务完成回调失败", error);
     }
+}
+
+/** 完成提醒：球上打一圈绿色涟漪 */
+function flashJobBall() {
+    const host = el("jobBoard");
+    if (!host) return;
+    host.classList.remove("is-flash");
+    // 强制回流，保证连续完成也能重新触发动画
+    void host.offsetWidth;
+    host.classList.add("is-flash");
+    clearTimeout(flashJobBall.timer);
+    flashJobBall.timer = setTimeout(() => host.classList.remove("is-flash"), 4000);
 }
 
 function ensurePolling() {
@@ -192,6 +210,16 @@ function renderJobBoard() {
             renderJobBoard();
         };
     }
+    host.querySelectorAll("[data-job-open]").forEach((node) => {
+        node.onclick = (event) => {
+            event.stopPropagation();
+            const opener = jobOpeners[node.dataset.jobOpen];
+            jobPanelOpen = false;
+            if (opener) opener();
+            renderJobBoard();
+        };
+        node.style.cursor = "pointer";
+    });
     host.querySelectorAll("[data-job-dismiss]").forEach((btn) => {
         btn.onclick = (event) => {
             event.stopPropagation();
@@ -228,13 +256,16 @@ function jobCardHtml(job) {
         ? `<div class="job-errors">${job.errors.slice(0, 5).map((e) =>
             `<div>${esc(e.item || "")}：${esc(e.error || "")}</div>`).join("")}</div>`
         : "";
-    return `<div class="job-card${running ? " is-running" : ""}">
+    const canOpen = !running && job.status === "done" && Boolean(jobOpeners[job.id]);
+    return `<div class="job-card${running ? " is-running" : ""}${canOpen ? " is-openable" : ""}"
+                 ${canOpen ? `data-job-open="${esc(job.id)}"` : ""}>
         <div class="job-head">
             <span class="job-kind">${esc(kind)}</span>
             <span class="job-label">${esc(job.label || "")}</span>
             ${state}
             <span class="grow"></span>
             <span class="job-count">${job.done}/${job.total}</span>
+            ${canOpen ? `<button class="btn btn-sm job-open" data-job-open="${esc(job.id)}">查看</button>` : ""}
             ${running ? "" : `<button class="job-dismiss" data-job-dismiss="${esc(job.id)}" title="移除">×</button>`}
         </div>
         <div class="job-bar"><span style="width:${percent}%"></span></div>
