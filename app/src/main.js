@@ -38,18 +38,24 @@ function clientModule(id) {
 }
 const https = require("node:https");
 
-/* 内置控制台地址：默认指向公司环境，本地联调用 OV_AGENT_CONSOLE_URL 覆盖。 */
-const BUILTIN_CONSOLE_URL = (process.env.OV_AGENT_CONSOLE_URL || "https://intra-t-ov-memory-console.exexm.com")
+/* 内置控制台地址：默认指向公司环境，本地联调用 OV_AGENT_CONSOLE_URL 覆盖。
+ * 控制台已并入 OV 域名的 /admin 子路径（网关转发，API 仍在控制台根路径），
+ * 所以这里带 /admin；所有 API 都是 ${base}/api/... 拼出来的，自动跟着走。 */
+const BUILTIN_CONSOLE_URL = (process.env.OV_AGENT_CONSOLE_URL
+    || "https://intra-dev-openviking-memory.exexm.com/admin")
     .replace(/\/+$/, "");
 
 /* 历史版本把默认地址写进了 userData/config.json 并长期保留。
- * 公司环境迁到平台域名后，这些机器升级上来仍会去连本机 8765，界面只显示"连接异常"，
+ * 环境迁移后这些机器升级上来仍会去连旧地址，界面只显示"连接异常"，
  * 看不出是地址过期。启动时命中这张表就迁移，并清掉属于旧控制台的令牌。 */
 const LEGACY_CONSOLE_URLS = new Set([
     "http://127.0.0.1:8765",
     "http://localhost:8765",
     "http://192.168.10.4:8765",
     "http://192.168.10.4:8766",
+    "https://intra-t-ov-memory-console.exexm.com",
+    // OV 域名下的旧控制台入口（还没有 /admin 前缀时）
+    "https://intra-dev-openviking-memory.exexm.com",
 ]);
 
 /* 两种导航布局各自的最小窗口尺寸。

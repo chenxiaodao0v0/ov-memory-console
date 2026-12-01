@@ -13,7 +13,7 @@ const path = require("node:path");
 
 const { createStore } = require("../src/store");
 
-const NEW_URL = "https://intra-t-ov-memory-console.exexm.com";
+const NEW_URL = "https://intra-dev-openviking-memory.exexm.com/admin";
 
 /** 与 main.js 保持一致的一份迁移实现（main.js 直接 require electron，测试里不能碰）。 */
 const LEGACY = new Set([
@@ -21,6 +21,8 @@ const LEGACY = new Set([
     "http://localhost:8765",
     "http://192.168.10.4:8765",
     "http://192.168.10.4:8766",
+    "https://intra-t-ov-memory-console.exexm.com",
+    "https://intra-dev-openviking-memory.exexm.com",
 ]);
 
 function migrate(store) {
@@ -44,6 +46,25 @@ test("旧的本机地址会被迁走，令牌一并清掉", () => {
     assert.equal(after.consoleUrl, NEW_URL);
     assert.equal(after.applyToken, "");
     assert.equal(after.userId, "");
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("旧平台域名会迁到 OV 域名下的 /admin 入口", () => {
+    const { dir, store } = freshStore();
+    store.writeConfig({ consoleUrl: "https://intra-t-ov-memory-console.exexm.com",
+                        applyToken: "ovag_old", userId: "alice" });
+    assert.equal(migrate(store), true);
+    assert.equal(store.readConfig().consoleUrl, NEW_URL);
+    assert.equal(store.readConfig().applyToken, "");
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("OV 域名根路径（无 /admin）也会迁到 /admin 入口", () => {
+    const { dir, store } = freshStore();
+    store.writeConfig({ consoleUrl: "https://intra-dev-openviking-memory.exexm.com",
+                        applyToken: "ovag_old", userId: "alice" });
+    assert.equal(migrate(store), true);
+    assert.equal(store.readConfig().consoleUrl, NEW_URL);
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
