@@ -1,6 +1,6 @@
 /* 团队页：团队卡片、创建、成员管理、删除 */
 
-let teamState = { teams: [], current: null, detail: null, scope: "all" };
+let teamState = { teams: [], current: null, detail: null, scope: "all", users: [] };
 
 async function loadTeams() {
     try {
@@ -79,31 +79,34 @@ async function renderTeamsPage() {
         syncEnabled = sync.enabled !== false;
         nextByTeam = new Map((sync.teams || []).map((t) => [t.team_id, t.next_run_at]));
     } catch { /* 拉不到就不显示，不影响团队页 */ }
-    const cards = (teamState.teams || []).map((t) => `
-        <div class="team-card${teamState.current && teamState.current.team_id === t.team_id ? " is-current" : ""}">
-            <div class="team-name">${esc(t.name)}</div>
-            <div class="row-sub">团队代号 ${esc(t.team_code || "未绑定")} · 管理员 ${esc(t.owner_user_id)}</div>
-            <div class="team-stats">
-                <span>${t.member_count} 位成员</span>
-                <span>下次回流 ${nextRunText(nextByTeam.get(t.team_id), syncEnabled)}</span>
-            </div>
-            <div class="row-sub">${esc(t.team_uri)}</div>
-            <div class="team-actions">
-                <button class="btn btn-sm" data-open="${esc(t.team_id)}">查看详情</button>
-                <button class="btn btn-sm" data-enter="${esc(t.team_id)}">进入空间</button>
-            </div>
-        </div>`).join("");
 
-    const detail = teamState.detail ? teamDetailHtml() : "";
-    renderPage("teams", `
-        <div class="panel">
-            <div class="panel-head">
-                <span class="panel-title">全部团队（${(teamState.teams || []).length}）</span>
-                <button class="btn btn-sm btn-primary" id="newTeamBtn">+ 新建团队</button>
+    const cards = (teamState.teams || []).map((t) => `
+        <article class="tm-card">
+            <div class="tm-card-top">
+                <span class="tm-card-name">${esc(t.name)}</span>
+                <span class="tm-card-people">${t.member_count} 人</span>
             </div>
-            ${cards ? `<div class="team-grid">${cards}</div>` : '<div class="empty">还没有团队，点右上角创建</div>'}
-        </div>
-        ${detail}`);
+            <div class="tm-card-meta">下次回流 ${nextRunText(nextByTeam.get(t.team_id), syncEnabled)}</div>
+            <div class="tm-card-actions">
+                <button class="btn btn-sm" data-open="${esc(t.team_id)}">管理</button>
+                <button class="btn btn-sm" data-enter="${esc(t.team_id)}">查看团队记忆</button>
+            </div>
+        </article>`).join("");
+
+    renderPage("teams", `
+        <div class="tm-page">
+            <header class="tm-page-head">
+                <div>
+                    <h2 class="tm-page-title">团队</h2>
+                    <p class="tm-page-sub">每个团队有一个共享记忆空间；成员由你添加，
+                        他们打开 App 就能看到自己在哪些团队，并在 App 里切换记忆归属。</p>
+                </div>
+                <button class="btn btn-primary" id="newTeamBtn">+ 新建团队</button>
+            </header>
+            ${cards
+                ? `<div class="tm-grid">${cards}</div>`
+                : '<div class="tm-empty">还没有团队。团队建好后，成员在 App 里就能看到并切换。</div>'}
+        </div>`);
 
     el("newTeamBtn").onclick = openCreateTeam;
     el("genericBody").querySelectorAll("[data-open]").forEach((btn) => {
@@ -112,16 +115,42 @@ async function renderTeamsPage() {
     el("genericBody").querySelectorAll("[data-enter]").forEach((btn) => {
         btn.onclick = () => { enterSpace(btn.dataset.enter); };
     });
-    bindTeamDetail();
+}
+
+function teamDrawerEsc(event) {
+    if (event.key === "Escape" && el("teamDrawer")) closeTeamDrawer();
+}
+
+function closeTeamDrawer() {
+    const node = el("teamDrawer");
+    if (node) node.remove();
+    document.body.style.overflow = "";
+    document.removeEventListener("keydown", teamDrawerEsc);
 }
 
 async function openTeamDetail(teamId) {
     try {
-        const detail = await api(`/api/team?team_id=${encodeURIComponent(teamId)}`);
+        const [detail, usersRes] = await Promise.all([
+            api(`/api/team?team_id=${encodeURIComponent(teamId)}`),
+            api("/api/users").catch(() => ({ users: [] })),
+        ]);
         teamState.current = detail.team;
         teamState.detail = detail;
-        await renderTeamsPage();
-        document.querySelector(".panel:last-child")?.scrollIntoView({ block: "start" });
+        teamState.users = usersRes.users || [];
+        closeTeamDrawer();
+        const node = document.createElement("div");
+        node.className = "cmp-drawer";
+        node.id = "teamDrawer";
+        node.innerHTML = `
+            <div class="cmp-drawer-mask" id="teamDrawerMask"></div>
+            <aside class="cmp-drawer-panel is-team" role="dialog" aria-modal="true"
+                   aria-label="团队详情">${teamDetailHtml()}</aside>`;
+        document.body.appendChild(node);
+        document.body.style.overflow = "hidden";
+        document.addEventListener("keydown", teamDrawerEsc);
+        el("teamDrawerMask").onclick = closeTeamDrawer;
+        el("teamDrawerClose").onclick = closeTeamDrawer;
+        bindTeamDetail();
     } catch (error) {
         setStatus(`加载团队失败：${error.message}`, "err");
     }
@@ -130,114 +159,157 @@ async function openTeamDetail(teamId) {
 function teamDetailHtml() {
     const d = teamState.detail;
     const team = d.team;
-    const code = team.team_code || "";
-    const masked = team.gateway_key_masked || "";
-    const hasKey = Boolean(team.has_gateway_key);
-    const memberRows = (d.members || []).map((m) => `
-        <div class="row">
-            <div class="row-main">
-                <div class="row-title">${esc(m.user_id)}
-                    <span class="badge ${m.role === "owner" ? "ok" : "mute"}">${m.role === "owner" ? "管理员" : "成员"}</span>
+    const members = d.members || [];
+    const memberIds = new Set(members.map((m) => m.user_id));
+    const candidates = (teamState.users || []).filter((u) => !memberIds.has(u.user_id));
+    const memberRows = members.map((m) => `
+        <div class="tm-member">
+            <span class="tm-member-name">${esc(m.user_id)}</span>
+            ${m.role === "owner" ? '<span class="badge ok">负责人</span>' : ""}
+            <span class="grow"></span>
+            ${m.role === "owner" ? ""
+                : `<button class="btn btn-sm" data-remove="${esc(m.user_id)}">移出</button>`}
+        </div>`).join("");
+
+    return `
+        <div class="cmp-drawer-head">
+            <div class="cmp-drawer-heading">
+                <div class="cmp-drawer-kicker">团队</div>
+                <div class="cmp-drawer-title">${esc(team.name)}</div>
+                <div class="tm-chips">
+                    <span class="compose-chip">${members.length} 位成员</span>
+                    <span class="compose-chip">负责人 ${esc(team.owner_user_id)}</span>
+                    <span class="compose-chip">团队代号 ${esc(team.team_code || "—")}</span>
                 </div>
             </div>
-            <div class="row-actions">
-                ${m.role === "owner" ? "" : `<button class="btn btn-sm btn-danger" data-remove="${esc(m.user_id)}">移出</button>`}
-            </div>
-        </div>`).join("");
-    const shares = d.shares || [];
-    return `<div class="panel">
-        <div class="panel-head">
-            <span class="panel-title">${esc(team.name)}</span>
-            <div class="row-actions">
-                <button class="btn btn-sm" data-enter="${esc(team.team_id)}">进入空间</button>
-                <button class="btn btn-sm btn-danger" id="deleteTeamBtn">删除团队</button>
-            </div>
+            <span class="grow"></span>
+            <button class="btn btn-sm" id="teamDrawerClose">关闭</button>
         </div>
-        <div class="team-meta">
-            <span class="chip">团队代号 <b>${esc(code || "未绑定")}</b></span>
-            <span class="chip">管理员 <b>${esc(team.owner_user_id)}</b></span>
-            <span class="chip">${(d.members || []).length} 位成员</span>
-        </div>
-        <div class="hint">团队 = 用户组名字 + 团队代号（OpenViking 用户 ${esc(code || "—")}，团队记忆空间的主人）+ 团队 key（成员凭它加入）。</div>
 
-        <div class="panel-title" style="margin-top:14px">团队 key（发给成员，让他们在小药丸里粘贴）</div>
-        <div class="key-box">
-            ${hasKey
-                ? `<code id="teamKeyText" data-full="${esc(team.gateway_key || "")}">${esc(masked)}</code>
-                   <button class="btn btn-sm" id="revealKeyBtn">显示</button>
-                   <button class="btn btn-sm btn-primary" id="copyKeyBtn">复制</button>`
-                : '<span class="hint">还没有团队 key</span>'}
-        </div>
-        <div class="panel-note">成员加入：DSH 小药丸 →「添加团队 key」→ 粘贴这把 key，插件会自动登记并开启回流，<b>不需要</b>在这里手动加人。</div>
+        <div class="cmp-drawer-body">
+            <section class="tm-sec">
+                <div class="tm-sec-head"><span>成员</span>
+                    <span class="tm-sec-hint">成员在 App 里自动看到这个团队</span></div>
+                <div class="tm-member-list">${memberRows || '<div class="tm-empty-inline">还没有成员，先添加人</div>'}</div>
+                ${candidates.length ? `
+                    <details class="tm-add">
+                        <summary>+ 添加成员</summary>
+                        <div class="tm-add-body">
+                            <input type="search" id="tmAddSearch" class="tm-search" placeholder="搜索成员…">
+                            <div class="tm-add-list" id="tmAddList">
+                                ${candidates.map((u) => `
+                                    <label class="tm-add-item" data-user="${esc(u.user_id)}">
+                                        <input type="checkbox" value="${esc(u.user_id)}"> ${esc(u.user_id)}
+                                    </label>`).join("")}
+                            </div>
+                            <div class="tm-add-actions">
+                                <span class="hint" id="tmAddCount">已选 0 人</span>
+                                <span class="grow"></span>
+                                <button class="btn btn-sm btn-primary" id="tmAddBtn" disabled>添加到团队</button>
+                            </div>
+                        </div>
+                    </details>` : ""}
+            </section>
 
-        <div class="panel-title" style="margin-top:14px">记忆空间</div>
-        <div class="row-sub">${esc(d.team_uri)} · group ${esc(team.group_id)}</div>
-        <div class="panel-note">团队目录组员只读，每人子目录只有本人可写；外部成员完全不可见。团队代号 ${esc(code || "—")} 的空间就是团队记忆本体。</div>
+            <section class="tm-sec">
+                <div class="tm-sec-head"><span>记忆回流</span>
+                    <span class="tm-sec-hint">团队记忆自动复制给成员</span></div>
+                <div class="tm-sync" id="syncBox"><div class="tm-empty-inline">读取中…</div></div>
+                <div class="tm-sec-actions">
+                    <button class="btn btn-sm" id="syncNowBtn">立即回流一次</button>
+                    <button class="btn btn-sm" id="syncResetBtn">重置失败记录</button>
+                </div>
+            </section>
 
-        <div class="panel-title" style="margin-top:14px">成员（${(d.members || []).length}）</div>
-        <div>${memberRows || '<div class="empty">还没有成员，把上面的团队 key 发给他们即可</div>'}</div>
+            <section class="tm-sec">
+                <div class="tm-sec-head"><span>团队记忆</span></div>
+                <div class="tm-sec-body">团队空间里沉淀的记忆，会按上面节奏复制到每位成员的个人记忆。
+                    需要核对内容时，可以进控制台按团队视角查看。</div>
+                <div class="tm-sec-actions">
+                    <button class="btn btn-sm" data-enter="${esc(team.team_id)}">查看团队记忆</button>
+                </div>
+            </section>
 
-        <div class="panel-title" style="margin-top:14px">团队内共享（${shares.length}）</div>
-        <div class="hint">切到「共享清单」页可按分类查看与撤销。</div>
-
-        <div class="panel-title" style="margin-top:14px">记忆回流（团队空间 → 成员个人记忆）</div>
-        <div id="syncBox" class="sync-box">${skList(2, { compact: true })}</div>
-        <div class="row-actions" style="margin-top:8px">
-            <button class="btn btn-sm" id="syncNowBtn">立即回流一次</button>
-            <button class="btn btn-sm" id="syncResetBtn">重置失败记录</button>
-        </div>
-        <div class="hint" id="syncHint">—</div>
-    </div>`;
+            <footer class="tm-danger">
+                <div>
+                    <div class="tm-danger-title">删除团队</div>
+                    <div class="tm-danger-hint">连同团队空间、成员组一起删除，不可恢复。</div>
+                </div>
+                <button class="btn btn-sm btn-danger" id="deleteTeamBtn">删除</button>
+            </footer>
+        </div>`;
 }
 
 function bindTeamDetail() {
-    const box = el("genericBody");
+    const box = el("teamDrawer");
+    if (!box) return;
     box.querySelectorAll("[data-remove]").forEach((btn) => {
         btn.onclick = () => removeTeamMember(btn.dataset.remove);
     });
+    box.querySelectorAll("[data-enter]").forEach((btn) => {
+        btn.onclick = () => {
+            closeTeamDrawer();
+            enterSpace(btn.dataset.enter);
+        };
+    });
     const delBtn = el("deleteTeamBtn");
     if (delBtn) delBtn.onclick = deleteCurrentTeam;
-    const reveal = el("revealKeyBtn");
-    if (reveal) reveal.onclick = () => {
-        const code = el("teamKeyText");
-        const shown = code.textContent !== code.dataset.full;
-        code.textContent = shown ? code.dataset.full : code.dataset.full.slice(0, 9) + "…" + code.dataset.full.slice(-6);
-        reveal.textContent = shown ? "隐藏" : "显示";
-    };
-    const copy = el("copyKeyBtn");
-    if (copy) copy.onclick = async () => {
-        const full = el("teamKeyText").dataset.full || "";
-        if (await copyText(full)) {
-            setStatus("团队 key 已复制，发给成员即可", "ok");
-        } else {
-            setStatus("复制被浏览器拦了，请点「显示」后手动选中复制", "warn");
-        }
-    };
 
     const syncBtn = el("syncNowBtn");
     if (syncBtn) syncBtn.onclick = () => runTeamSync(true);
     const resetBtn = el("syncResetBtn");
     if (resetBtn) resetBtn.onclick = () => runTeamSync(false);
+
+    // 添加成员：搜索 + 计数 + 提交
+    const search = el("tmAddSearch");
+    const list = el("tmAddList");
+    if (search && list) {
+        search.oninput = () => {
+            const word = search.value.trim().toLowerCase();
+            list.querySelectorAll(".tm-add-item").forEach((item) => {
+                item.hidden = Boolean(word) && !(item.dataset.user || "").toLowerCase().includes(word);
+            });
+        };
+    }
+    const addBtn = el("tmAddBtn");
+    const addCount = el("tmAddCount");
+    const paintAdd = () => {
+        const chosen = list ? list.querySelectorAll("input:checked").length : 0;
+        if (addCount) addCount.textContent = `已选 ${chosen} 人`;
+        if (addBtn) addBtn.disabled = chosen === 0;
+    };
+    if (list) list.addEventListener("change", paintAdd);
+    paintAdd();
+    if (addBtn) {
+        addBtn.onclick = async () => {
+            const ids = Array.from(list.querySelectorAll("input:checked")).map((i) => i.value);
+            await addTeamMembers(ids);
+        };
+    }
+
     if (teamState.detail) refreshSyncBox().catch(() => {});
 }
 
-/** 复制文本：局域网 http 下 navigator.clipboard 不可用，退回 execCommand。 */
-async function copyText(text) {
-    if (!text) return false;
+async function addTeamMembers(userIds) {
+    if (!userIds.length) return;
+    const teamId = teamState.detail.team.team_id;
+    const button = el("tmAddBtn");
+    if (button) { button.disabled = true; button.textContent = "添加中…"; }
     try {
-        if (navigator.clipboard) { await navigator.clipboard.writeText(text); return true; }
-    } catch { /* 落到下面 */ }
-    try {
-        const ta = document.createElement("textarea");
-        ta.value = text;
-        ta.style.position = "fixed";
-        ta.style.opacity = "0";
-        document.body.appendChild(ta);
-        ta.select();
-        const ok = document.execCommand("copy");
-        document.body.removeChild(ta);
-        return ok;
-    } catch { return false; }
+        for (const userId of userIds) {
+            await api("/api/team/members", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ team_id: teamId, user_id: userId, action: "add" }),
+            });
+        }
+        setStatus(`已添加 ${userIds.length} 位成员`, "ok");
+        await openTeamDetail(teamId);
+        await loadTeams();
+    } catch (error) {
+        setStatus(`添加失败：${error.message}`, "err");
+        if (button) { button.disabled = false; button.textContent = "添加到团队"; }
+    }
 }
 
 async function removeTeamMember(userId) {
@@ -363,14 +435,14 @@ async function openCreateTeam() {
             <div class="member-picker" id="memberPicker">
                 ${users.filter((u) => !teamCodes.has(u.user_id)).map((u) => `<label class="member-item" data-user="${esc(u.user_id)}"><input type="checkbox" value="${esc(u.user_id)}"> ${esc(u.user_id)}</label>`).join("")}
             </div>
-            <div class="tm-tip">回流会把这些人的个人记忆和团队记忆对齐；后加入的成员从加入当天开始回流</div>
+            <div class="tm-tip">成员加进来后在 App 里自动看到这个团队；后加入的从加入当天开始回流</div>
         </section>
 
         <section class="tm-sec">
             <div class="tm-sec-head"><span class="tm-step">3</span><span>创建后会发生什么</span></div>
             <ol class="tm-steps">
                 <li>建团队组，把首批成员加进去</li>
-                <li>开通团队空间（OpenViking 用户）并签发团队 key</li>
+                <li>开通团队空间（团队记忆的存放处）</li>
                 <li>把团队目录权限收紧成「仅成员可见」</li>
                 <li>挂上回流任务，首轮约 1 分钟后开始，之后每 30 分钟一轮</li>
             </ol>
@@ -545,67 +617,27 @@ async function refreshSyncBox() {
     const box = el("syncBox");
     if (!box || !teamState.detail) return;
     const data = await api("/api/team/sync");
-    // 说明文案按模式切换：products 复制成品、messages 重放消息，两者动作完全不同
-    const hint = el("syncHint");
-    if (hint) {
-        hint.textContent = data.mode === "products"
-            ? "自动把团队空间里的 cases / experiences / entities 复制到每个成员的个人记忆，不重放消息、零模型调用。"
-            : "自动把团队代号空间里的会话，按成员各自的水位增量重放进成员自己的记忆空间。";
-    }
     const teamId = teamState.detail.team.team_id;
     const mine = (data.teams || []).find((t) => t.team_id === teamId);
     if (!mine) {
-        box.innerHTML = '<div class="empty">这个团队还没绑定团队记忆（memory_user），先让成员用团队 gateway key 加入一次。</div>';
+        box.innerHTML = '<div class="tm-empty-inline">这个团队还没有记忆空间。</div>';
         return;
     }
-    if (data.mode === "products") {
-        renderProductCopyBox(box, data, mine, teamId);
-        return;
-    }
-    const badge = data.running
-        ? '<span class="badge mute">进行中</span>'
-        : data.enabled ? '<span class="badge ok">自动</span>' : '<span class="badge bad">已暂停</span>';
-    const rows = (data.rows || []).filter((r) => r.team_id === teamId).slice(0, 6).map((r) => `
-        <div class="row">
-            <div class="row-main">
-                <div class="row-title">${esc(r.session_id)} → ${esc(r.personal_user)}
-                    <span class="badge ${r.status === "done" ? "ok" : r.status === "failed" ? "bad" : "mute"}">${esc(r.status)}</span>
-                </div>
-                <div class="row-sub">已搬 ${r.messages} 条 · 水位 ${esc((r.watermark || "—").slice(0, 19))}${r.error ? " · " + esc(r.error) : ""}</div>
-            </div>
-        </div>`).join("");
-    box.innerHTML = `
-        <div class="row">
-            <div class="row-main">
-                <div class="row-title">团队记忆空间 ${esc(mine.memory_user)} ${badge}</div>
-                <div class="row-sub">成员 ${mine.members.length} 人 · 已同步会话 ${mine.sessions} 个 · 完成 ${mine.done} · 失败 ${mine.failed} · 最后 ${esc((mine.last_at || "—").slice(0, 19))}</div>
-                <div class="row-sub">下次自动回流 ${nextRunText(mine.next_run_at, data.enabled)} · 周期 ${Math.round((data.interval_seconds || 0) / 60)} 分钟</div>
-            </div>
-        </div>
-        ${rows || '<div class="empty">还没有搬过任何会话</div>'}`;
-}
-
-// 成品复制模式：台账在 memory_copy，不逐条列会话
-function renderProductCopyBox(box, data, mine, teamId) {
+    const state = data.running ? "进行中" : data.enabled ? "自动回流中" : "已暂停";
+    const stateClass = data.running ? "is-running" : data.enabled ? "is-on" : "is-off";
     const report = data.last_report || {};
     const copied = (data.memcopies || {})[teamId] || 0;
-    const badge = data.running
-        ? '<span class="badge mute">进行中</span>'
-        : data.enabled ? '<span class="badge ok">自动</span>' : '<span class="badge bad">已暂停</span>';
     const last = report.mode === "products"
-        ? `复制 ${report.copied || 0} · 跳过 ${report.skipped || 0} · 失败 ${report.failed || 0} · ${report.elapsed_seconds || 0} 秒`
-        : "还没有跑过";
+        ? `复制 ${report.copied || 0} · 跳过 ${report.skipped || 0} · 失败 ${report.failed || 0}`
+        : `会话 ${mine.sessions || 0} · 完成 ${mine.done || 0} · 失败 ${mine.failed || 0}`;
+    const interval = Math.round((data.interval_seconds || 0) / 60);
     box.innerHTML = `
-        <div class="row">
-            <div class="row-main">
-                <div class="row-title">团队记忆空间 ${esc(mine.memory_user)} ${badge}
-                    <span class="badge ok">成品复制</span>
-                </div>
-                <div class="row-sub">成员 ${mine.members.length} 人 · 已复制记忆 ${copied} 份 · 上一轮：${esc(last)}</div>
-                <div class="row-sub">下次自动回流 ${nextRunText(mine.next_run_at, data.enabled)} · 周期 ${Math.round((data.interval_seconds || 0) / 60)} 分钟</div>
-                <div class="row-sub">只搬 commit 产物（cases / experiences / entities），不重放原始消息，零模型调用。</div>
-            </div>
-        </div>`;
+        <div class="tm-kv"><span>状态</span><b class="tm-state ${stateClass}">${state}</b></div>
+        <div class="tm-kv"><span>成员</span><b>${mine.members.length} 人</b></div>
+        <div class="tm-kv"><span>已回流</span><b>${copied} 份记忆</b></div>
+        <div class="tm-kv"><span>上一轮</span><b>${esc(last)}</b></div>
+        <div class="tm-kv"><span>下次</span><b>${nextRunText(mine.next_run_at, data.enabled)}${
+            interval ? ` · 每 ${interval} 分钟` : ""}</b></div>`;
 }
 
 async function runTeamSync(start) {
