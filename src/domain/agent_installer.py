@@ -14,8 +14,10 @@ from typing import Any
 # 控制台根目录（src/domain/ 往上两级）
 ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_INSTALLER_DIR = ROOT / "app" / "dist"
-# 平台部署时构建产物不进镜像（git checkout 里没有 app/dist），
-# 安装包放在已挂载的 PVC 的 installers/ 子目录里。
+# 平台部署时构建产物不进镜像（app/.gitignore 忽略 dist/），
+# 安装包改放在 app/installers/（进 git，CI 的 COPY . /app 会带进镜像）。
+BUNDLED_INSTALLER_DIR = ROOT / "app" / "installers"
+# 也兼容挂载的 PVC 目录
 PVC_INSTALLER_DIR = ROOT / "data" / "installers"
 # 允许环境变量覆盖（部署时安装包可能放在别处）
 INSTALLER_DIR_ENV = "OV_AGENT_INSTALLER_DIR"
@@ -24,18 +26,17 @@ DOWNLOAD_PATH = "/download/memory-agent.exe"
 
 
 def installer_dir() -> Path:
-    """安装包目录：环境变量 > PVC 里的 installers/ > 本地 app/dist。
+    """安装包目录：环境变量 > 镜像内置的 app/installers > PVC data/installers > 本地 app/dist。
 
-    平台部署优先找 PVC（/app/data/installers）——把 exe 传进 PVC 即可提供下载，
-    不用改 deployment 的 volume 挂载。本地开发仍用 app/dist。
+    镜像内置目录（app/installers）里的 exe 随代码进 git、由 CI 的 COPY . /app 带进镜像，
+    平台部署不需要进容器传文件。本地开发仍用 app/dist。
     """
     override = os.environ.get(INSTALLER_DIR_ENV, "").strip()
     if override:
         return Path(override)
-    # PVC 目录存在且确实有 exe 才用它；空目录时回退本地 app/dist，
-    # 免得本地开发因为误建 data/installers 空目录却找不到构建产物。
-    if PVC_INSTALLER_DIR.is_dir() and any(_is_installer(p) for p in PVC_INSTALLER_DIR.iterdir()):
-        return PVC_INSTALLER_DIR
+    for candidate in (BUNDLED_INSTALLER_DIR, PVC_INSTALLER_DIR):
+        if candidate.is_dir() and any(_is_installer(p) for p in candidate.iterdir()):
+            return candidate
     return DEFAULT_INSTALLER_DIR
 
 
