@@ -438,9 +438,14 @@ def route_projects_judge_all(client: OVClient, query: dict[str, list[str]],
     raw_min = payload.get("min_score")
     min_score = float(raw_min) if raw_min is not None else None
     apply = bool(payload.get("apply", False))
+    # incremental：按记忆目录树的时间水位只判「上次之后新增/变更」的候选，
+    # 定时任务与前端默认都走这个；显式传 false 才是全量重判。
+    incremental = bool(payload.get("incremental", False))
+    since = str(payload.get("since") or "").strip() or None
     key, _ = _require_admin(client)
     report = judge_all_projects(client, key, limit=limit, apply=apply,
-                                skip=skip, min_score=min_score)
+                                skip=skip, min_score=min_score,
+                                incremental=incremental, since=since)
     return report.to_dict()
 
 def route_project_stakeholder_backfill(client: OVClient, query: dict[str, list[str]],

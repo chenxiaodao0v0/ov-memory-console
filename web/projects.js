@@ -92,7 +92,10 @@ function paintProjects() {
     const toolbar = el("projectToolbar");
     if (toolbar) {
         toolbar.innerHTML = `<div class="proj-filters">${filters}</div>
-            <button class="btn btn-sm" id="judgeAllBtn">判定全部项目</button>`;
+            <button class="btn btn-sm" id="judgeAllBtn"
+                    title="只判上次之后新增/变更的记忆">增量判定</button>
+            <button class="btn btn-sm" id="judgeFullBtn"
+                    title="忽略水位，全部重判（慢，通常只在改过项目卡片后需要）">全量</button>`;
     }
 
     // 左栏正文：项目卡片列表（租户名单不在界面展示，由管理员直接下达配置）
@@ -134,7 +137,15 @@ function paintProjects() {
     renderDetailPanel(false);
 
     const judgeAllBtn = el("judgeAllBtn");
-    if (judgeAllBtn) judgeAllBtn.onclick = () => judgeAllProjects(false);
+    if (judgeAllBtn) judgeAllBtn.onclick = () => judgeAllProjects(false, { incremental: true });
+    const judgeFullBtn = el("judgeFullBtn");
+    if (judgeFullBtn) {
+        judgeFullBtn.onclick = () => {
+            if (!window.confirm("全量重判会忽略时间水位，把所有命中项目的记忆重新判一遍（很慢）。"
+                + "\n\n确定继续？")) return;
+            judgeAllProjects(false, { incremental: false });
+        };
+    }
     if (typeof paintBatchJudge === "function") paintBatchJudge();
 
 }

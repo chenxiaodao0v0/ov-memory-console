@@ -48,10 +48,15 @@ function mergeBatchReports(base, next) {
         by_stage: stages,
         pending: next.pending || 0,
         filtered: next.filtered || 0,
+        mode: next.mode || base.mode,
+        watermark: next.watermark || base.watermark,
+        message: next.message || base.message,
     };
 }
 
-async function judgeAllProjects(apply) {
+async function judgeAllProjects(apply, options) {
+    // 默认走增量：只判上次之后新增/变更的候选。全量要显式传 incremental:false
+    const incremental = !options || options.incremental !== false;
     cancelBatchJudge();
     const controller = new AbortController();
     BATCH_STATE.controller = controller;
@@ -70,7 +75,8 @@ async function judgeAllProjects(apply) {
             const part = await api("/api/projects/judge-all", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ apply: Boolean(apply), skip: [...skip] }),
+                body: JSON.stringify({ apply: Boolean(apply), skip: [...skip],
+                                       incremental }),
                 signal: controller.signal,
             });
             if (!running()) return;
@@ -80,6 +86,7 @@ async function judgeAllProjects(apply) {
             paintBatchJudge();
 
             if (!part.pending) break;
+            if (!part.judged && !(part.judged_uris || []).length) break;
             setStatus(`已判 ${BATCH_STATE.result.judged} 条，还剩 ${part.pending} 条…`);
         }
         const result = BATCH_STATE.result || {};
@@ -154,6 +161,7 @@ function batchJudgeHtml(report) {
             <button class="btn btn-sm" id="batchClearBtn">清除</button>
         </div>
         <div class="panel-note">
+            ${String(report.mode || "").startsWith("incremental") ? "增量：只判水位之后新增/变更的记忆。" : ""}
             一次检索预筛 → 每条记忆只判一次、一次性比对全部项目卡片。
             ${report.filtered ? `另有各项目合计 ${report.filtered} 条低于相似度下限未送判定。` : ""}
             ${report.elapsed_ms ? `耗时 ${(report.elapsed_ms / 1000).toFixed(1)}s。` : ""}
@@ -191,11 +199,18 @@ function loadBatchReport() {
 /** 左栏摘要卡（收件箱上方）：判定完就一直留着，点「查看」看详情 */
 function batchSummaryHtml(report) {
     const total = countToPull(report);
+    const incremental = String(report.mode || "").startsWith("incremental");
+    const modeText = report.mode ? (incremental ? "增量" : "全量") : "";
+    const watermark = report.watermark ? `自 ${report.watermark.slice(5, 16).replace("T", " ")}` : "";
     return `<div class="batch-summary">
         <div class="batch-summary-main">
-            <div class="batch-summary-title">批量判定</div>
+            <div class="batch-summary-title">批量判定${
+                modeText ? ` <span class="batch-mode">${modeText}</span>` : ""}</div>
             <div class="batch-summary-line">判 ${report.judged || 0} 条 · 待归入 ${total} 条${
-                report.rejected ? ` · 不属于 ${report.rejected} 条` : ""}</div>
+                report.rejected ? ` · 不属于 ${report.rejected} 条` : ""}${
+                watermark ? ` · ${watermark}` : ""}</div>
+            ${report.message && !report.judged
+                ? `<div class="batch-summary-note">${esc(report.message)}</div>` : ""}
         </div>
         <span class="grow"></span>
         <button class="btn btn-sm" id="openBatchDrawer">查看</button>

@@ -1431,3 +1431,13 @@
     background: transparent;
 }
 .cmp-drawer .batch-judge > .panel-head { padding: 0 0 10px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }
+
+.batch-mode {
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    color: var(--text-2);
+    font-size: 10px;
+    font-weight: 500;
+}
+.batch-summary-note { margin-top: 3px; font-size: 11px; color: var(--text-3); }
