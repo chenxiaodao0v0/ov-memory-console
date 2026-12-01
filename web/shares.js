@@ -152,6 +152,7 @@ async function renderSharesPage() {
                     <span class="grow"></span>
                     ${shTopPagerHtml(data)}
                     <button class="btn btn-sm" id="checkDupes">检查重复</button>
+                    <button class="btn btn-sm" id="cleanMissing">清理失效</button>
                     <button class="btn btn-sm" id="checkOrphans">检查未登记副本</button>
                     <button class="btn btn-sm" id="refreshShares">刷新</button>
                 </div>
@@ -275,6 +276,52 @@ function bindSharesPage(owners, data) {
     document.addEventListener("keydown", shareDrawerEsc);
 
     el("refreshShares").onclick = () => { shareOrphanHtml = ""; renderSharesPage(); };
+    const missBtn = el("cleanMissing");
+    if (missBtn) {
+        missBtn.onclick = async () => {
+            missBtn.disabled = true;
+            const label = missBtn.textContent;
+            missBtn.textContent = "检查中…";
+            let data;
+            try {
+                data = await api("/api/shares/missing");
+            } catch (error) {
+                setStatus(`检查失败：${error.message}`, "err");
+                missBtn.disabled = false;
+                missBtn.textContent = label;
+                return;
+            }
+            missBtn.textContent = label;
+            missBtn.disabled = false;
+            if (!data.count) {
+                setStatus("没有失效记录：所有共享文件都还在", "ok");
+                return;
+            }
+            const sample = (data.missing || []).slice(0, 3)
+                .map((item) => item.share_uri.split("/").slice(-2).join("/")).join("\n");
+            if (!window.confirm(
+                `发现 ${data.count} 条失效记录（账本还在，共享区文件已不存在）：\n\n`
+                + `${sample}\n\n确认把它们从清单里清掉？\n（只改登记表状态，不删除任何文件）`)) {
+                return;
+            }
+            missBtn.disabled = true;
+            missBtn.textContent = "清理中…";
+            try {
+                const res = await api("/api/shares/missing/clean", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({}),
+                });
+                setStatus(`已清理 ${res.revoked} 条失效记录`, "ok");
+                await renderSharesPage();
+            } catch (error) {
+                setStatus(`清理失败：${error.message}`, "err");
+            }
+            missBtn.disabled = false;
+            missBtn.textContent = label;
+        };
+    }
+
     const dupBtn = el("checkDupes");
     if (dupBtn) {
         dupBtn.onclick = async () => {
@@ -405,7 +452,14 @@ async function openShareDrawer(shareId, title) {
         SHARE_BODY_CACHE.set(shareId, html);
         body.innerHTML = html;
     } catch (error) {
-        body.innerHTML = `<div class="notice err">读取失败：${esc(error.message)}</div>`;
+        const text = String(error.message || "");
+        const gone = /not found|404/i.test(text);
+        body.innerHTML = gone
+            ? `<div class="notice err">
+                这条共享已失效：共享区文件已不存在（可能来自已删除的团队目录）。<br>
+                可在页面顶部点「清理失效」把它从清单里清掉。
+               </div>`
+            : `<div class="notice err">读取失败：${esc(text)}</div>`;
     }
 }
 

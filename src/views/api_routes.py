@@ -52,7 +52,9 @@ from src.views.jobviews import (route_job_active, route_job_get, route_job_recen
                       route_job_start)
 from src.views.shareviews import (route_conflict_check, route_conflict_list,
                         route_conflict_record, route_share_dedupe,
-                        route_share_duplicates, route_share_owners, route_shares)
+                        route_share_duplicates, route_share_missing,
+                        route_share_missing_clean, route_share_owners,
+                        route_shares)
 from src.views.composeviews import (route_compose_bundle, route_compose_case,
                         route_compose_cases,
                         route_compose_preview, route_compose_publish,
@@ -670,6 +672,8 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/shares"): route_shares,
     ("GET", "/api/shares/owners"): route_share_owners,
     ("GET", "/api/shares/duplicates"): route_share_duplicates,
+    ("GET", "/api/shares/missing"): route_share_missing,
+    ("POST", "/api/shares/missing/clean"): route_share_missing_clean,
     ("POST", "/api/shares/dedupe"): route_share_dedupe,
     ("GET", "/api/share/content"): route_share_content,
     ("GET", "/api/share/orphans"): route_share_orphans,

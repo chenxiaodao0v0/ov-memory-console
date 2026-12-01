@@ -518,6 +518,51 @@ class ShareService:
             row["total"] = row["active"] + row["revoked"]
         return sorted(agg.values(), key=lambda item: (-item["active"], item["owner"]))
 
+    def find_missing(self) -> list[dict[str, Any]]:
+        """找出「账本里生效、但共享区文件已不存在」的记录（典型：已删除的 team-memory）。
+
+        按父目录各列一次，避免逐条 404 探测。团队目录整体不存在时直接整批判失效。
+        """
+        with self.store._connect() as conn:
+            records = conn.execute(
+                "SELECT share_id, owner_user_id, share_uri, category, team_id, shared_at"
+                " FROM shared_assets WHERE status <> 'revoked'").fetchall()
+
+        by_dir: dict[str, list[dict[str, Any]]] = {}
+        for row in records:
+            record = dict(row)
+            parent = str(record["share_uri"]).rsplit("/", 1)[0]
+            by_dir.setdefault(parent, []).append(record)
+
+        admin_key, _ = self.client.admin_key()
+        missing: list[dict[str, Any]] = []
+        dir_state: dict[str, set[str] | None] = {}
+        for parent, rows in by_dir.items():
+            if parent not in dir_state:
+                try:
+                    nodes = self.client.list_tree(admin_key, parent)
+                    dir_state[parent] = {str(node.get("uri") or "")
+                                         for node in nodes if not node.get("isDir")}
+                except OVError:
+                    dir_state[parent] = None            # 目录不存在：整批失效
+            existing = dir_state[parent]
+            for record in rows:
+                if existing is None or str(record["share_uri"]) not in existing:
+                    missing.append(record)
+        return sorted(missing, key=lambda item: item["shared_at"], reverse=True)
+
+    def revoke_missing(self) -> dict[str, Any]:
+        """把失效记录标记为 revoked（只改登记表，不碰 OV）。"""
+        missing = self.find_missing()
+        now = utc_now()
+        with self.store._connect() as conn:
+            for record in missing:
+                conn.execute(
+                    "UPDATE shared_assets SET status = 'revoked', revoked_at = ?"
+                    " WHERE share_id = ?", (now, record["share_id"]))
+        return {"revoked": len(missing),
+                "sample": [r["share_uri"] for r in missing[:5]]}
+
     def duplicate_report(self) -> dict[str, Any]:
         """诊断「重复内容」：团队历史记录 + 同 (owner, src_uri, team) 的重复登记。
 

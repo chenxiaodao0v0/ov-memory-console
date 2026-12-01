@@ -60,6 +60,22 @@ def route_share_owners(client: OVClient, query: dict[str, list[str]],
             "total": len(owners)}
 
 
+def route_share_missing(client: OVClient, query: dict[str, list[str]],
+                        body: dict[str, Any] | None) -> dict[str, Any]:
+    """共享清单：列出「账本生效但文件已不存在」的失效记录。"""
+    missing = client.share_service.find_missing()
+    return {"missing": missing, "count": len(missing)}
+
+
+def route_share_missing_clean(client: OVClient, query: dict[str, list[str]],
+                              body: dict[str, Any] | None) -> dict[str, Any]:
+    """把失效记录标记为已撤销（只改登记表，不删 OV 文件）。"""
+    result = client.share_service.revoke_missing()
+    audit(client.config.audit_log, {"action": "share_revoke_missing",
+                                    "revoked": result["revoked"]})
+    return {**result, "ok": True}
+
+
 def route_share_duplicates(client: OVClient, query: dict[str, list[str]],
                             body: dict[str, Any] | None) -> dict[str, Any]:
     """共享清单：诊断重复内容（团队历史记录 + 重复登记）。"""
