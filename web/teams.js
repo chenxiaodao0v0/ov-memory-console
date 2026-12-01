@@ -375,17 +375,13 @@ async function openCreateTeam() {
 
     const grid = el("pickerGrid");
     grid.innerHTML = `<section class="tm-create">
-        <header class="tm-head">
-            <button class="link-back" id="createBack">← 返回</button>
-            <div>
-                <h2 class="tm-title">新建团队</h2>
-                <p class="tm-sub">一个团队 = 一个共享记忆空间 + 一批成员持续回流</p>
-            </div>
+        <div class="tm-topline">
+            <button class="tm-back" id="createBack">← 返回团队列表</button>
             <span class="grow"></span>
             <span class="tm-acl ${acl.enabled ? "is-on" : "is-off"}">
                 账号权限${acl.enabled ? "已启用" : "未启用"}
             </span>
-        </header>
+        </div>
 
         <div class="tm-points">
             <div class="tm-point">

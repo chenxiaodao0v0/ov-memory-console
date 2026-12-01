@@ -116,15 +116,32 @@
     box-shadow: var(--shadow-sm);
     text-align: left;
 }
-.tm-head { display: flex; align-items: flex-start; gap: 12px; }
-.tm-title {
-    margin: 2px 0 0;
-    font-size: var(--fs-lg);
-    line-height: var(--lh-lg);
-    font-weight: 600;
+.tm-topline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border);
+}
+.tm-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 11px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: var(--bg-page);
+    color: var(--text-2);
+    font-size: var(--fs-xs);
+    font-family: inherit;
+    cursor: pointer;
+    transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+.tm-back:hover {
+    border-color: var(--text-2);
+    background: var(--bg-hover);
     color: var(--text-1);
 }
-.tm-sub { margin-top: 2px; font-size: var(--fs-xs); line-height: 1.5; color: var(--text-2); }
 .tm-acl { flex-shrink: 0; padding: 2px 9px; border-radius: 999px; font-size: 11px; }
 .tm-acl.is-on { color: var(--success); background: var(--success-light); }
 .tm-acl.is-off { color: var(--danger); background: var(--danger-light); }
