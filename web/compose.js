@@ -9,7 +9,7 @@ const composeState = {
     total: 0,
     page: 1,
     pages: 1,
-    size: 20,
+    size: 10,
     query: "",
     picked: "",               // 选中的案例 URI（单选：一次只分享一个案例）
     preview: null,            // 生成结果
@@ -20,7 +20,7 @@ const composeState = {
 };
 
 const COMPOSE_PAGE_SIZES = [10, 20, 50];
-const COMPOSE_PAGE_SIZE = 20;
+const COMPOSE_PAGE_SIZE = 10;
 // 生成任务的本地记录：刷新页面后据此恢复进度与结果
 const COMPOSE_TASK_KEY = "ov.compose.task";
 // 生成结果保留 10 分钟：与服务端任务保留期一致，刷新/切页回来还能看
