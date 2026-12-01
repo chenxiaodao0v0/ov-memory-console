@@ -257,6 +257,11 @@ def _guard_placeholders(converted: str, args: Iterable[Any], original: str) -> N
         )
 
 
+def configured() -> bool:
+    """连接池是否已初始化。单元测试/脚本没配库时，调用方据此跳过台账写入。"""
+    return _pool is not None
+
+
 @contextmanager
 def connect() -> Iterator[Conn]:
     """开一个事务：正常退出提交，异常回滚，连接归还池子。"""

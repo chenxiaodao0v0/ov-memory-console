@@ -448,6 +448,46 @@ def route_projects_judge_all(client: OVClient, query: dict[str, list[str]],
                                 incremental=incremental, since=since)
     return report.to_dict()
 
+def route_projects_pending(client: OVClient, query: dict[str, list[str]],
+                          body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """待归入清单：判定结论存在服务端，刷新/换端都能看到。"""
+    from src.domain.tenantmem import decisions
+    from src.domain.tenantmem.projects import list_projects
+
+    key, _ = _require_admin(client)
+    data = decisions.summary()
+    names = {str(p.get("project_id")): str(p.get("name") or "")
+             for p in list_projects(client, key)}
+    for group in data["groups"]:
+        group["project_name"] = names.get(group["project_id"], "") or group["project_id"]
+    return data
+
+
+def route_projects_apply_pending(client: OVClient, query: dict[str, list[str]],
+                                 body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """按台账归入：重读正文 → 校验摘要 → 写盘。全程不调模型。"""
+    from src.domain.tenantmem import decisions
+
+    payload = body or {}
+    raw = payload.get("uris")
+    uris = [str(uri) for uri in raw] if isinstance(raw, list) and raw else None
+    _require_admin(client)
+    return decisions.apply_pending(client, uris)
+
+
+def route_projects_discard_pending(client: OVClient, query: dict[str, list[str]],
+                                   body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """丢弃待归入（判定结论作废，不写盘）。"""
+    from src.domain.tenantmem import decisions
+
+    payload = body or {}
+    raw = payload.get("uris")
+    uris = [str(uri) for uri in raw] if isinstance(raw, list) and raw else None
+    _require_admin(client)
+    return {"discarded": decisions.discard(uris),
+            "remaining": len(decisions.list_pending())}
+
+
 def route_project_stakeholder_backfill(client: OVClient, query: dict[str, list[str]],
                                        body: dict[str, Any] | None) -> dict[str, Any]:
     """按客户名回填一个项目里所有记忆的干系人（纯字面匹配，不调模型）。

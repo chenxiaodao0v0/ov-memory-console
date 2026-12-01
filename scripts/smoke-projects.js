@@ -294,27 +294,26 @@ const TEST_BODY = `
         && saveCall[2].members.every((m) => typeof m.user === "string" && typeof m.level === "string"));
     ok("管理员随成员一起提交", saveCall && saveCall[2].admin === "alice");
 
-    // 批量判定结果的渲染（一次检索预筛 → 每条记忆对全部卡片判一次）
-    const batchHtml = batchJudgeHtml({
-        judged: 26, pending: 0, filtered: 798, rejected: 3, wrote: 0, elapsed_ms: 46000,
-        groups: [
-            { project_id: "aitr", name: "AI陪练", to_pull: [
-                { title: "陪练系统", probability: 0.98, reason: "内容为陪练系统业务" },
-                { title: "陪练任务造数配置", probability: 0.95, reason: "属于陪练任务造数" }] },
-            { project_id: "payment", name: "支付对接", to_pull: [
-                { title: "代报名支付回调隔离", probability: 0.97, reason: "支付回调逻辑" }] },
+    // 待归入清单的渲染（判定结论来自服务端台账，归入时不再调模型）
+    PENDING = {
+        total: 4, loaded: true, error: "", labelled: [
+            { landing_kind: "inbox", items: [{ title: "某客户报名讨论" }] },
         ],
-        labelled: [{ title: "某客户报名讨论", landing_kind: "inbox" }],
-        by_stage: { l1: 2, l2: 24 },
-    });
-    ok("批量结果按项目分组", batchHtml.includes("AI陪练") && batchHtml.includes("支付对接"));
-    ok("批量结果显示条数", batchHtml.includes("判 26 条") && batchHtml.includes("待归入 3"));
-    ok("批量结果有全部归入按钮", batchHtml.includes("全部归入"));
-    ok("批量结果显示模型理由", batchHtml.includes("支付回调逻辑"));
-    ok("批量结果显示未送判定数", batchHtml.includes("798"));
-    ok("批量结果展示收件箱落点", batchHtml.includes("收件箱"));
-    ok("无分组时给出空态", batchJudgeHtml({ judged: 5, pending: 0, groups: [],
-        labelled: [], rejected: 5 }).includes("没有判给任何项目"));
+        groups: [
+            { project_id: "aitr", project_name: "AI陪练", items: [
+                { title: "陪练系统", confidence: 0.98, reason: "内容为陪练系统业务" },
+                { title: "陪练任务造数配置", confidence: 0.95, reason: "属于陪练任务造数" }] },
+            { project_id: "payment", project_name: "支付对接", items: [
+                { title: "代报名支付回调隔离", confidence: 0.97, reason: "支付回调逻辑" }] },
+        ],
+    };
+    const pendingHtml = pendingGroupsHtml();
+    ok("待归入按项目分组", pendingHtml.includes("AI陪练") && pendingHtml.includes("支付对接"));
+    ok("待归入显示条数", pendingHtml.includes("badge"));
+    ok("待归入显示模型理由", pendingHtml.includes("支付回调逻辑"));
+    ok("待归入展示收件箱落点", pendingHtml.includes("收件箱"));
+    ok("空清单给出空态", (PENDING = { total: 0, groups: [], labelled: [], loaded: true,
+        error: "" }, pendingGroupsHtml().includes("没有待归入")));
     ok("Jev 不可用时会提示", jevStatusBar.call(null) !== undefined);
     // 默认后端是生成式大模型
     PROJECT_STATE.jev = { ok: false, backend: "genllm", message: "连不上" };
@@ -546,32 +545,27 @@ const TEST_BODY = `
         && detailHtml.includes("<details"));
     ok("详情含来源", detailHtml.includes("viking://user/alice"));
 
-    // 判定跑完后：左栏出现摘要（不再塞进项目卡片详情），完整结果在抽屉里
-    // 线上现象：判定完按钮没反应 —— 必须保证每次重绘都重新绑事件
-    BATCH_STATE.result = {
-        judged: 323, pending: 0, filtered: 0, rejected: 78, wrote: 0, elapsed_ms: 1000,
-        groups: [{ project_id: "aitr", name: "AI陪练", to_pull: [{ title: "陪练系统", probability: 0.99 }] }],
-        labelled: [], by_stage: { l2: 245 }, judged_uris: ["u1"],
-    };
+    // 判定跑完后：左栏出现「待归入 N 条」摘要（不再塞进项目卡片详情）
+    BATCH_STATE.last = { judged: 3, rejected: 1, mode: "incremental(since=x)", message: "" };
     BATCH_STATE.running = false;
+    PENDING = {
+        total: 2, loaded: true, error: "",
+        groups: [{ project_id: "aitr", project_name: "AI陪练",
+                   items: [{ title: "陪练系统", confidence: 0.99 }] }],
+        labelled: [],
+    };
     el("batchJudgeHost").innerHTML = "";
     paintBatchJudge();
-    ok("判定完成后左栏出现摘要", el("batchJudgeHost").innerHTML.includes("batch-summary"));
+    const summaryHtml = el("batchJudgeHost").innerHTML;
+    ok("判定完成后左栏出现摘要", summaryHtml.includes("batch-summary"));
+    ok("摘要显示待归入条数", summaryHtml.includes("待归入 2 条"));
+    ok("摘要显示增量标记", summaryHtml.includes("batch-mode"));
     ok("摘要的「查看」绑上了事件", typeof el("openBatchDrawer").onclick === "function");
     ok("摘要的「归入」绑上了事件", typeof el("batchApplyMini").onclick === "function");
-    openBatchJudgeDrawer();
-    ok("抽屉里「全部归入」绑上了事件", typeof el("batchApplyBtn").onclick === "function");
-    ok("抽屉里「清除」绑上了事件", typeof el("batchClearBtn").onclick === "function");
-    ok("抽屉渲染完整结果（分组+落点）",
-        el("batchJudgeHost").innerHTML.indexOf("batch-summary") >= 0);
+    ok("归入走 apply-pending（不调模型）", String(applyPending).includes("apply-pending"));
+    ok("丢弃走 discard-pending", String(discardPending).includes("discard-pending"));
+    ok("判定只判不落盘", String(judgeAllProjects).includes("apply: false"));
     closeBatchJudgeDrawer();
-    // 运行中重绘也必须绑（点击会被忽略）
-    BATCH_STATE.running = true;
-    paintBatchJudge();
-    ok("运行中重绘仍有摘要且按钮可用", typeof el("batchApplyMini").onclick === "function");
-    BATCH_STATE.running = false;
-    BATCH_STATE.result = null;
-    saveBatchReport(null);
 
     // 批量判定互斥与结果合并
     ok("空闲时取消返回 false", cancelBatchJudge() === false);
@@ -589,10 +583,10 @@ const TEST_BODY = `
                  labelled: [{ title: "C" }] };
     const bm = mergeBatchReports(mergeBatchReports(null, b1), b2);
     ok("批量续判计数累加", bm.judged === 3 && bm.rejected === 1);
-    ok("批量续判按项目合并分组", bm.groups.length === 1 && bm.groups[0].to_pull.length === 2);
     ok("批量续判累积已判 URI", bm.judged_uris.length === 3);
     ok("批量续判阶段累加", bm.by_stage.l2 === 3 && bm.by_stage.l1 === 1);
-    ok("待归入统计正确", countToPull(bm) === 2);
+    ok("待归入条数来自服务端台账", typeof loadPending === "function"
+        && String(loadPending).includes("/api/projects/pending"));
 
     // 租户名单面板（从「记忆规则设置」页搬进项目记忆页）
     document.getElementById("whitelistHost").innerHTML = "";

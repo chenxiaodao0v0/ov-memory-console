@@ -206,6 +206,30 @@ ALTER TABLE collect_row ADD COLUMN IF NOT EXISTS space_uri text DEFAULT '';
 
 -- ============ 会话搬运台账 ============
 
+-- ============ 项目判定的待归入台账 ============
+-- 判定一次很贵（每条记忆一次模型调用），结论要能存下来：
+-- 判定写 pending，归入按台账写盘（不调模型）。uri 做主键 → 同一记忆重复判定只更新结论。
+CREATE TABLE IF NOT EXISTS project_decisions (
+  uri           text PRIMARY KEY,
+  owner         text NOT NULL,
+  title         text DEFAULT '',
+  category      text DEFAULT '',
+  project_id    text DEFAULT '',
+  landing_kind  text NOT NULL DEFAULT 'drop',
+  landing_uri   text DEFAULT '',
+  confidence    double precision DEFAULT 0,
+  stage         text DEFAULT '',
+  decision_kind text DEFAULT '',
+  stakeholder   text DEFAULT '',
+  reason        text DEFAULT '',
+  content_hash  text DEFAULT '',
+  mod_time      text DEFAULT '',
+  status        text NOT NULL DEFAULT 'pending',
+  error         text DEFAULT '',
+  judged_at     text DEFAULT '',
+  applied_at    text DEFAULT ''
+);
+
 -- ============ 索引 ============
 -- ux_share_active：表达式索引要单独加括号。
 -- 用 COALESCE(team_id,'') 是因为「共享到全员区」时 team_id 为 NULL，而 SQLite/PG
@@ -219,6 +243,7 @@ CREATE INDEX IF NOT EXISTS ix_share_status ON shared_assets (status);
 CREATE INDEX IF NOT EXISTS idx_sync_queue ON team_sync (status, next_retry_at);
 CREATE INDEX IF NOT EXISTS ix_copy_member ON memory_copy (team_id, member, state);
 CREATE INDEX IF NOT EXISTS ix_distill_user ON distill_runs (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_pd_status ON project_decisions (status, judged_at DESC);
 CREATE INDEX IF NOT EXISTS idx_collect_row_target ON collect_row (target);
 CREATE INDEX IF NOT EXISTS idx_collect_batch_time ON collect_batch (started_at);
 -- 规则卡片按 rule_id 聚合，没有这条索引会全表扫

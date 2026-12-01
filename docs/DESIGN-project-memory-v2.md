@@ -130,6 +130,9 @@ members: [alice, bob, zhangsan]
              都没有 → 不归集
   ④ 没判完 → 返回 pending，带上已判 URI 续跑，直到 pending=0
                一次执行就是一个完整、幂等的收敛过程（定时任务只要跑到 pending=0）
+  ⑤ 判定结论写进 `project_decisions` 台账（pending）
+       · 归入（apply-pending）按台账重读正文、校验摘要后写盘，**不再调模型**
+       · 同一记忆重复判定只更新结论；已在 pending 的 URI 直接跳过，不重复判
 ```
 
 **为什么是「批量」而不是「按项目逐个判」**（这一点决定了能不能做定时调度）：
@@ -1008,7 +1011,10 @@ events/trajectories 的入选量从 147 涨到 205。
 | GET | `/api/projects/detail?id=` | 元数据 + 记忆列表 + **实时 ACL 快照** |
 | POST | `/api/projects/delete` | 删除项目，需 `confirm` 等于项目 ID |
 | GET | `/api/projects/inbox` | 收件箱：按客户计数 + 最老天数 |
-| POST | `/api/projects/judge-all` | **批量判定（主入口）**：一次检索预筛 → 每条记忆对全部卡片判一次。body `{apply, skip, limit, min_score}`；返回 `pending` + `judged_uris`，把 `judged_uris` 作为下一轮 `skip` 续跑直到 `pending=0` |
+| POST | `/api/projects/judge-all` | **批量判定（主入口）**：一次检索预筛 → 每条记忆对全部卡片判一次。body `{apply, skip, limit, min_score, incremental}`；返回 `pending` + `judged_uris` + `queued`（写入台账条数），把 `judged_uris` 作为下一轮 `skip` 续跑直到 `pending=0` |
+| GET | `/api/projects/pending` | 待归入清单：按项目分组 + 收件箱/产品空间落点 |
+| POST | `/api/projects/apply-pending` | 按台账归入（重读正文、校验摘要后写盘，零模型调用）；body `{uris?}` 可只归入指定几条 |
+| POST | `/api/projects/discard-pending` | 丢弃待归入结论（不写盘） |
 | POST | `/api/projects/judge` | 只判单个项目（`id`），排查用；日常与定时调度走 judge-all |
 | GET | `/api/jev/health` | 判定后端状态（`backend` / `model` / `force_review`） |
 | GET/POST | `/api/tenant/whitelist` | 租户名单（客户标签候选来源） |

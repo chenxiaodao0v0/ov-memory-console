@@ -137,16 +137,16 @@ function paintProjects() {
     renderDetailPanel(false);
 
     const judgeAllBtn = el("judgeAllBtn");
-    if (judgeAllBtn) judgeAllBtn.onclick = () => judgeAllProjects(false, { incremental: true });
+    if (judgeAllBtn) judgeAllBtn.onclick = () => judgeAllProjects({ incremental: true });
     const judgeFullBtn = el("judgeFullBtn");
     if (judgeFullBtn) {
         judgeFullBtn.onclick = () => {
             if (!window.confirm("全量重判会忽略时间水位，把所有命中项目的记忆重新判一遍（很慢）。"
                 + "\n\n确定继续？")) return;
-            judgeAllProjects(false, { incremental: false });
+            judgeAllProjects({ incremental: false });
         };
     }
-    if (typeof paintBatchJudge === "function") paintBatchJudge();
+    if (typeof refreshPending === "function") refreshPending();
 
 }
 

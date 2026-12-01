@@ -44,7 +44,9 @@ from src.views.projectviews import (route_project_stakeholders,route_jev_health,
                                     route_project_judge, route_project_memory,
                                     route_project_milestones,
                                     route_projects, route_project_stakeholder_backfill,
-                                    route_projects_judge_all)
+                                    route_projects_apply_pending,
+                                    route_projects_discard_pending,
+                                    route_projects_judge_all, route_projects_pending)
 from src.domain.arbitration import (route_arbitration_decide, route_arbitration_detail,
                           route_arbitration_list, route_arbitration_stats)
 from src.domain.divergence import route_divergence, route_divergence_known
@@ -652,6 +654,9 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("POST", "/api/projects/judge"): route_project_judge,
     # 批量判定：一次检索预筛 → 每条记忆对全部项目卡片判一次（定时调度用这个）
     ("POST", "/api/projects/judge-all"): route_projects_judge_all,
+    ("GET", "/api/projects/pending"): route_projects_pending,
+    ("POST", "/api/projects/apply-pending"): route_projects_apply_pending,
+    ("POST", "/api/projects/discard-pending"): route_projects_discard_pending,
     # 收件箱处理：归入项目 / 丢弃
     ("POST", "/api/projects/inbox/move"): route_inbox_move,
     ("POST", "/api/projects/inbox/discard"): route_inbox_discard,

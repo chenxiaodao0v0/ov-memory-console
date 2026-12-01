@@ -25,7 +25,9 @@ from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.core import db
 from src.core.ovclient import OVClient, OVError
+from src.domain.tenantmem.collector import content_hash
 from src.domain.tenantmem.features import build_feature
 from src.domain.tenantmem.project_service import (
     JUDGE_LIMIT, JUDGE_MAX_SECONDS, JUDGE_WORKERS, MAX_CANDIDATES, MAX_PROJECTS,
@@ -33,6 +35,7 @@ from src.domain.tenantmem.project_service import (
     _existing_sources, _safe_search, _search_query, _store, _store_to_landing,
     _tenant_aliases, decide_memory, jev_settings,
 )
+from src.domain.tenantmem import decisions
 from src.domain.tenantmem.projects import list_projects
 
 SEARCH_ALL_LIMIT = 300   # 单项目并集上限的兜底（正常受 judge_limit 限制）
@@ -52,6 +55,7 @@ class BatchJudgeReport:
     groups: list[dict[str, Any]] = field(default_factory=list)  # 每个项目：id/name/to_pull
     labelled: list[dict[str, Any]] = field(default_factory=list)  # 落收件箱/产品空间
     judged_uris: list[str] = field(default_factory=list)          # 续判用
+    queued: int = 0                  # 本轮写入待归入台账的条数
     mode: str = ""                   # full / incremental(since=...)
     watermark: str = ""              # 本轮扫到的最大 modTime，成功后写回水位
     backend: str = ""
@@ -70,6 +74,7 @@ class BatchJudgeReport:
             "groups": self.groups,
             "labelled": self.labelled[:20],
             "judged_uris": self.judged_uris,
+            "queued": self.queued,
             "mode": self.mode,
             "watermark": self.watermark,
             "backend": self.backend,
@@ -247,6 +252,13 @@ def judge_all_projects(client: OVClient, key: str, *,
     if skipped:
         pool = [item for item in pool if str(item["entry"].get("uri") or "") not in skipped]
 
+    # 已经有待归入结论的记忆不必再判一次（同一批记忆反复点判定就是在白烧模型）
+    already = decisions.pending_uris() if db.configured() else set()
+    if already:
+        pool = [item for item in pool
+                if str(item["entry"].get("uri") or "") not in already]
+        stats["already_pending"] = len(already)
+
     tenants = _tenant_aliases()
     groups: dict[str, dict[str, Any]] = {
         p["project_id"]: {"project_id": p["project_id"], "name": p.get("name") or "",
@@ -273,6 +285,7 @@ def judge_all_projects(client: OVClient, key: str, *,
 
     # 并发判定（只算不写），到点就停，剩下的下一轮继续
     done: list[tuple[Any, Any, Any]] = []
+    pending_rows: list[dict[str, Any]] = []
     deadline = time.time() + budget
     pool_exec = ThreadPoolExecutor(max_workers=workers)
     futures = {pool_exec.submit(judge_one, item): item for item in pool}
@@ -302,22 +315,34 @@ def judge_all_projects(client: OVClient, key: str, *,
         report.judged_uris.append(str(item["entry"].get("uri") or ""))
         report.by_stage[decision.stage] = report.by_stage.get(decision.stage, 0) + 1
         payload = decision.to_dict()
+        landed = False
         if decision.landing_kind == "project" and decision.project_id:
             group = groups.get(decision.project_id)
             if group is not None:
                 group["to_pull"].append(payload)
-            if apply and _store(client, key, decision.project_id, item, feature, decision):
-                report.wrote += 1
+            if apply:
+                landed = _store(client, key, decision.project_id, item, feature, decision)
+                if landed:
+                    report.wrote += 1
         elif decision.landing_kind in ("inbox", "product"):
             report.labelled.append(payload)
-            if apply and _store_to_landing(client, key, admin, item, feature, decision):
-                report.wrote += 1
+            if apply:
+                landed = _store_to_landing(client, key, admin, item, feature, decision)
+                if landed:
+                    report.wrote += 1
         else:
             report.rejected += 1
+            continue
+        # 没落盘（判定模式，或写失败）→ 记进待归入台账，归入时按台账写，不再调模型
+        if not landed:
+            pending_rows.append(decisions.row_from_decision(
+                decision, item["entry"], content_hash(item.get("body") or "")))
 
     # 读不到正文的也算「处理过」，否则 pending 永远差那几条
     report.judged_uris.extend(unreadable)
     report.judged = len(done)
+    if pending_rows and db.configured():
+        report.queued = decisions.upsert(pending_rows)
     report.pending = max(0, len(pool) - report.judged - len(unreadable))
     report.groups = [groups[p["project_id"]] for p in projects if p["project_id"] in groups]
     # 水位只在「本轮结果真的落盘了」时推进：只判定不归入、或写入有失败、

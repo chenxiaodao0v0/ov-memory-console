@@ -32,6 +32,7 @@ TABLES = (
     "shared_assets", "share_audit", "teams", "team_members", "team_sync",
     "memory_copy", "agent_members", "agent_clients", "agent_events",
     "distill_runs", "collect_batch", "collect_row", "compose_share_cases",
+    "project_decisions",
 )
 
 _initialized = False
