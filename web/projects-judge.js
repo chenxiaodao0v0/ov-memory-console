@@ -92,7 +92,10 @@ function batchSummaryHtml() {
     const parts = [];
     if (stats.matched) parts.push(`命中 ${stats.matched}`);
     if (stats.below_threshold) parts.push(`低于阈值 ${stats.below_threshold}`);
-    if (stats.category_dropped) parts.push(`类别排除 ${stats.category_dropped}`);
+    if (stats.category_dropped) {
+        // 公司配置只收过程型记忆：不写清楚，用户只会看到「候选怎么这么少」
+        parts.push(`类别排除 ${stats.category_dropped}（只收 events / trajectories）`);
+    }
     if (stats.skipped_pending) parts.push(`跳过已有结论 ${stats.skipped_pending}`);
     if (stats.search_failed_users) parts.push(`检索失败 ${stats.search_failed_users} 人`);
     const statsLine = parts.length ? parts.join(" · ") : "";

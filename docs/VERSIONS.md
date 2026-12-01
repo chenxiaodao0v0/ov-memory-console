@@ -4,6 +4,7 @@
 
 | 版本 | 日期 | 一句话摘要 | 条目 |
 |---|---|---|---|
+| v0.71.1 | 2026-12-01 | 左栏摘要的「类别排除 N」后面补上「（只收 events / trajectories）」， | 2 |
 | v0.71.0 | 2026-12-01 | `judge_all_projects`：只有**增量**跳过 pending；**全量重判**包含 pending 里 | 6 |
 | v0.70.0 | 2026-12-01 | 新增 `src/domain/tenantmem/judge_job.py`：判定包成后台任务（`kind=judge` | 4 |
 | v0.69.0 | 2026-12-01 | 新表 `project_decisions`（以记忆 URI 为主键）：判定写 pending，归入按台账写盘； | 6 |

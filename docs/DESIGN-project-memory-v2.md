@@ -513,7 +513,7 @@ top-N 再判一遍：实测两轮重叠 9/10 条，`pending` 从 47 变成 49，
 两组**完全重叠**；负例里有 5 条被误归，confidence 全是 0.90~1.00。
 结论：**模型自评置信度对 genllm 没有区分度**，分档线只用于挡「模型自曝没把握」的极端情况，
 不承担自动放行职责 —— 与「默认不标待复核」的结论一致。
-| `exclude_categories` | `[]` | 不参与判定的记忆类别。默认全参与；`["events","trajectories"]` 可省时间 |
+| `exclude_categories` | `[]` | 不参与判定的记忆类别。默认全参与；公司在用配置是 `["cases","experiences","entities","preferences"]`（只收过程型，见 11.4.2），所以项目候选通常只有几条 |
 | `search_workers` | 6 | 检索并发度 |
 | `auto_threshold` / `review_threshold` | 0.90 / 0.70 | 仅在 `force_review=false` 时生效 |
 
