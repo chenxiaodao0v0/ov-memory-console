@@ -41,28 +41,35 @@ class AdminPrefixTest(unittest.TestCase):
         cls.thread.join(timeout=5)
 
     def _get(self, path):
-        """返回 (status, body_text)；HTTP 错误也读回 body 便于断言。"""
+        """返回 (status, body_text, final_url)；HTTP 错误也读回 body 便于断言。"""
         try:
             with urllib.request.urlopen(self.base + path, timeout=5) as resp:
-                return resp.status, resp.read().decode("utf-8")
+                return resp.status, resp.read().decode("utf-8"), resp.geturl()
         except urllib.error.HTTPError as exc:
-            return exc.code, exc.read().decode("utf-8")
+            return exc.code, exc.read().decode("utf-8"), ""
 
-    def test_admin_index_serves_html(self):
-        status, body = self._get("/admin")
+    def test_admin_index_redirects_to_trailing_slash(self):
+        """/admin 必须 302 到 /admin/，否则相对路径的 CSS/JS 会打到域名根路径。"""
+        status, body, url = self._get("/admin")
+        self.assertEqual(status, 200)
+        self.assertTrue(url.endswith("/admin/"), url)
+        self.assertIn("<!doctype html>", body.lower())
+
+    def test_admin_slash_serves_html(self):
+        status, body, _ = self._get("/admin/")
         self.assertEqual(status, 200)
         self.assertIn("<!doctype html>", body.lower())
 
     def test_unknown_admin_route_reports_stripped_path(self):
         """报错里显示剥掉前缀后的路径，证明 /admin 没进路由层。"""
-        status, body = self._get("/admin/api/does-not-exist")
+        status, body, _ = self._get("/admin/api/does-not-exist")
         self.assertEqual(status, 404)
         self.assertIn("未知路由 GET /api/does-not-exist", body)
         self.assertNotIn("/admin/api/does-not-exist", body)
 
     def test_root_unknown_route_still_works(self):
         """本地 8765 直连（无 /admin）行为不变。"""
-        status, body = self._get("/api/does-not-exist")
+        status, body, _ = self._get("/api/does-not-exist")
         self.assertEqual(status, 404)
         self.assertIn("未知路由 GET /api/does-not-exist", body)
 

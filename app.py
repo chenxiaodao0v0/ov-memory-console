@@ -82,7 +82,16 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         # 让下面的静态文件、路由、token 校验都按根路径工作——控制台自身
         # 无需认识 /admin，本地 8765 直连也照常工作。
         path = parsed.path
-        if path == "/admin" or path.startswith("/admin/"):
+        if path == "/admin":
+            # HTML 里的 CSS/JS 是相对路径（app.css 等）。访问 /admin（无尾斜杠）
+            # 时浏览器会把它们解析成 /app.css，打到域名根路径（OV Studio）而 404。
+            # 重定向到 /admin/ 后，相对路径才正确落在 /admin/app.css。
+            self.send_response(302)
+            self.send_header("Location", "/admin/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path.startswith("/admin/"):
             path = path[len("/admin"):] or "/"
         query = urllib.parse.parse_qs(parsed.query)
         if method == "GET" and path in ("/", "/index.html"):
