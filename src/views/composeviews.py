@@ -201,12 +201,12 @@ def route_compose_publish(client: OVClient,
     return {"bundle_id": bundle_id, "published": published, "failed": failed}
 
 
-def route_compose_published(client: OVClient,
-                            query: dict[str, list[str]]) -> dict[str, Any]:
-    """列出自己分享过的文档（按 bundle 聚合，便于整份撤回）。"""
-    user = _need((query.get("user") or [""])[0], "user")
-    records = client.share_service.store.list([STATUS_ACTIVE, STATUS_REVOKED],
-                                              owner=user)
+def _bundle_groups(records: list[Any]) -> list[dict[str, Any]]:
+    """把共享记录按 bundle 聚合成「已分享」列表。
+
+    **只保留还有生效目标的 bundle**：全部撤回（失效）的不再显示——
+    列表里一堆已撤销的条目没有操作价值，只会让人以为还分享着。
+    """
     groups: dict[str, dict[str, Any]] = {}
     for rec in records:
         note = getattr(rec, "sync_policy", "") or ""
@@ -221,11 +221,27 @@ def route_compose_published(client: OVClient,
         group["targets"].append({
             "share_id": rec.share_id, "scope": "team" if rec.team_id else "global",
             "team_id": rec.team_id, "uri": rec.share_uri, "status": rec.status})
+    visible: list[dict[str, Any]] = []
     for group in groups.values():
+        if not any(item["status"] == STATUS_ACTIVE for item in group["targets"]):
+            continue                      # 全部失效：不展示
         group["targets"].sort(key=lambda t: (t["scope"], t["team_id"] or ""))
-    return {"total": len(groups),
-            "bundles": sorted(groups.values(), key=lambda g: g["created_at"],
-                              reverse=True)}
+        group["active_count"] = sum(1 for t in group["targets"] if t["status"] == STATUS_ACTIVE)
+        visible.append(group)
+    return sorted(visible, key=lambda g: g["created_at"], reverse=True)
+
+
+def route_compose_published(client: OVClient,
+                            query: dict[str, list[str]]) -> dict[str, Any]:
+    """列出自己分享过的文档（按 bundle 聚合，便于整份撤回）。
+
+    只返回**仍然生效**的：全部撤回的整包不出现（见 `_bundle_groups`）。
+    """
+    user = _need((query.get("user") or [""])[0], "user")
+    records = client.share_service.store.list([STATUS_ACTIVE, STATUS_REVOKED],
+                                              owner=user)
+    bundles = _bundle_groups(records)
+    return {"total": len(bundles), "bundles": bundles}
 
 
 def route_compose_bundle(client: OVClient,
