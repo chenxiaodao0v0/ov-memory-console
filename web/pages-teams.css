@@ -256,9 +256,8 @@
 /* ---------- 团队页（结构优先，尽量减少长句） ---------- */
 .tm-page { display: flex; flex-direction: column; gap: 16px; }
 .tm-page-head { display: flex; align-items: flex-start; gap: 16px; }
-.tm-page-title { margin: 0; font-size: var(--fs-lg); line-height: var(--lh-lg); color: var(--text-1); }
 .tm-page-sub {
-    margin: 4px 0 0;
+    margin: 0;
     max-width: 720px;
     font-size: var(--fs-xs);
     line-height: 1.65;

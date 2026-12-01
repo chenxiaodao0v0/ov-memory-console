@@ -97,11 +97,8 @@ async function renderTeamsPage() {
     renderPage("teams", `
         <div class="tm-page">
             <header class="tm-page-head">
-                <div>
-                    <h2 class="tm-page-title">团队</h2>
-                    <p class="tm-page-sub">每个团队有一个共享记忆空间；成员由你添加，
-                        他们打开 App 就能看到自己在哪些团队，并在 App 里切换记忆归属。</p>
-                </div>
+                <p class="tm-page-sub">每个团队有一个共享记忆空间；成员由你添加，
+                    他们打开 App 就能看到自己在哪些团队，并在 App 里切换记忆归属。</p>
                 <button class="btn btn-primary" id="newTeamBtn">+ 新建团队</button>
             </header>
             ${cards
