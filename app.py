@@ -77,20 +77,27 @@ class ConsoleHandler(BaseHTTPRequestHandler):
 
     def _dispatch(self, method: str) -> None:
         parsed = urllib.parse.urlparse(self.path)
+        # 平台部署时控制台挂在 OV 域名的 /admin 子路径下，网关做路径透传
+        # （不剥前缀），请求到这儿仍是 /admin/api/...。统一剥掉前缀，
+        # 让下面的静态文件、路由、token 校验都按根路径工作——控制台自身
+        # 无需认识 /admin，本地 8765 直连也照常工作。
+        path = parsed.path
+        if path == "/admin" or path.startswith("/admin/"):
+            path = path[len("/admin"):] or "/"
         query = urllib.parse.parse_qs(parsed.query)
-        if method == "GET" and parsed.path in ("/", "/index.html"):
+        if method == "GET" and path in ("/", "/index.html"):
             self._send_index()
             return
-        if method == "GET" and parsed.path == DOWNLOAD_PATH:
+        if method == "GET" and path == DOWNLOAD_PATH:
             self._send_installer()
             return
-        if method == "GET" and self._send_static(parsed.path):
+        if method == "GET" and self._send_static(path):
             return
-        route = ROUTES.get((method, parsed.path))
+        route = ROUTES.get((method, path))
         if route is None:
-            self._send_json(HTTP_NOT_FOUND, {"error": f"未知路由 {method} {parsed.path}"})
+            self._send_json(HTTP_NOT_FOUND, {"error": f"未知路由 {method} {path}"})
             return
-        if not self._token_ok(parsed, query):
+        if not self._token_ok(path, query):
             self._send_json(HTTP_UNAUTHORIZED, {"error": "控制台 token 缺失或不匹配"})
             return
         try:
@@ -101,12 +108,12 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         except Exception as exc:  # 兜底：任何异常都要回到浏览器，而不是静默断开
             self._send_json(HTTP_SERVER_ERROR, {"error": f"{type(exc).__name__}: {exc}"})
 
-    def _token_ok(self, parsed: Any, query: dict[str, list[str]]) -> bool:
+    def _token_ok(self, path: str, query: dict[str, list[str]]) -> bool:
         """配置了 console_token 时，除健康检查外的 API 都要带 token。"""
         expected = str(getattr(self.server.client.config, "console_token", "") or "")
         if not expected:
             return True
-        if not parsed.path.startswith("/api/") or parsed.path in TOKEN_FREE_PATHS:
+        if not path.startswith("/api/") or path in TOKEN_FREE_PATHS:
             return True
         supplied = self.headers.get("X-Console-Token") or (query.get("token") or [""])[0]
         return hmac.compare_digest(str(supplied or ""), expected)
