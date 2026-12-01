@@ -251,16 +251,14 @@ class ShareService:
         实测：159/162 的 case 关联着 experience（平均 1.71 条），
         只共享 case 不带经验，团队拿到的是"没有做法的空壳"。
 
-        team_id 为空 = 全员共享区；否则落到 team-memory/<team>/<owner>/...（需 ACL 隔离）。
+        2026-12-01 起**只支持全员共享区**（`resources/share/<owner>/...`）。
+        团队空间不再是共享目标：要共享到团队，请在团队页里点共享，
+        落点同样是 `resources/share/<owner>`。传 team_id 会直接拒绝。
         """
         if policy not in POLICIES:
             raise OVError(400, f"policy 只能是 {POLICIES}")
         if team_id:
-            # 校验团队存在且 owner 是成员（否则写不进去，也避免脏登记）
-            detail = self.teams.detail(team_id)
-            member_ids = {m["user_id"] for m in detail["members"]}
-            if owner_user_id not in member_ids:
-                raise OVError(403, f"{owner_user_id} 不是团队成员，无法共享到该团队")
+            raise OVError(400, "已不再支持共享到团队空间，统一分享到全员共享区（resources/share/<user>）")
         key = self.client.user_key(owner_user_id)
 
         # 展开：case → 自身 + 关联 experiences
@@ -318,15 +316,12 @@ class ShareService:
         digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
         version = memory_version(raw)
         category = category_of(src_uri)
-        if team_id:
-            share_uri = self.teams.target_uri_for(team_id, owner_user_id, category, slug_of(src_uri))
-        else:
-            share_uri = f"{self.client.config.share_root}/{owner_user_id}/{category}/{slug_of(src_uri)}.md"
+        # 落点固定：resources/share/<owner>/<category>/<slug>.md
+        share_uri = f"{self.client.config.share_root}/{owner_user_id}/{category}/{slug_of(src_uri)}.md"
         now = utc_now()
 
-        if not team_id:
-            # 全员共享区：成员要能写自己的目录，但删不掉别人的
-            self._ensure_owner_dir(owner_user_id)
+        # 成员要能写自己的目录，但删不掉别人的
+        self._ensure_owner_dir(owner_user_id)
 
         existing = self.store.find_active(owner_user_id, src_uri, team_id)
         share_id = existing.share_id if existing else uuid.uuid4().hex

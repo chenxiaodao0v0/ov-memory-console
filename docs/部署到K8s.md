@@ -129,7 +129,7 @@ curl -s localhost:8765/api/health | jq .
 
 ```json
 {"ok": true, "version": "0.24.10", "account": "default", "admin_user": "Lisen_Zhang",
- "acl_enabled": true, "publish_root": "viking://resources/team-memory"}
+ "acl_enabled": true, "publish_root": "viking://resources/share"}
 ```
 
 ---

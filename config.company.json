@@ -3,7 +3,7 @@
   "root_key": "",
   "account_id": "default",
   "admin_user": "",
-  "publish_root": "viking://resources/team-memory",
+  "publish_root": "viking://resources/share",
   "share_root": "viking://resources/share",
   "categories": [
     "experiences",

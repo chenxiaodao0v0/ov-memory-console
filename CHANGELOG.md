@@ -7,6 +7,33 @@
 - **修订号**：缺陷修复、文案与样式微调
 ---
 
+## 0.59.0 — 2026-12-01
+
+**下线「共享到团队」入口：所有共享只落 `resources/share/<user>`**
+
+共享只有两种，落点明确分开（已按线上实际目录核对）：
+
+| 操作 | 落点 |
+|---|---|
+| 记忆条目「共享」 | `resources/share/<user>/<category>/`（cases / experiences / events…） |
+| 案例分享「提炼并分享」 | `resources/share/<user>/_distilled/` |
+
+- **前端**：空间菜单不再列团队，只剩「全员共享区」；历史团队共享的 pill 仍显示、
+  仍可在菜单里撤销（不能再新增）。
+- **后端**：`ShareService.share()`、`/api/share`、`/api/jobs`（kind=share）三处
+  遇到 `team_id` 直接 **400**「已不再支持共享到团队空间」，不静默降级；
+  `_share_one` 落点固定为 `share_root/<owner>/<category>/<slug>.md`。
+- `publish_root` 默认值与配置样例改成 `viking://resources/share`；
+  顺带修了遗留 `client.publish` 路径少一段 `<user>`（会写成 `share/cases/x.md`）。
+- 团队共享要怎么做：进入团队空间点「共享」即可，落点同样是 `share/<user>`。
+
+新增 3 条单测（share 服务与 job 入口拒绝 team_id、无 team_id 时正常走全员区）。
+实测：`/api/share`、`/api/jobs` 带 team_id 均返回 400；空间菜单只剩
+「全员共享区 resources/share」；本地 alice 目录实测 `_distilled 5 / cases 48 / experiences 80`。
+369 测试 + 120 冒烟 + 样式扫描全过。
+
+---
+
 ## 0.58.2 — 2026-12-01
 
 - 控制台左上角 logo 换成新图标（来源桌面 `EXE.png`）：

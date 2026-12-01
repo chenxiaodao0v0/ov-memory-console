@@ -1,6 +1,7 @@
 /* 记忆条目的共享空间标签与多空间切换
  *
- * 一条记忆可以同时共享到「全员共享区」和多个团队，所以状态是集合不是单选。
+ * 2026-12-01 起**只能共享到全员共享区**（`resources/share/<user>`）；
+ * 历史上的团队共享仍会显示 pill，可以在这里撤销，但不能再新增。
  * 列表里用一组 pill 表示，点任意 pill 弹出空间菜单。
  *
  * 交互约定：
@@ -9,22 +10,13 @@
  *   - 保存后只重绘这一行的标签，不整列表刷新（避免列表闪烁、滚动位置丢失）
  */
 
-/** 菜单选项：全员区 + 该成员「本人所在」的团队
+/** 菜单选项：只有全员共享区
  *
- * 只列他所在的团队——把某人的记忆共享到他不在的团队属于越权，
- * 后端也会拒绝。
+ * 团队共享入口已下线——要共享到团队，进入团队空间后点共享即可，
+ * 落点同样是 `resources/share/<user>`。
  */
 function scopeChoices() {
-    const teams = state.teamOptions || [];
-    return [
-        { kind: "all", key: "all", label: "全员共享区" },
-        ...teams.map((t) => ({
-            kind: "team",
-            key: t.team_id,
-            label: t.name,
-            sub: `${t.member_count} 人`,
-        })),
-    ];
+    return [{ kind: "all", key: "all", label: "全员共享区", sub: "resources/share" }];
 }
 
 /** 该记忆当前共享到哪些空间（key 集合） */
@@ -100,9 +92,9 @@ async function openScopeMenu(anchor, memory) {
                 <span class="scope-menu-label">${esc(c.label)}</span>
                 ${c.sub ? `<span class="scope-menu-sub">${esc(c.sub)}</span>` : ""}
             </label>`).join("");
-    if (!(state.teamOptions || []).length) {
-        html += `<div class="scope-menu-note">${esc(state.user)} 不在任何团队，只能共享到全员区</div>`;
-    }
+    const legacy = (memory.scopes || []).some((s) => s.kind !== "all");
+    html += `<div class="scope-menu-note">只支持共享到全员共享区${legacy
+        ? "；历史团队共享可在这里撤销" : ""}</div>`;
     html += `<div class="scope-menu-actions">
             <button class="btn btn-sm btn-primary" id="scopeSave">保存</button>
             <button class="btn btn-sm" id="scopeCancel">取消</button>
@@ -159,20 +151,15 @@ async function saveScopeChanges() {
     }
 
     for (const key of toAdd) {
-        const body = { user: state.user, uris: [memory.uri] };
-        if (key !== "all") body.team_id = key;
+        if (key !== "all") {
+            failed += 1;                 // 团队共享入口已下线，理论上不会出现
+            continue;
+        }
         try {
             // 单条共享约 1.4 秒，撤销可能十几秒（要删副本），统一走后台任务
-            await runJob({ kind: "share", user: state.user,
-                           uris: [memory.uri], team_id: key === "all" ? null : key });
-            const team = (state.teamOptions || []).find((t) => t.team_id === key);
+            await runJob({ kind: "share", user: state.user, uris: [memory.uri] });
             memory.scopes = memory.scopes || [];
-            memory.scopes.push({
-                kind: key === "all" ? "all" : "team",
-                team_id: key === "all" ? null : key,
-                team_name: key === "all" ? undefined : (team ? team.name : key.slice(0, 8)),
-                share_id: null,          // 由任务完成后刷新列表补上
-            });
+            memory.scopes.push({ kind: "all", team_id: null, share_id: null });
             memory.shared = true;
         } catch (error) {
             failed += 1;

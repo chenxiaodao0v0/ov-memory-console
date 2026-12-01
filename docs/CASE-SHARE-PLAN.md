@@ -212,12 +212,9 @@ POST /api/compose/publish
 ```json
 {
   "published": [
-    {"scope": "global", "uri": "viking://resources/share/alice/_distilled/xxx.md"},
-    {"scope": "team", "team_id": "739c8a0e...", "uri": "viking://resources/team-memory/test/_distilled/xxx.md"}
+    {"scope": "global", "uri": "viking://resources/share/alice/_distilled/xxx.md"}
   ],
-  "failed": [
-    {"scope": "team", "team_id": "6c73a9b6...", "error": "无该团队的写权限"}
-  ]
+  "failed": []
 }
 ```
 

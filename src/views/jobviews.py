@@ -29,7 +29,7 @@ def route_job_start(client: OVClient, query: dict[str, list[str]],
         user      记忆所有者
         uris      要共享的记忆 URI（kind=share）
         share_ids 要撤销的 share_id（kind=revoke）
-        team_id   目标团队（可选，空=全员共享区）
+        team_id   已废弃：只支持全员共享区，传了直接 400
         policy    follow / freeze（可选）
     """
     payload = body or {}
@@ -38,6 +38,8 @@ def route_job_start(client: OVClient, query: dict[str, list[str]],
     if not user:
         raise OVError(400, "缺少参数 user")
     team_id = str(payload.get("team_id") or "").strip() or None
+    if team_id:
+        raise OVError(400, "已不再支持共享到团队空间，统一分享到全员共享区")
     policy = str(payload.get("policy") or "follow")
 
     if kind == "share":
@@ -51,7 +53,7 @@ def route_job_start(client: OVClient, query: dict[str, list[str]],
                 service = client.share_service
                 # 复用单条实现：批量接口内部也是逐条调用它，这里只是把
                 # 「逐条」的进度暴露出来
-                service._share_one(user, item, policy, team_id)
+                service._share_one(user, item, policy)
                 report(item, True, None)
             except OVError as exc:
                 report(item, False, exc.message)

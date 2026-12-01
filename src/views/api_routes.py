@@ -217,8 +217,10 @@ def route_share(client: OVClient, query: dict[str, list[str]], body: dict[str, A
     policy = str(payload.get("policy") or "follow")
     with_linked = payload.get("with_linked")
     with_linked = True if with_linked is None else bool(with_linked)
-    team_id = str(payload.get("team_id") or "").strip() or None
-    return client.share_service.share(user, uris, policy, with_linked, team_id)
+    if str(payload.get("team_id") or "").strip():
+        raise OVError(HTTP_BAD_REQUEST,
+                      "已不再支持共享到团队空间，统一分享到全员共享区")
+    return client.share_service.share(user, uris, policy, with_linked)
 
 
 def route_share_revoke(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:

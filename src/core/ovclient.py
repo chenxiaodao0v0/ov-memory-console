@@ -163,7 +163,7 @@ def load_config(path: Path | str | None = None) -> Config:
         root_key=root_key,
         account_id=str(os.environ.get(ACCOUNT_ENV) or raw.get("account_id") or ""),
         admin_user=str(raw.get("admin_user") or ""),
-        publish_root=str(raw.get("publish_root") or "viking://resources/team-memory").rstrip("/"),
+        publish_root=str(raw.get("publish_root") or "viking://resources/share").rstrip("/"),
         share_root=str(raw.get("share_root") or "viking://resources/share").rstrip("/"),
         categories=tuple(raw.get("categories") or ()),
         http_host=str(raw.get("http_host") or "127.0.0.1"),
@@ -609,7 +609,8 @@ class OVClient(AclOpsMixin):
         src_uri = raw_uri(uri)
         content = self.read_content(user_id, src_uri)
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-        target = f"{root}/{category_of(src_uri)}/{slug_of(src_uri)}.md"
+        # 统一落到 share/<user>/<category>/：与分享、案例分享的目录约定保持一致
+        target = f"{root}/{user_id}/{category_of(src_uri)}/{slug_of(src_uri)}.md"
         self.write_text(admin_key, target, with_provenance(content, user_id, src_uri, digest))
         return {
             "src_uri": src_uri,
