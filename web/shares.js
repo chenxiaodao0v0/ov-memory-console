@@ -149,7 +149,18 @@ async function renderSharesPage() {
                 </div>
                 ${shareOrphanHtml ? `<div id="orphanSlot">${shareOrphanHtml}</div>` : ""}
                 ${shares.length
-                    ? `<div class="sh-list">${shares.map(shCardHtml).join("")}</div>`
+                    ? `<div class="sh-table-wrap">
+                        <table class="sh-table">
+                            <thead><tr>
+                                <th class="sh-th-title">标题</th>
+                                <th>类别</th>
+                                <th>状态</th>
+                                <th>分享时间</th>
+                                <th class="sh-th-ops"></th>
+                            </tr></thead>
+                            <tbody>${shares.map(shRowHtml).join("")}</tbody>
+                        </table>
+                    </div>`
                     : '<div class="empty">这个人该分类下还没有共享记录</div>'}
                 ${pagerHtml(data)}
             </section>
@@ -274,28 +285,23 @@ function shareIsDistilled(share) {
     return String(share.share_uri || "").includes("/_distilled/");
 }
 
-function shCardHtml(s) {
+function shRowHtml(s) {
     const meta = STATUS_META[s.status] || STATUS_META.revoked;
     const title = baseName(s.share_uri);
     const category = shareIsDistilled(s) ? "提炼文档" : (s.category || "记忆");
     const revoked = s.status === "revoked";
-    return `<article class="sh-card${revoked ? " is-revoked" : ""}"
-                     data-share-open="${esc(s.share_id)}" data-share-title="${esc(title)}">
-        <div class="sh-card-main">
-            <div class="sh-card-title">${esc(title)}</div>
-            <div class="sh-card-meta">
-                <span class="sh-tag">${esc(category)}</span>
-                <span class="badge ${meta.cls}">${meta.badge}</span>
-                <span class="sh-card-time">${esc(fmtTime(s.shared_at))}</span>
-            </div>
-            <div class="sh-card-src mono">${esc(s.src_uri || s.share_uri)}</div>
-        </div>
-        <div class="sh-card-actions">
-            <button class="btn btn-sm" data-share-view="${esc(s.share_id)}"
-                    data-share-title="${esc(title)}">查看正文</button>
+    return `<tr class="sh-row${revoked ? " is-revoked" : ""}"
+                data-share-open="${esc(s.share_id)}" data-share-title="${esc(title)}"
+                title="${esc(s.src_uri || s.share_uri)}">
+        <td class="sh-cell-title"><span class="sh-title">${esc(title)}</span></td>
+        <td><span class="sh-tag">${esc(category)}</span></td>
+        <td><span class="badge ${meta.cls}">${meta.badge}</span></td>
+        <td class="sh-cell-time">${esc(fmtTime(s.shared_at))}</td>
+        <td class="sh-cell-ops">
             ${revoked ? "" : `<button class="btn btn-sm btn-danger" data-revoke="${esc(s.share_id)}">撤销</button>`}
-        </div>
-    </article>`;
+            <span class="sh-caret">›</span>
+        </td>
+    </tr>`;
 }
 
 /* ---------- 正文抽屉 ---------- */
@@ -357,17 +363,22 @@ function shareContentHtml(raw) {
     const parsed = parseShareContent(raw);
     let html = "";
     if (parsed.meta.length) {
-        html += `<div class="meta-card">
-            <div class="meta-card-title">副本溯源信息（写入时自动生成）</div>
+        html += `<details class="sh-src">
+            <summary>副本溯源信息（写入时自动生成）</summary>
+            <div class="meta-card">
             ${parsed.meta.map((item) => `
                 <div class="meta-field${item.key === "share_id" || item.key === "src_hash" ? " is-wrap" : ""}">
                     <span class="meta-label">${esc(item.label)}</span>
                     <span class="meta-value">${esc(item.value)}</span>
                 </div>`).join("")}
-        </div>`;
+            </div>
+        </details>`;
     }
-    html += `<div class="block-label">正文</div>
-        <div class="content-block">${esc(parsed.body.trim())}</div>`;
+    const body = String(parsed.body || "").trim();
+    const rendered = (typeof renderMarkdown === "function" && body)
+        ? renderMarkdown(body)
+        : `<div class="content-block">${esc(body)}</div>`;
+    html += `<div class="md-body sh-md-body">${rendered}</div>`;
     return html;
 }
 

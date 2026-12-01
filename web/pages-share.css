@@ -232,8 +232,8 @@
 /* ---------- 共享清单：按分享者聚合的两栏工作台（0.61.0） ---------- */
 .shares-page {
     display: grid;
-    grid-template-columns: 264px minmax(0, 1fr);
-    gap: 14px;
+    grid-template-columns: 232px minmax(0, 1fr);
+    gap: 12px;
     align-items: start;
 }
 @media (max-width: 960px) {
@@ -242,12 +242,13 @@
 
 /* 左栏：分享者 */
 .sh-side {
-    padding: 14px;
+    padding: 12px;
     display: flex;
     flex-direction: column;
     gap: 10px;
     position: sticky;
     top: 12px;
+    max-height: calc(100vh - 110px);
 }
 .sh-side-head { display: flex; align-items: baseline; gap: 8px; }
 .sh-search {
@@ -267,7 +268,9 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    max-height: 54vh;
+    flex: 1;
+    min-height: 0;
+    max-height: 58vh;
     overflow-y: auto;
 }
 .sh-owner {
@@ -339,7 +342,7 @@
 .sh-toggle input { accent-color: var(--text-1); }
 
 /* 右栏 */
-.sh-main { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.sh-main { padding: 12px 14px 10px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .sh-main-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .sh-main-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .sh-main-name {
@@ -352,34 +355,72 @@
 .sh-main-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .sh-main-tools .tab-chips { margin-bottom: 0; }
 
-.sh-list { display: flex; flex-direction: column; gap: 8px; }
-.sh-card {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-    padding: 12px 14px;
+/* 条目：紧凑表格（一屏能看十几条，不再是一张张稀疏的卡） */
+.sh-table-wrap {
     border: 1px solid var(--border);
     border-radius: var(--r-md);
-    background: var(--bg-panel);
-    cursor: pointer;
-    transition: border-color 0.12s, box-shadow 0.12s, transform 0.12s;
-}
-.sh-card:hover {
-    border-color: var(--border-strong);
-    box-shadow: var(--shadow-md);
-    transform: translateY(-1px);
-}
-.sh-card.is-revoked { opacity: 0.68; }
-.sh-card-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
-.sh-card-title {
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    color: var(--text-1);
     overflow: hidden;
-    text-overflow: ellipsis;
+}
+.sh-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: var(--fs-sm);
+}
+.sh-table thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 8px 12px;
+    text-align: left;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    background: var(--bg-subtle);
+    border-bottom: 1px solid var(--border);
     white-space: nowrap;
 }
-.sh-card-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sh-th-title { width: auto; }
+.sh-table th:nth-child(2) { width: 84px; }
+.sh-table th:nth-child(3) { width: 84px; }
+.sh-table th:nth-child(4) { width: 128px; }
+.sh-th-ops { width: 78px; }
+
+.sh-row {
+    cursor: pointer;
+    transition: background 0.1s;
+}
+.sh-row + .sh-row td { border-top: 1px solid var(--border); }
+.sh-row:hover { background: var(--bg-hover); }
+.sh-row.is-revoked { opacity: 0.66; }
+.sh-row td {
+    padding: 9px 12px;
+    vertical-align: middle;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.sh-cell-title { font-weight: 500; color: var(--text-1); }
+.sh-title { display: block; overflow: hidden; text-overflow: ellipsis; }
+.sh-cell-time {
+    color: var(--text-3);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+.sh-cell-ops {
+    text-align: right;
+}
+.sh-caret {
+    display: inline-block;
+    margin-left: 6px;
+    color: var(--text-3);
+    opacity: 0;
+    transform: translateX(-3px);
+    transition: opacity 0.12s, transform 0.12s;
+}
+.sh-row:hover .sh-caret { opacity: 1; transform: translateX(0); }
 .sh-tag {
     padding: 1px 8px;
     border-radius: 999px;
@@ -388,15 +429,39 @@
     font-size: 11px;
     line-height: 18px;
 }
-.sh-card-time { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
-.sh-card-src {
-    font-size: 11px;
-    color: var(--text-3);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+
+/* 抽屉里的溯源信息：默认折叠，正文优先 */
+.sh-src {
+    margin-bottom: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-subtle);
 }
-.sh-card-actions { display: flex; gap: 6px; flex-shrink: 0; align-self: center; }
+.sh-src > summary {
+    padding: 8px 12px;
+    cursor: pointer;
+    user-select: none;
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    list-style: none;
+}
+.sh-src > summary::-webkit-details-marker { display: none; }
+.sh-src > summary::before {
+    content: "›";
+    display: inline-block;
+    margin-right: 6px;
+    transition: transform 0.12s;
+    color: var(--text-3);
+}
+.sh-src[open] > summary::before { transform: rotate(90deg); }
+.sh-src .meta-card {
+    margin: 0;
+    border: none;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    background: var(--bg-panel);
+}
+.sh-md-body { padding: 0; }
 
 /* 正文抽屉 */
 .sh-drawer { position: fixed; inset: 0; z-index: 330; }
