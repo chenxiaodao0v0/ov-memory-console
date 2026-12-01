@@ -406,7 +406,11 @@ class OVClient(AclOpsMixin):
         url = self.config.server_url.rstrip("/") + "/gateway/v1/models"
         request = urllib.request.Request(
             url, headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
-        with urllib.request.urlopen(request, timeout=self.config.request_timeout_seconds) as response:
+        # 与 _request 一致地应用 tls_verify：内网自签证书环境下若不传 context，
+        # 这里会 CERTIFICATE_VERIFY_FAILED，bind 把它误报成"钥匙失效"。
+        context = _ssl_context(bool(self.config.tls_verify))
+        with urllib.request.urlopen(request, timeout=self.config.request_timeout_seconds,
+                                    context=context) as response:
             payload = json.loads(response.read().decode("utf-8"))
         data = payload.get("data") if isinstance(payload, dict) else None
         if not isinstance(data, list):
