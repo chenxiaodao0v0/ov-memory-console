@@ -49,6 +49,17 @@ def _page_args(query: dict[str, list[str]]) -> tuple[int, int]:
     return page, max(MIN_PAGE_SIZE, min(size, MAX_PAGE_SIZE))
 
 
+def route_share_owners(client: OVClient, query: dict[str, list[str]],
+                       body: dict[str, Any] | None) -> dict[str, Any]:
+    """共享清单左栏：按分享者聚合。"""
+    include_revoked = str((query.get("include_revoked") or [""])[0]).lower() in (
+        "1", "true", "yes")
+    owners = client.share_service.owner_summary(include_revoked)
+    return {"owners": owners,
+            "total_active": sum(item["active"] for item in owners),
+            "total": len(owners)}
+
+
 def route_shares(client: OVClient, query: dict[str, list[str]],
                  body: dict[str, Any] | None) -> dict[str, Any]:
     owner = _param(query, "owner") or None
@@ -73,6 +84,13 @@ def route_shares(client: OVClient, query: dict[str, list[str]],
             autofix = {"ran": False, "error": str(exc)}
 
     shares = client.share_service.list_shares(owner, include_revoked, category, team_id)
+    # 关键词：按共享副本文件名 / 源路径 / 分类做包含匹配（百级数据，内存过滤足够）
+    keyword = (_param(query, "q") or "").strip().lower()
+    if keyword:
+        shares = [s for s in shares
+                  if keyword in str(s.get("share_uri") or "").lower()
+                  or keyword in str(s.get("src_uri") or "").lower()
+                  or keyword in str(s.get("category") or "").lower()]
 
     page, size = _page_args(query)
     total = len(shares)

@@ -487,6 +487,30 @@ class ShareService:
             counts[record.category] = counts.get(record.category, 0) + 1
         return counts
 
+    def owner_summary(self, include_revoked: bool = False) -> list[dict[str, Any]]:
+        """按分享者聚合（共享清单左栏）：条数、类别分布、最近分享时间。
+
+        一次查全量再在内存里聚合——共享记录是百级，比按人发多次查询便宜。
+        """
+        statuses = [STATUS_ACTIVE, STATUS_STALE] + ([STATUS_REVOKED] if include_revoked else [])
+        agg: dict[str, dict[str, Any]] = {}
+        for record in self.store.list(statuses, None, None, None):
+            row = agg.setdefault(record.owner_user_id, {
+                "owner": record.owner_user_id,
+                "active": 0, "revoked": 0, "categories": {},
+                "last_shared_at": "",
+            })
+            if record.status == STATUS_REVOKED:
+                row["revoked"] += 1
+            else:
+                row["active"] += 1
+            row["categories"][record.category] = row["categories"].get(record.category, 0) + 1
+            if record.shared_at > row["last_shared_at"]:
+                row["last_shared_at"] = record.shared_at
+        for row in agg.values():
+            row["total"] = row["active"] + row["revoked"]
+        return sorted(agg.values(), key=lambda item: (-item["active"], item["owner"]))
+
     # ---- 磁盘与登记表对账 ----
 
     def scan_orphans(self) -> dict[str, Any]:
