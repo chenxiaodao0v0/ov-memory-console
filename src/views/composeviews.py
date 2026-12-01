@@ -48,7 +48,9 @@ def route_compose_cases(client: OVClient, query: dict[str, list[str]]) -> dict[s
     page = int((query.get("page") or ["1"])[0] or 1)
     # 一页 10 条：只读这一页的正文，避免全量扫描拖慢首屏
     size = min(100, max(5, int((query.get("size") or ["10"])[0] or 10)))
-    data = list_cases(client, user, query=q, page=page, size=size)
+    # 页面「刷新」按钮传 refresh=1：绕过清单/元信息缓存
+    refresh = (query.get("refresh") or [""])[0] in ("1", "true", "yes")
+    data = list_cases(client, user, query=q, page=page, size=size, refresh=refresh)
     # 已分享的案例打徽章：拿一次映射，避免逐条查库
     try:
         from src.domain import compose_cases

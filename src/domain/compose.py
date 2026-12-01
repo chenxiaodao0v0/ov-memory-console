@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -31,6 +32,56 @@ PER_DOC_CHAR_CAP = 6000
 MATERIAL_CHAR_CAP = 120_000
 # 读正文并发数
 FETCH_WORKERS = 8
+# 案例清单缓存：list_memories 拉 500+ 条要 400~500ms，是打开页面最慢的一段
+INVENTORY_TTL_SECONDS = 60
+# 单篇元信息（Task Signature / 关联经验数）缓存：按 (uri, mod_time) 失效
+META_TTL_SECONDS = 300
+META_CACHE_MAX = 3000
+
+_INVENTORY_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_META_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_CACHE_LOCK = threading.Lock()
+
+
+def _cache_get(store: dict, key: Any, ttl: float) -> Any | None:
+    with _CACHE_LOCK:
+        hit = store.get(key)
+        if not hit:
+            return None
+        expires, value = hit
+        if time.time() > expires:
+            store.pop(key, None)
+            return None
+        return value
+
+
+def _cache_put(store: dict, key: Any, value: Any, ttl: float,
+               limit: int | None = None) -> None:
+    with _CACHE_LOCK:
+        if limit is not None and len(store) >= limit:
+            now = time.time()
+            for stale in [k for k, (exp, _) in store.items() if exp < now][:max(1, limit // 4)]:
+                store.pop(stale, None)
+            while len(store) >= limit:          # 仍满就按插入顺序丢最早的
+                store.pop(next(iter(store)), None)
+        store[key] = (time.time() + ttl, value)
+
+
+def _case_inventory(client: OVClient, user: str, *,
+                    refresh: bool = False) -> list[dict[str, Any]]:
+    """该用户的案例清单（只含 .md），默认缓存 60 秒。
+
+    list_memories 一次拉回几百条，是打开页面最慢的一步；新提炼的案例最多晚 1 分钟
+    出现，点「刷新」可以强制穿透缓存。
+    """
+    if not refresh:
+        cached = _cache_get(_INVENTORY_CACHE, user, INVENTORY_TTL_SECONDS)
+        if cached is not None:
+            return cached
+    items = [i for i in client.list_memories(user, "cases")
+             if str(i.get("uri") or "").endswith(".md")]
+    _cache_put(_INVENTORY_CACHE, user, items, INVENTORY_TTL_SECONDS)
+    return items
 
 SYSTEM_PROMPT = """你在为团队整理一份可分享的案例文档。材料包含一个案例（问题场景、验收标准）
 和它关联的经验（具体做法、踩过的坑）。
@@ -242,7 +293,8 @@ def _mod_time(item: dict[str, Any]) -> str:
 
 
 def list_cases(client: OVClient, user: str, *, query: str = "",
-               page: int = 1, size: int = 10) -> dict[str, Any]:
+               page: int = 1, size: int = 10,
+               refresh: bool = False) -> dict[str, Any]:
     """列出案例（服务端分页）。
 
     只读当前页那几篇的正文来取 Task Signature 与关联数量——
@@ -250,8 +302,7 @@ def list_cases(client: OVClient, user: str, *, query: str = "",
     关键词过滤按 uri 做，不读正文。
     """
     key = client.user_key(user)
-    items = [i for i in client.list_memories(user, "cases")
-             if str(i.get("uri") or "").endswith(".md")]
+    items = _case_inventory(client, user, refresh=refresh)
     keyword = query.strip().lower()
     if keyword:
         items = [i for i in items
@@ -269,15 +320,22 @@ def list_cases(client: OVClient, user: str, *, query: str = "",
 
     def inspect(item: dict[str, Any]) -> dict[str, Any] | None:
         uri = str(item.get("uri") or "")
+        stamp = _mod_time(item)
+        cache_key = (uri, stamp)
+        if not refresh:                      # 「刷新」要连正文元信息一起重读
+            cached = _cache_get(_META_CACHE, cache_key, META_TTL_SECONDS)
+            if cached is not None:
+                return {**cached, "mtime": stamp}
         try:
             body = _strip_fields(client.read_uri(key, uri, raw=True))
         except OVError:
             return None
         sig = _section(body, "Task Signature").splitlines()
-        return {"uri": uri, "name": uri.split("/")[-1][:-3],
+        meta = {"uri": uri, "name": uri.split("/")[-1][:-3],
                 "signature": (sig[0].strip() if sig else "")[:120],
-                "linked_count": len(_linked_experiences(uri, body)),
-                "mtime": _mod_time(item)}
+                "linked_count": len(_linked_experiences(uri, body))}
+        _cache_put(_META_CACHE, cache_key, meta, META_TTL_SECONDS, META_CACHE_MAX)
+        return {**meta, "mtime": stamp}
 
     with ThreadPoolExecutor(max_workers=FETCH_WORKERS) as pool:
         rows = [r for r in pool.map(inspect, window) if r]

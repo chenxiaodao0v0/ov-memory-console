@@ -16,6 +16,7 @@ const composeState = {
     busy: false,
     bundles: [],              // 已分享的文档
     instruction: "",          // 额外要求（重绘时保留，避免输入丢失）
+    refreshOnce: false,       // 「刷新」按钮：强制绕过服务端清单缓存
 };
 
 const COMPOSE_PAGE_SIZES = [10, 20, 50];
@@ -84,6 +85,10 @@ async function loadComposeCases() {
         user, page: String(composeState.page), size: String(composeState.size),
     });
     if (composeState.query) params.set("q", composeState.query);
+    if (composeState.refreshOnce) {
+        params.set("refresh", "1");
+        composeState.refreshOnce = false;
+    }
     const data = await api(`/api/compose/cases?${params}`);
     composeState.cases = data.cases || [];
     composeState.total = data.total || 0;
@@ -363,7 +368,10 @@ function teamName(teamId) {
 
 function bindCompose() {
     const reload = el("composeReload");
-    if (reload) reload.onclick = () => PAGES.compose();
+    if (reload) reload.onclick = () => {
+        composeState.refreshOnce = true;
+        PAGES.compose();
+    };
 
     const search = el("composeSearch");
     if (search) {
