@@ -14,6 +14,9 @@ from typing import Any
 # 控制台根目录（src/domain/ 往上两级）
 ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_INSTALLER_DIR = ROOT / "app" / "dist"
+# 平台部署时构建产物不进镜像（git checkout 里没有 app/dist），
+# 安装包放在已挂载的 PVC 的 installers/ 子目录里。
+PVC_INSTALLER_DIR = ROOT / "data" / "installers"
 # 允许环境变量覆盖（部署时安装包可能放在别处）
 INSTALLER_DIR_ENV = "OV_AGENT_INSTALLER_DIR"
 # 下载地址：不经过 /api 鉴权（浏览器直接点链接下载，带不了自定义头）
@@ -21,9 +24,19 @@ DOWNLOAD_PATH = "/download/memory-agent.exe"
 
 
 def installer_dir() -> Path:
-    """安装包目录：环境变量优先，否则 app/dist。"""
+    """安装包目录：环境变量 > PVC 里的 installers/ > 本地 app/dist。
+
+    平台部署优先找 PVC（/app/data/installers）——把 exe 传进 PVC 即可提供下载，
+    不用改 deployment 的 volume 挂载。本地开发仍用 app/dist。
+    """
     override = os.environ.get(INSTALLER_DIR_ENV, "").strip()
-    return Path(override) if override else DEFAULT_INSTALLER_DIR
+    if override:
+        return Path(override)
+    # PVC 目录存在且确实有 exe 才用它；空目录时回退本地 app/dist，
+    # 免得本地开发因为误建 data/installers 空目录却找不到构建产物。
+    if PVC_INSTALLER_DIR.is_dir() and any(_is_installer(p) for p in PVC_INSTALLER_DIR.iterdir()):
+        return PVC_INSTALLER_DIR
+    return DEFAULT_INSTALLER_DIR
 
 
 def _is_installer(path: Path) -> bool:
