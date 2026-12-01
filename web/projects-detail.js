@@ -40,6 +40,60 @@ function stakeholderChipsHtml(memoriesArg, allArg) {
             data-stakeholder-filter="${esc(key)}">${esc(label)}</button>`).join("");
 }
 
+/** 关联记忆那一块（筛选胶囊 + 表格 + 分页）：单独抽出来，筛选时只换这一块 */
+function memorySectionHtml(project) {
+    const memories = project.memories || [];
+    // 干系人筛选：通用 = 文件头 tenant 为空；其余按客户名（多值用「、」连接，拆开都算）
+    const GENERIC = "__generic__";
+    const filter = PROJECT_STATE.stakeholderFilter;
+    // 服务端按干系人筛过就直接用（跨页生效）；旧路径才在本地兜底
+    const matched = filter && !project.memory_stakeholder
+        ? memories.filter((item) => {
+            const list = (item.stakeholder || "").split("、").filter(Boolean);
+            return filter === GENERIC ? list.length === 0 : list.includes(filter);
+        })
+        : memories;
+
+    const pageSize = project.memory_limit || MEMORY_PAGE_SIZE;
+    const memoryTotal = Number(project.memory_total);
+    const totalSafe = Number.isFinite(memoryTotal) ? memoryTotal : matched.length;
+    const page = Math.floor((Number(project.memory_offset) || 0) / pageSize) + 1;
+    const pages = Math.max(1, Math.ceil(totalSafe / pageSize));
+    const sizeOptions = [5, 10, 20]
+        .map((size) => `<option value="${size}"${pageSize === size ? " selected" : ""}>${size}</option>`)
+        .join("");
+    const pager = totalSafe ? `<div class="mem-pager">
+        <span class="hint">共 ${totalSafe} 条${pages > 1 ? ` · 第 ${page} / ${pages} 页` : ""}</span>
+        <label class="mem-size">每页 <select id="memSize" class="mem-size-select">${sizeOptions}</select> 条</label>
+        <span class="grow"></span>
+        <button class="btn btn-sm" data-mem-page="-1"${page <= 1 ? " disabled" : ""}>上一页</button>
+        <button class="btn btn-sm" data-mem-page="1"${page >= pages ? " disabled" : ""}>下一页</button>
+    </div>` : "";
+    const memoryRows = matched.map((item) => `<tr class="pmem-row"
+        data-mem-uri="${esc(item.uri)}" title="点击展开详情">
+        <td class="mem-title"><span class="mem-caret">▸</span>${esc(item.title)}${item.title_en ? `<div class="mem-title-en">${esc(item.title_en)}</div>` : ""}</td>
+        <td>${esc((item.stakeholder || "").trim() || "通用")}</td>
+        <td>${esc(item.owner || "—")}</td>
+        <td>${esc(fmtTime(item.collected_at))}</td>
+    </tr>`).join("");
+
+    return `
+        <div class="proj-section" id="projMemSection">
+            <div class="proj-label">关联记忆（共 ${totalSafe} 条${totalSafe > memories.length
+                ? `，本页 ${memories.length}` : ""}）</div>
+            ${memories.length ? `<div class="proj-filters" id="stakeholderChips">${stakeholderChipsHtml(memories, project.memory_all)}</div>
+            <table class="mem-table">
+                <colgroup>
+                    <col><col class="col-stakeholder">
+                    <col class="col-owner"><col class="col-time">
+                </colgroup>
+                <thead><tr><th>标题</th><th>干系人</th><th>来源</th><th>归集时间</th></tr></thead>
+                <tbody>${memoryRows}</tbody></table>${pager}`
+                : '<div class="empty">还没有归集记忆。点上方「判定全部项目」把候选记忆归入本项目。</div>'}
+            ${matched.length > 100 ? '<div class="hint">只显示前 100 条</div>' : ""}
+        </div>`;
+}
+
 function projectDetailHtml(project) {
     const customers = (project.customers || [])
         .map((c) => `<span class="proj-tag cust">${esc(c)}</span>`).join("");
@@ -68,17 +122,6 @@ function projectDetailHtml(project) {
     const errors = (project.errors || [])
         .map((e) => `<div class="notice warn">${esc(e)}</div>`).join("");
     const memories = project.memories || [];
-    // 干系人筛选：通用 = 文件头 tenant 为空；其余按客户名（多值用「、」连接，拆开都算）
-    const GENERIC = "__generic__";
-    const filter = PROJECT_STATE.stakeholderFilter;
-    // 服务端按干系人筛过就直接用（跨页生效）；旧路径才在本地兜底
-    const matched = filter && !project.memory_stakeholder
-        ? memories.filter((item) => {
-            const list = (item.stakeholder || "").split("、").filter(Boolean);
-            return filter === GENERIC ? list.length === 0 : list.includes(filter);
-        })
-        : memories;
-
     // 关键里程碑：由「提炼里程碑」按钮生成，整段覆盖写回 _project.md
     const milestones = project.milestones || [];
     const milestoneAt = project.milestones_updated_at || "";
@@ -118,29 +161,6 @@ function projectDetailHtml(project) {
         </div>` : ""}
     </div>`;
 
-    const pageSize = project.memory_limit || MEMORY_PAGE_SIZE;
-    const memoryTotal = Number(project.memory_total);
-    const totalSafe = Number.isFinite(memoryTotal) ? memoryTotal : matched.length;
-    const page = Math.floor((Number(project.memory_offset) || 0) / pageSize) + 1;
-    const pages = Math.max(1, Math.ceil(totalSafe / pageSize));
-    const sizeOptions = [5, 10, 20]
-        .map((size) => `<option value="${size}"${pageSize === size ? " selected" : ""}>${size}</option>`)
-        .join("");
-    const pager = totalSafe ? `<div class="mem-pager">
-        <span class="hint">共 ${totalSafe} 条${pages > 1 ? ` · 第 ${page} / ${pages} 页` : ""}</span>
-        <label class="mem-size">每页 <select id="memSize" class="mem-size-select">${sizeOptions}</select> 条</label>
-        <span class="grow"></span>
-        <button class="btn btn-sm" data-mem-page="-1"${page <= 1 ? " disabled" : ""}>上一页</button>
-        <button class="btn btn-sm" data-mem-page="1"${page >= pages ? " disabled" : ""}>下一页</button>
-    </div>` : "";
-    const memoryRows = matched.map((item) => `<tr class="pmem-row"
-        data-mem-uri="${esc(item.uri)}" title="点击展开详情">
-        <td class="mem-title"><span class="mem-caret">▸</span>${esc(item.title)}${item.title_en ? `<div class="mem-title-en">${esc(item.title_en)}</div>` : ""}</td>
-        <td>${esc((item.stakeholder || "").trim() || "通用")}</td>
-        <td>${esc(item.owner || "—")}</td>
-        <td>${esc(fmtTime(item.collected_at))}</td>
-    </tr>`).join("");
-
     return `
         <div class="proj-fields">
             <div class="proj-field proj-goal">
@@ -170,20 +190,7 @@ function projectDetailHtml(project) {
         </div>
         ${errors}
         ${milestoneHtml}
-        <div class="proj-section">
-            <div class="proj-label">关联记忆（共 ${totalSafe} 条${totalSafe > memories.length
-                ? `，本页 ${memories.length}` : ""}）</div>
-            ${memories.length ? `<div class="proj-filters" id="stakeholderChips">${stakeholderChipsHtml(memories, project.memory_all)}</div>
-            <table class="mem-table">
-                <colgroup>
-                    <col><col class="col-stakeholder">
-                    <col class="col-owner"><col class="col-time">
-                </colgroup>
-                <thead><tr><th>标题</th><th>干系人</th><th>来源</th><th>归集时间</th></tr></thead>
-                <tbody>${memoryRows}</tbody></table>${pager}`
-                : '<div class="empty">还没有归集记忆。点上方「判定全部项目」把候选记忆归入本项目。</div>'}
-            ${matched.length > 100 ? '<div class="hint">只显示前 100 条</div>' : ""}
-        </div>
+        ${memorySectionHtml(project)}
         <details class="proj-path">
             <summary>存放位置<span class="hint">排查问题时才需要</span></summary>
             <div class="proj-value mono">${esc(project.uri || "")}</div>

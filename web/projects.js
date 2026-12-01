@@ -390,9 +390,11 @@ function selectProject(id) {
 }
 
 /** 详情要单独拉一次：列表接口不带记忆列表和 ACL 快照，那是逐目录读的 */
-async function loadProjectDetail(id, offset, size) {
+async function loadProjectDetail(id, offset, size, options) {
+    // partial：翻页/筛选时只换「关联记忆」那一块，避免整块重绘（闪一下像刷新页面）
+    const wantPartial = Boolean(options && options.partial);
     const host = el("projDetailBody");
-    if (host) host.innerHTML = '<div class="empty">加载中…</div>';
+    if (host && !wantPartial) host.innerHTML = '<div class="empty">加载中…</div>';
     const pageOffset = Math.max(0, Number(offset) || 0);
     const pageSize = Number(size) || PROJECT_STATE.memorySize || MEMORY_PAGE_SIZE;
     try {
@@ -401,6 +403,29 @@ async function loadProjectDetail(id, offset, size) {
             + (PROJECT_STATE.stakeholderFilter
                 ? `&stakeholder=${encodeURIComponent(PROJECT_STATE.stakeholderFilter)}` : ""));
         if (PROJECT_STATE.open !== id) return;          // 加载期间用户已切走
+        const previous = PROJECT_STATE.detail;
+        const partial = wantPartial && previous && previous.project_id === id
+            && typeof memorySectionHtml === "function";
+        if (partial) {
+            Object.assign(previous, {
+                memories: data.memories,
+                memory_total: data.memory_total,
+                memory_all: data.memory_all,
+                memory_stakeholder: data.memory_stakeholder,
+                memory_offset: data.memory_offset,
+                memory_limit: data.memory_limit,
+            });
+            PROJECT_STATE.detail = previous;
+            PROJECT_STATE.memoryOffset = Number(data.memory_offset) || 0;
+            PROJECT_STATE.memorySize = Number(data.memory_limit) || pageSize;
+            const section = el("projMemSection");
+            if (section) section.outerHTML = memorySectionHtml(previous);
+            bindStakeholderChips();
+            bindMemoryRows();
+            bindMemoryPager(id);
+            return;
+        }
+
         PROJECT_STATE.detail = data;
         PROJECT_STATE.memoryOffset = Number(data.memory_offset) || 0;
         PROJECT_STATE.memorySize = Number(data.memory_limit) || pageSize;
@@ -573,8 +598,9 @@ function bindStakeholderChips() {
             const next = btn.dataset.stakeholderFilter || "";
             if (next === PROJECT_STATE.stakeholderFilter) return;
             PROJECT_STATE.stakeholderFilter = next;
-            // 筛选交给服务端：过滤之后再分页，跨页也能筛到
-            loadProjectDetail(PROJECT_STATE.open, 0, PROJECT_STATE.memorySize);
+            // 筛选交给服务端：过滤之后再分页，跨页也能筛到；只换关联记忆那一块
+            loadProjectDetail(PROJECT_STATE.open, 0, PROJECT_STATE.memorySize,
+                { partial: true });
         };
     });
 }

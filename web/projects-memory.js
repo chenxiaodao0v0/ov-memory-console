@@ -371,14 +371,16 @@ function bindMemoryPager(projectId) {
             const size = Number(detail.memory_limit) || MEMORY_PAGE_SIZE;
             const current = Number(detail.memory_offset) || 0;
             const next = Math.max(0, current + Number(btn.dataset.memPage) * size);
-            loadProjectDetail(projectId || PROJECT_STATE.open, next, size);
+            loadProjectDetail(projectId || PROJECT_STATE.open, next, size,
+                { partial: true });
         };
     });
     const size = el("memSize");
     if (size) {
         size.onchange = () => {
             PROJECT_STATE.memorySize = Number(size.value) || MEMORY_PAGE_SIZE;
-            loadProjectDetail(projectId || PROJECT_STATE.open, 0, PROJECT_STATE.memorySize);
+            loadProjectDetail(projectId || PROJECT_STATE.open, 0, PROJECT_STATE.memorySize,
+                { partial: true });
         };
     }
 }
