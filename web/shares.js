@@ -44,6 +44,8 @@ let shareIncludeRevoked = false;
 let shareQuery = "";              // 右栏条目搜索
 let sharePage = 1;
 let shareOrphanHtml = "";
+let shareDupHtml = "";        // 重复内容提示（团队历史 / 重复登记）
+let shareDupChecked = false;  // 首次进页面自动查一次
 
 async function renderSharesPage() {
     let ownersData;
@@ -59,6 +61,15 @@ async function renderSharesPage() {
             还没有人共享过记忆。在「记忆库」里勾选条目 → 共享，或在「案例分享」里提炼并分享。</div></div>`);
         return;
     }
+    if (!shareDupChecked) {
+        try {
+            shareDupHtml = buildDupNotice(await api("/api/shares/duplicates"));
+        } catch (error) {
+            shareDupHtml = "";
+        }
+        shareDupChecked = true;
+    }
+
     // 默认选第一个有生效条目的人
     if (shareOwner && !owners.some((o) => o.owner === shareOwner)) shareOwner = "";
     if (!shareOwner) shareOwner = owners[0].owner;
@@ -140,6 +151,7 @@ async function renderSharesPage() {
                     </div>
                     <span class="grow"></span>
                     ${shTopPagerHtml(data)}
+                    <button class="btn btn-sm" id="checkDupes">检查重复</button>
                     <button class="btn btn-sm" id="checkOrphans">检查未登记副本</button>
                     <button class="btn btn-sm" id="refreshShares">刷新</button>
                 </div>
@@ -148,6 +160,7 @@ async function renderSharesPage() {
                     <input id="shareSearch" class="input sh-search is-wide"
                            placeholder="搜索这条分享（文件名/来源路径）…" value="${esc(shareQuery)}">
                 </div>
+                ${shareDupHtml ? `<div id="dupeSlot">${shareDupHtml}</div>` : ""}
                 ${shareOrphanHtml ? `<div id="orphanSlot">${shareOrphanHtml}</div>` : ""}
                 ${shares.length
                     ? `<div class="sh-table-wrap">
@@ -262,6 +275,48 @@ function bindSharesPage(owners, data) {
     document.addEventListener("keydown", shareDrawerEsc);
 
     el("refreshShares").onclick = () => { shareOrphanHtml = ""; renderSharesPage(); };
+    const dupBtn = el("checkDupes");
+    if (dupBtn) {
+        dupBtn.onclick = async () => {
+            dupBtn.disabled = true;
+            const label = dupBtn.textContent;
+            dupBtn.textContent = "检查中…";
+            try {
+                const data = await api("/api/shares/duplicates");
+                shareDupHtml = buildDupNotice(data);
+                if (!shareDupHtml) setStatus("没有发现重复内容", "ok");
+            } finally {
+                dupBtn.disabled = false;
+                dupBtn.textContent = label;
+            }
+            await renderSharesPage();
+        };
+    }
+    const dedupeBtn = el("dedupeAll");
+    if (dedupeBtn) {
+        dedupeBtn.onclick = async () => {
+            if (!window.confirm("确认清理重复？\n\n只改登记表状态，不删除共享区文件。")) return;
+            dedupeBtn.disabled = true;
+            dedupeBtn.textContent = "清理中…";
+            try {
+                const data = await api("/api/shares/dedupe", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({}),
+                });
+                setStatus(`已清理：团队历史 ${data.team_revoked} 条、重复登记 ${data.dupe_revoked} 条`,
+                    "ok");
+                shareDupHtml = "";
+                shareDupChecked = true;
+                await renderSharesPage();
+            } catch (error) {
+                setStatus(`清理失败：${error.message}`, "err");
+                dedupeBtn.disabled = false;
+                dedupeBtn.textContent = "全部清理";
+            }
+        };
+    }
+
     const checkBtn = el("checkOrphans");
     if (checkBtn) {
         checkBtn.onclick = async () => {
@@ -412,6 +467,34 @@ async function revokeShare(shareId) {
     } catch (error) {
         setStatus(`撤销失败：${error.message}`, "err");
     }
+}
+
+/* ---------- 重复内容 ---------- */
+
+function buildDupNotice(data) {
+    const teamCount = data.team_count || 0;
+    const groupCount = data.group_count || 0;
+    if (!teamCount && !groupCount) return "";
+    const reasons = [];
+    if (teamCount) {
+        reasons.push(`<b>${teamCount} 条团队历史共享</b>：团队共享入口已下线，这些记录指向已删除的团队目录，
+            和「全员共享区」的同名记忆叠在一起，看起来就是重复。`);
+    }
+    if (groupCount) {
+        const samples = (data.groups || []).slice(0, 3)
+            .map((g) => g.src_uri.split("/").pop()).join("、");
+        reasons.push(`<b>${groupCount} 组重复登记</b>：同一份记忆在账本里有 ${samples}
+            等多条生效记录。`);
+    }
+    return `<div class="sh-dupe-box">
+        <div class="sh-dupe-head">
+            <div>
+                <div class="sh-dupe-title">发现重复内容，需要清理</div>
+                ${reasons.map((text) => `<div class="hint">${text}</div>`).join("")}
+            </div>
+            <button class="btn btn-sm btn-primary" id="dedupeAll">全部清理</button>
+        </div>
+    </div>`;
 }
 
 /* ---------- 孤儿副本 ---------- */

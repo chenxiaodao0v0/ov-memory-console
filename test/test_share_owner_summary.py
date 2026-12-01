@@ -90,5 +90,27 @@ class OwnerSummaryTests(unittest.TestCase):
         self.assertEqual(owners, ["owner_a", "owner_b"])
 
 
+
+    def test_team_records_excluded_from_page(self):
+        """团队共享已下线：清单/聚合都不该再出现团队历史记录（避免同一记忆重复）。"""
+        with db.connect() as conn:
+            conn.execute(
+                "INSERT INTO shared_assets (share_id, owner_user_id, category, src_uri,"
+                " src_hash, src_version, share_uri, sync_policy, status, shared_at,"
+                " synced_at, revoked_at, last_checked_at, team_id)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (uuid.uuid4().hex, "owner_a", "cases",
+                 "viking://user/owner_a/memories/cases/team.md", "h", 1,
+                 "viking://resources/team-memory/old/owner_a/cases/team.md",
+                 "follow", "active", "2026-12-01T10:00:00+08:00",
+                 "2026-12-01T10:00:00+08:00", None, "2026-12-01T10:00:00+08:00",
+                 "legacy-team"))
+        service = ShareService(client=None, store=self.store)
+        rows = service.list_shares(owner="owner_a", include_revoked=True)
+        self.assertFalse(any("team-memory" in r["share_uri"] for r in rows))
+        owners = {r["owner"]: r for r in service.owner_summary(include_revoked=True)}
+        self.assertEqual(owners["owner_a"]["active"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

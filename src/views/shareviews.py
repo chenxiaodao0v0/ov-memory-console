@@ -60,6 +60,22 @@ def route_share_owners(client: OVClient, query: dict[str, list[str]],
             "total": len(owners)}
 
 
+def route_share_duplicates(client: OVClient, query: dict[str, list[str]],
+                            body: dict[str, Any] | None) -> dict[str, Any]:
+    """共享清单：诊断重复内容（团队历史记录 + 重复登记）。"""
+    report = client.share_service.duplicate_report()
+    return {"teams": report["teams"], "groups": report["groups"],
+            "team_count": len(report["teams"]), "group_count": len(report["groups"])}
+
+
+def route_share_dedupe(client: OVClient, query: dict[str, list[str]],
+                       body: dict[str, Any] | None) -> dict[str, Any]:
+    """共享清单：一键清理重复（只改登记表状态，不删文件）。"""
+    fixed = client.share_service.dedupe()
+    audit(client.config.audit_log, {"action": "share_dedupe", **fixed})
+    return {**fixed, "ok": True}
+
+
 def route_shares(client: OVClient, query: dict[str, list[str]],
                  body: dict[str, Any] | None) -> dict[str, Any]:
     owner = _param(query, "owner") or None

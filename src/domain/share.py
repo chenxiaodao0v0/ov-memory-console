@@ -191,7 +191,8 @@ class ShareStore:
         return {row["src_uri"]: ShareRecord.from_row(row) for row in rows}
 
     def list(self, statuses: Sequence[str] | None = None, owner: str | None = None,
-             category: str | None = None, team_id: str | None = None) -> list[ShareRecord]:
+             category: str | None = None, team_id: str | None = None,
+             global_only: bool = False) -> list[ShareRecord]:
         sql = "SELECT * FROM shared_assets WHERE 1=1"
         args: list[Any] = []
         if statuses:
@@ -206,6 +207,9 @@ class ShareStore:
         if team_id:
             sql += " AND team_id = ?"
             args.append(team_id)
+        elif global_only:
+            # 团队共享已下线：页面只看全员区，避免同一份记忆因团队副本重复出现
+            sql += " AND team_id IS NULL"
         sql += " ORDER BY shared_at DESC"
         with self._connect() as conn:
             rows = conn.execute(sql, args).fetchall()
@@ -474,16 +478,19 @@ class ShareService:
     # ---- 查询 ----
 
     def list_shares(self, owner: str | None = None, include_revoked: bool = False,
-                    category: str | None = None, team_id: str | None = None) -> list[dict[str, Any]]:
+                    category: str | None = None, team_id: str | None = None,
+                    global_only: bool = True) -> list[dict[str, Any]]:
         statuses = [STATUS_ACTIVE, STATUS_STALE] + ([STATUS_REVOKED] if include_revoked else [])
-        return [record.to_dict() for record in self.store.list(statuses, owner, category, team_id)]
+        return [record.to_dict()
+                for record in self.store.list(statuses, owner, category, team_id, global_only)]
 
     def category_counts(self, owner: str | None = None, include_revoked: bool = False,
-                        team_id: str | None = None) -> dict[str, int]:
+                        team_id: str | None = None,
+                        global_only: bool = True) -> dict[str, int]:
         """按分类统计条数，供清单页的分组标签使用（一次查询，避免前端多次请求）。"""
         statuses = [STATUS_ACTIVE, STATUS_STALE] + ([STATUS_REVOKED] if include_revoked else [])
         counts: dict[str, int] = {}
-        for record in self.store.list(statuses, owner, None, team_id):
+        for record in self.store.list(statuses, owner, None, team_id, global_only):
             counts[record.category] = counts.get(record.category, 0) + 1
         return counts
 
@@ -494,7 +501,7 @@ class ShareService:
         """
         statuses = [STATUS_ACTIVE, STATUS_STALE] + ([STATUS_REVOKED] if include_revoked else [])
         agg: dict[str, dict[str, Any]] = {}
-        for record in self.store.list(statuses, None, None, None):
+        for record in self.store.list(statuses, None, None, None, global_only=True):
             row = agg.setdefault(record.owner_user_id, {
                 "owner": record.owner_user_id,
                 "active": 0, "revoked": 0, "categories": {},
@@ -510,6 +517,64 @@ class ShareService:
         for row in agg.values():
             row["total"] = row["active"] + row["revoked"]
         return sorted(agg.values(), key=lambda item: (-item["active"], item["owner"]))
+
+    def duplicate_report(self) -> dict[str, Any]:
+        """诊断「重复内容」：团队历史记录 + 同 (owner, src_uri, team) 的重复登记。
+
+        团队共享下线后，同一份记忆可能在全员区和团队里各登记一条；
+        按人聚合的清单会把它们显示成重复。这里一次查出来，页面可一键清理。
+        """
+        groups: list[dict[str, Any]] = []
+        team_rows: list[dict[str, Any]] = []
+        with self.store._connect() as conn:
+            team_rows = conn.execute(
+                "SELECT share_id, owner_user_id, share_uri, team_id, shared_at"
+                " FROM shared_assets WHERE team_id IS NOT NULL AND status <> 'revoked'"
+                " ORDER BY shared_at DESC").fetchall()
+            dupes = conn.execute(
+                "SELECT owner_user_id, src_uri, COALESCE(team_id, '') AS team_key,"
+                " count(*) AS n FROM shared_assets WHERE status <> 'revoked'"
+                " GROUP BY owner_user_id, src_uri, team_key HAVING count(*) > 1"
+                " ORDER BY n DESC").fetchall()
+        for row in dupes:
+            groups.append({"owner": row["owner_user_id"], "src_uri": row["src_uri"],
+                           "team_key": row["team_key"], "count": row["n"]})
+        return {"teams": [dict(row) for row in team_rows], "groups": groups}
+
+    def dedupe(self) -> dict[str, Any]:
+        """清理重复：撤销团队历史记录 + 每组重复保留最新一条。
+
+        只改登记表状态，不删文件（团队目录已不存在；全员区文件只保留一份）。
+        """
+        now = utc_now()
+        fixed = {"team_revoked": 0, "dupe_revoked": 0}
+        with self.store._connect() as conn:
+            for row in conn.execute(
+                    "SELECT share_id FROM shared_assets"
+                    " WHERE team_id IS NOT NULL AND status <> 'revoked'").fetchall():
+                conn.execute("UPDATE shared_assets SET status = 'revoked', revoked_at = ?"
+                             " WHERE share_id = ?", (now, row["share_id"]))
+                fixed["team_revoked"] += 1
+            for group in conn.execute(
+                    "SELECT owner_user_id, src_uri, COALESCE(team_id, '') AS team_key,"
+                    " count(*) AS n FROM shared_assets WHERE status <> 'revoked'"
+                    " GROUP BY owner_user_id, src_uri, team_key"
+                    " HAVING count(*) > 1").fetchall():
+                keep = conn.execute(
+                    "SELECT share_id FROM shared_assets WHERE status <> 'revoked'"
+                    " AND owner_user_id = ? AND src_uri = ? AND COALESCE(team_id, '') = ?"
+                    " ORDER BY shared_at DESC, share_id DESC LIMIT 1",
+                    (group["owner_user_id"], group["src_uri"], group["team_key"])).fetchone()
+                for row in conn.execute(
+                        "SELECT share_id FROM shared_assets WHERE status <> 'revoked'"
+                        " AND owner_user_id = ? AND src_uri = ? AND COALESCE(team_id, '') = ?"
+                        " AND share_id <> ?",
+                        (group["owner_user_id"], group["src_uri"],
+                         group["team_key"], keep["share_id"])).fetchall():
+                    conn.execute("UPDATE shared_assets SET status = 'revoked', revoked_at = ?"
+                                 " WHERE share_id = ?", (now, row["share_id"]))
+                    fixed["dupe_revoked"] += 1
+        return fixed
 
     # ---- 磁盘与登记表对账 ----
 

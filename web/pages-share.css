@@ -533,3 +533,15 @@
 }
 .sh-drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px 24px; }
 .sh-drawer-body .content-block { max-height: none; }
+
+/* 重复内容提示 */
+.sh-dupe-box {
+    border: 1px solid var(--warning);
+    background: var(--warning-light);
+    border-radius: var(--r-md);
+    padding: 10px 12px;
+}
+.sh-dupe-head { display: flex; align-items: flex-start; gap: 12px; }
+.sh-dupe-head > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.sh-dupe-title { font-size: var(--fs-sm); font-weight: 600; color: var(--text-1); }
+.sh-dupe-head .hint { line-height: 1.6; }
