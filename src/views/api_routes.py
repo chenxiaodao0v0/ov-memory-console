@@ -51,7 +51,7 @@ from src.domain.divergence import route_divergence, route_divergence_known
 from src.views.jobviews import (route_job_active, route_job_get, route_job_recent,
                       route_job_start)
 from src.views.shareviews import (route_conflict_check, route_conflict_list,
-                        route_conflict_record, route_shares)
+                        route_conflict_record, route_share_owners, route_shares)
 from src.views.composeviews import (route_compose_bundle, route_compose_case,
                         route_compose_cases,
                         route_compose_preview, route_compose_publish,
@@ -266,6 +266,65 @@ def route_team_detail(client: OVClient, query: dict[str, list[str]], body: dict[
     shares = client.share_service.list_shares(None, False, None)
     detail["shares"] = [s for s in shares if s.get("team_id") == team_id]
     return detail
+
+
+def _team_memory_user(client: OVClient, team_id: str) -> tuple[str, str]:
+    """团队记忆空间的 owner（memory_user）与团队名。"""
+    detail = client.team_service.detail(team_id)
+    team = detail.get("team") or {}
+    # memory_user 是团队空间的主人；老数据这里为空，回退到团队代号（team_code）
+    user = str(team.get("memory_user") or team.get("team_code") or "").strip()
+    if not user:
+        raise OVError(404, f"团队还没有记忆空间：{team_id}")
+    return user, str(team.get("name") or team_id)
+
+
+def route_team_memories(client: OVClient, query: dict[str, list[str]],
+                        body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """团队记忆（团队 key 对应的空间）里的记忆清单。"""
+    team_id = _require(_param(query, "team_id"), "team_id")
+    user, name = _team_memory_user(client, team_id)
+    rows: list[dict[str, Any]] = []
+    try:
+        entries = client.list_memories(user)
+    except OVError as exc:
+        raise OVError(exc.status, f"读取团队记忆失败：{exc.message}") from exc
+    for item in entries:
+        uri = str(item.get("uri") or "")
+        if not uri.endswith(".md"):
+            continue
+        rows.append({
+            "uri": uri,
+            "category": str(item.get("category") or ""),
+            "title": uri.rsplit("/", 1)[-1][:-3],
+            "size": int(item.get("size") or 0),
+            "mod_time": str(item.get("mod_time") or ""),
+        })
+    rows.sort(key=lambda row: row["mod_time"], reverse=True)
+    counts: dict[str, int] = {}
+    for row in rows:
+        counts[row["category"]] = counts.get(row["category"], 0) + 1
+    return {
+        "team_id": team_id,
+        "team_name": name,
+        "memory_user": user,
+        "total": len(rows),
+        "categories": [{"name": key, "count": value}
+                       for key, value in sorted(counts.items(), key=lambda kv: -kv[1])],
+        "memories": rows[:500],
+    }
+
+
+def route_team_content(client: OVClient, query: dict[str, list[str]],
+                       body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """读团队空间里某条记忆的正文。"""
+    team_id = _require(_param(query, "team_id"), "team_id")
+    uri = _require(_param(query, "uri"), "uri")
+    user, _name = _team_memory_user(client, team_id)
+    prefix = f"viking://user/{user}/"
+    if not uri.startswith(prefix):
+        raise OVError(400, f"只能读取 {prefix} 下的记忆")
+    return {"uri": uri, "content": client.read_uri(client.user_key(user), uri)}
 
 
 def route_team_members(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
@@ -608,12 +667,15 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("GET", "/api/conflict/records"): route_conflict_list,
     ("POST", "/api/share/revoke"): route_share_revoke,
     ("GET", "/api/shares"): route_shares,
+    ("GET", "/api/shares/owners"): route_share_owners,
     ("GET", "/api/share/content"): route_share_content,
     ("GET", "/api/share/orphans"): route_share_orphans,
     ("POST", "/api/share/orphans"): route_share_orphans,
     ("GET", "/api/teams"): route_teams,
     ("POST", "/api/teams"): route_teams,
     ("GET", "/api/team"): route_team_detail,
+    ("GET", "/api/team/memories"): route_team_memories,
+    ("GET", "/api/team/content"): route_team_content,
     ("POST", "/api/team/members"): route_team_members,
     ("POST", "/api/team/join"): route_team_join,
     ("POST", "/api/team/leave"): route_team_leave,

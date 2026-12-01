@@ -89,7 +89,8 @@ async function renderTeamsPage() {
             <div class="tm-card-meta">下次回流 ${nextRunText(nextByTeam.get(t.team_id), syncEnabled)}</div>
             <div class="tm-card-actions">
                 <button class="btn btn-sm" data-open="${esc(t.team_id)}">管理</button>
-                <button class="btn btn-sm" data-enter="${esc(t.team_id)}">查看团队记忆</button>
+                <button class="btn btn-sm" data-memories="${esc(t.team_id)}"
+                        data-name="${esc(t.name)}">查看团队记忆</button>
             </div>
         </article>`).join("");
 
@@ -112,8 +113,8 @@ async function renderTeamsPage() {
     el("genericBody").querySelectorAll("[data-open]").forEach((btn) => {
         btn.onclick = () => openTeamDetail(btn.dataset.open);
     });
-    el("genericBody").querySelectorAll("[data-enter]").forEach((btn) => {
-        btn.onclick = () => { enterSpace(btn.dataset.enter); };
+    el("genericBody").querySelectorAll("[data-memories]").forEach((btn) => {
+        btn.onclick = () => openTeamMemory(btn.dataset.memories, btn.dataset.name);
     });
 }
 
@@ -226,7 +227,8 @@ function teamDetailHtml() {
                 <div class="tm-sec-body">团队空间里沉淀的记忆，会按上面节奏复制到每位成员的个人记忆。
                     需要核对内容时，可以进控制台按团队视角查看。</div>
                 <div class="tm-sec-actions">
-                    <button class="btn btn-sm" data-enter="${esc(team.team_id)}">查看团队记忆</button>
+                    <button class="btn btn-sm" data-memories="${esc(team.team_id)}"
+                            data-name="${esc(team.name)}">查看团队记忆</button>
                 </div>
             </section>
 
@@ -246,11 +248,8 @@ function bindTeamDetail() {
     box.querySelectorAll("[data-remove]").forEach((btn) => {
         btn.onclick = () => removeTeamMember(btn.dataset.remove);
     });
-    box.querySelectorAll("[data-enter]").forEach((btn) => {
-        btn.onclick = () => {
-            closeTeamDrawer();
-            enterSpace(btn.dataset.enter);
-        };
+    box.querySelectorAll("[data-memories]").forEach((btn) => {
+        btn.onclick = () => openTeamMemory(btn.dataset.memories, btn.dataset.name);
     });
     const delBtn = el("deleteTeamBtn");
     if (delBtn) delBtn.onclick = deleteCurrentTeam;
@@ -542,7 +541,9 @@ async function createTeam() {
         await loadTeams();
         stopProgress(true);
         setPickerStatus(`团队「${data.team.name}」已创建`, false);
-        await enterSpace(data.team.team_id);
+        hideSpacePicker();
+        await renderTeamsPage();
+        openTeamDetail(data.team.team_id);
     } catch (error) {
         stopProgress(false);
         setPickerStatus(`创建失败：${error.message}`, true);

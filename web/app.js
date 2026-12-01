@@ -174,7 +174,7 @@ const TAB_META = {
     projects: { title: "项目记忆", subtitle: "项目 = 一次有始有终的交付（同一目标 + 同一批人 + 时间连续）；客户和产品只是标签" },
     compose: { title: "案例分享", subtitle: "选一个案例，提炼成一份可直接分享的文档" },
     shares: { title: "共享清单", subtitle: "查看、对账与撤销已共享的记忆" },
-    teams: { title: "团队", subtitle: "创建团队、管理成员与团队内共享" },
+    teams: { title: "团队", subtitle: "" },
     acl: { title: "权限", subtitle: "设置每个目录谁能查看与使用" },
     arbitration: { title: "记忆冲突裁决", subtitle: "处理成员提交的冲突：对比双方后批准或驳回" },
 };
