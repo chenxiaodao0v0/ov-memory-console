@@ -17,8 +17,11 @@ log = logging.getLogger("ov.installer")
 # 控制台根目录（src/domain/ 往上两级）
 ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_INSTALLER_DIR = ROOT / "app" / "dist"
-# 平台部署时构建产物不进镜像（app/.gitignore 忽略 dist/），
-# 安装包改放在 app/installers/（进 git，CI 的 COPY . /app 会带进镜像）。
+# 平台 CI 的 Dockerfile 只 COPY app.py/VERSION/src/web/config/scripts 这几项，
+# 不含 app/ 目录整体。安装包放进 web/installers/ 会被 `COPY web ./web` 带进镜像，
+# 落到 /app/web/installers/。
+WEB_INSTALLER_DIR = ROOT / "web" / "installers"
+# 本地开发/自建镜像用 app/installers（仓库里也放一份，供自定义 Dockerfile 使用）。
 BUNDLED_INSTALLER_DIR = ROOT / "app" / "installers"
 # 也兼容挂载的 PVC 目录
 PVC_INSTALLER_DIR = ROOT / "data" / "installers"
@@ -37,7 +40,7 @@ def installer_dir() -> Path:
     override = os.environ.get(INSTALLER_DIR_ENV, "").strip()
     if override:
         return Path(override)
-    for candidate in (BUNDLED_INSTALLER_DIR, PVC_INSTALLER_DIR):
+    for candidate in (WEB_INSTALLER_DIR, BUNDLED_INSTALLER_DIR, PVC_INSTALLER_DIR):
         if candidate.is_dir() and any(_is_installer(p) for p in candidate.iterdir()):
             return candidate
     # 诊断：部署后从日志能直接看出查了哪些目录、为什么判为没有安装包。
