@@ -4,6 +4,37 @@
  * 各页面把自己的渲染函数注册到 PAGES，由 switchTab 统一调度。
  */
 
+/* ---------- 加载骨架 helper ----------
+ * 所有页面的「加载中…」都换成它：结构先占位、内容到了整块替换，不跳版。
+ * 视觉是中性灰 shimmer，不抢注意力（prefers-reduced-motion 时静止）。
+ */
+function skRowsHtml(count = 3, opts = {}) {
+    const heavy = opts.heavy !== false;
+    return Array.from({ length: count }, () => `
+        <div class="sk-row${opts.compact ? " is-compact" : ""}">
+            ${opts.dot === false ? "" : '<span class="sk-dot"></span>'}
+            <div class="sk-lines">
+                <span class="sk-line is-title"></span>
+                <span class="sk-line is-sub"></span>
+                ${heavy && !opts.compact ? '<span class="sk-line is-meta"></span>' : ""}
+            </div>
+        </div>`).join("");
+}
+
+/** 列表类占位（记忆列表、项目列表、抽屉行…） */
+function skList(count = 3, opts = {}) {
+    return `<div class="sk" role="status" aria-live="polite">
+        <span class="sk-sr">加载中…</span>${skRowsHtml(count, opts)}</div>`;
+}
+
+/** 整页占位：一条工具栏 + 若干行 */
+function skPage(count = 4) {
+    return `<div class="sk" role="status" aria-live="polite">
+        <span class="sk-sr">加载中…</span>
+        <div class="sk-head"><span class="sk-bar"></span><span class="sk-bar"></span></div>
+        ${skRowsHtml(count, { dot: false })}</div>`;
+}
+
 const state = {
     user: null,
     memories: [],
@@ -163,7 +194,7 @@ async function switchTab(tab) {
     if (projectsPage) projectsPage.hidden = !isProjects;
     genericPage.hidden = isMemory || isProjects;
     if (!isMemory && !isProjects) {
-        el("genericBody").innerHTML = '<div class="empty">加载中…</div>';
+        el("genericBody").innerHTML = skPage(4);
     }
     try {
         await PAGES[tab]();
@@ -263,7 +294,7 @@ async function selectUser(userId, keepPage = false) {
     document.querySelectorAll(".user-row").forEach((node) => {
         node.classList.toggle("is-active", node.dataset.user === userId);
     });
-    el("memories").innerHTML = '<div class="empty">加载中…</div>';
+    el("memories").innerHTML = skList(6);
     if (!(typeof teamState !== "undefined" && teamState.current)) {
         setPreviewText("点击中间条目查看正文");
     }

@@ -104,6 +104,13 @@ const sandbox = {
         .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;"),
     renderPage: (tab, html) => { makeEl("projectsRoot").innerHTML = html; },
+    // 与 web/app.js 的加载骨架 helper 一致（烟测只校验形状）
+    skRowsHtml: (count = 3) => Array.from({ length: count }, () =>
+        '<div class="sk-row"><span class="sk-dot"></span><span class="sk-line"></span></div>').join(""),
+    skList: (count = 3) => `<div class="sk">${Array.from({ length: count }, () =>
+        '<div class="sk-row"></div>').join("")}</div>`,
+    skPage: (count = 4) => `<div class="sk">${Array.from({ length: count }, () =>
+        '<div class="sk-row"></div>').join("")}</div>`,
     setStatus: (text, kind) => calls.push(["status", text, kind]),
     // 与 web/app.js 的 fmtTime 同义：UTC ISO 串转本地显示
     fmtTime: (value, options) => {

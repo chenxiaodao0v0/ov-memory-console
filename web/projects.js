@@ -45,7 +45,7 @@ async function renderProjectsPage() {
     el("newProject").onclick = () => openProjectForm(null);
     el("reloadProjects").onclick = () => loadProjects();
     if (!PROJECT_STATE.projects.length) {
-        el("projectList").innerHTML = '<div class="empty">加载中…</div>';
+        el("projectList").innerHTML = skList(4);
     }
     await loadProjects();
 }
@@ -394,7 +394,7 @@ async function loadProjectDetail(id, offset, size, options) {
     // partial：翻页/筛选时只换「关联记忆」那一块，避免整块重绘（闪一下像刷新页面）
     const wantPartial = Boolean(options && options.partial);
     const host = el("projDetailBody");
-    if (host && !wantPartial) host.innerHTML = '<div class="empty">加载中…</div>';
+    if (host && !wantPartial) host.innerHTML = skList(3);
     const pageOffset = Math.max(0, Number(offset) || 0);
     const pageSize = Number(size) || PROJECT_STATE.memorySize || MEMORY_PAGE_SIZE;
     try {

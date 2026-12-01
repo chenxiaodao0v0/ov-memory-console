@@ -504,15 +504,81 @@ input[type="text"], select {
 .picker-foot { padding: 10px 28px 18px; font-size: var(--fs-sm); min-height: 40px; }
 #pickerStatus.ok { color: var(--success); }
 #pickerStatus.err { color: var(--danger); }
-.skeleton-card {
-    height: 104px;
-    border-radius: var(--r-lg);
-    background: #eceef1;
-    animation: pulse 1.4s ease-in-out infinite;
+/* ---------- 加载骨架（shimmer） ----------
+ * 统一替代「加载中…」这行字：结构上先占位，内容到了再替换，避免布局跳动。
+ * 用中性灰渐变，不抢注意力；尊重 prefers-reduced-motion。
+ */
+.sk {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 4px 0;
 }
-@keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.55; }
+.sk-row {
+    display: flex;
+    gap: 12px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-panel);
+}
+.sk-row.is-compact { padding: 9px 12px; }
+.sk-dot {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--bg-active);
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+.sk-lines {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+.sk-line,
+.sk-bar {
+    display: block;
+    border-radius: 999px;
+    background: linear-gradient(90deg,
+        var(--bg-subtle) 25%, var(--bg-hover) 37%, var(--bg-subtle) 63%);
+    background-size: 400% 100%;
+    animation: sk-shimmer 1.4s ease infinite;
+}
+.sk-line { height: 10px; }
+.sk-line.is-title { height: 12px; width: 42%; }
+.sk-line.is-sub { width: 72%; }
+.sk-line.is-meta { width: 24%; }
+.sk-bar { height: 22px; width: 160px; border-radius: var(--r-sm); }
+.sk-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 2px 2px 6px;
+}
+.sk-head .sk-bar { width: 140px; }
+.sk-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 10px;
+}
+@keyframes sk-shimmer {
+    0%   { background-position: 100% 0; }
+    100% { background-position: 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .sk-line, .sk-bar { animation: none; }
+}
+/* 给读屏软件一句话，视觉上隐藏 */
+.sk-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
 }
 
 /* 空间卡 */

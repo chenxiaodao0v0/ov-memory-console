@@ -181,7 +181,7 @@ function teamDetailHtml() {
         <div class="hint">切到「共享清单」页可按分类查看与撤销。</div>
 
         <div class="panel-title" style="margin-top:14px">记忆回流（团队空间 → 成员个人记忆）</div>
-        <div id="syncBox" class="sync-box"><div class="empty">加载中…</div></div>
+        <div id="syncBox" class="sync-box">${skList(2, { compact: true })}</div>
         <div class="row-actions" style="margin-top:8px">
             <button class="btn btn-sm" id="syncNowBtn">立即回流一次</button>
             <button class="btn btn-sm" id="syncResetBtn">重置失败记录</button>

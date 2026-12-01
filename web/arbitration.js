@@ -106,7 +106,7 @@ async function openArbitrationDetail(id) {
         return;
     }
     box.hidden = false;
-    box.innerHTML = '<div class="hint">加载中…</div>';
+    box.innerHTML = skList(3, { compact: true });
     try {
         const data = await api(`/api/arbitration/detail?id=${encodeURIComponent(id)}`);
         const panel = (src, label) => {

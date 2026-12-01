@@ -23,7 +23,7 @@ async function renderWhitelistPanel(hostId) {
     const host = el(hostId);
     if (!host) return;
     if (!WL_STATE.tenants) {
-        host.innerHTML = '<div class="empty">加载中…</div>';
+        host.innerHTML = skList(2, { compact: true });
         try {
             const data = await api("/api/tenant/whitelist");
             WL_STATE.tenants = data.tenants || {};

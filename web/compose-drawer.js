@@ -106,7 +106,7 @@ async function openComposeBundle(bundle) {
                 <button class="btn btn-sm" id="cmpDrawerClose">关闭</button>
             </div>
             <div class="cmp-drawer-body" id="cmpDrawerBody">
-                <div class="empty">正在读取正文…</div>
+                ${skList(3)}
             </div>
         </aside>`;
     document.body.appendChild(node);
@@ -210,7 +210,7 @@ async function openComposeCase(uri) {
                 <button class="btn btn-sm" id="cmpCaseClose">关闭</button>
             </div>
             <div class="cmp-drawer-body" id="cmpCaseBody">
-                <div class="empty">正在读取案例…</div>
+                ${skList(3)}
             </div>
             <div class="cmp-drawer-foot cmp-drawer-foot-col">
                 <label class="cmp-foot-label" for="cmpCaseInstruction">额外要求（可选）</label>

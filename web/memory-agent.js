@@ -46,7 +46,7 @@ const MA_SHOTS = [
 
 async function renderMemoryAgentPage() {
     const user = (identity && identity.user_id) || "";
-    renderPage("memory-agent", '<div class="notice">正在读取接入状态…</div>');
+    renderPage("memory-agent", skPage(3));
     try {
         const [profile, installer] = await Promise.all([
             user ? api(`/api/agent/profile?user=${encodeURIComponent(user)}`) : null,
@@ -345,7 +345,7 @@ async function maOpenMember(userId) {
                 <span class="grow"></span>
                 <button class="btn btn-sm" id="maDrawerClose">关闭</button>
             </div>
-            <div class="ma-drawer-body" id="maDrawerBody"><div class="empty">读取中…</div></div>
+            <div class="ma-drawer-body" id="maDrawerBody">${skList(3)}</div>
         </aside>`;
     document.body.appendChild(node);
     document.body.style.overflow = "hidden";

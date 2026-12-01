@@ -216,7 +216,7 @@ async function toggleMemoryDetail(uri, row) {
     detailRow.className = "pmem-detail-row";
     const cell = document.createElement("td");
     cell.colSpan = 4;
-    cell.innerHTML = '<div class="empty">加载中…</div>';
+    cell.innerHTML = skList(2, { compact: true });
     detailRow.appendChild(cell);
     row.parentNode.insertBefore(detailRow, row.nextSibling);
     row.classList.add("is-open");

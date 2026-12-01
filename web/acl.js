@@ -105,7 +105,7 @@ function aclScopeQuery() {
 }
 
 async function renderAclPage(forceRefresh = false) {
-    renderPage("acl", '<div class="empty">加载中…</div>');
+    renderPage("acl", skPage(4));
     try {
         // 板块带服务端缓存；手动刷新时传 refresh=1 跳过缓存
         const scope = aclScopeQuery();
