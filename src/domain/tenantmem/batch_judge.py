@@ -205,11 +205,12 @@ def judge_all_projects(client: OVClient, key: str, *,
     # 实测公司环境每天新增 ~715 条过程型记忆，比检索出的 205 条候选还多 ——
     # 直接判新记忆反而更贵。检索负责「相关性」，水位负责「只处理上次之后的」。
     fresh: set[str] | None = None
+    scan_stats: dict[str, Any] = {}
     if incremental:
         from src.domain.tenantmem import incremental as inc
 
         watermark = since if since is not None else inc.load_watermark()
-        index, latest = inc.scan_memory_index(client)
+        index, latest = inc.scan_memory_index(client, stats=scan_stats)
         report.watermark = latest
         report.mode = f"incremental(since={watermark or '首次'})"
         if watermark:
@@ -218,7 +219,8 @@ def judge_all_projects(client: OVClient, key: str, *,
                 # 没有新记忆就别浪费 15 秒做检索了
                 report.message = f"没有新增记忆（水位 {watermark}），无需判定"
                 report.elapsed_ms = int((time.time() - started) * 1000)
-                if latest:
+                # 判定不落盘时不推进水位：否则「待归入」的那批下一轮进不了候选
+                if apply and latest:
                     inc.save_watermark(latest)
                 return report
 
@@ -237,7 +239,7 @@ def judge_all_projects(client: OVClient, key: str, *,
             report.message = (f"检索命中的候选里没有新增记忆"
                               f"（水位 {report.mode}）")
             report.elapsed_ms = int((time.time() - started) * 1000)
-            if report.watermark:
+            if apply and report.watermark:
                 inc.save_watermark(report.watermark)
             return report
 
@@ -318,10 +320,27 @@ def judge_all_projects(client: OVClient, key: str, *,
     report.judged = len(done)
     report.pending = max(0, len(pool) - report.judged - len(unreadable))
     report.groups = [groups[p["project_id"]] for p in projects if p["project_id"] in groups]
-    if incremental and report.watermark and not report.pending:
+    # 水位只在「本轮结果真的落盘了」时推进：只判定不归入、或写入有失败、
+    # 或扫描不完整时都不推进 —— 否则这些「待归入」的记忆会被水位挡在候选之外。
+    expected_writes = (sum(len(g["to_pull"]) for g in report.groups)
+                       + len(report.labelled))
+    write_failed = apply and report.wrote < expected_writes
+    scan_failed = bool(scan_stats.get("failed_users"))
+    if incremental and report.watermark and not report.pending \
+            and apply and not write_failed and not scan_failed:
         from src.domain.tenantmem import incremental as inc
 
         inc.save_watermark(report.watermark)
+    elif incremental and report.watermark and not report.pending:
+        reasons = []
+        if not apply:
+            reasons.append("本轮只判定未归入")
+        if write_failed:
+            reasons.append(f"写入未全部成功（{report.wrote}/{expected_writes}）")
+        if scan_failed:
+            reasons.append(f"{scan_stats.get('failed_users')} 个用户记忆扫描失败")
+        if reasons:
+            report.message = "；".join(reasons) + "，水位未推进，下一轮仍会包含这些记忆"
     report.elapsed_ms = int((time.time() - started) * 1000)
     if report.pending:
         report.message = (f"本轮判 {report.judged} 条，还有 {report.pending} 条未判"

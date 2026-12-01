@@ -58,12 +58,19 @@ def _is_meta(uri: str) -> bool:
     return base.startswith(".") or base in _META_NAMES
 
 
-def _scan_user(client: OVClient, user: str) -> list[tuple[str, str, str]]:
-    """读一个用户的记忆目录树 → [(uri, category, modTime)]。"""
+def _scan_user(client: OVClient, user: str,
+               stats: dict[str, Any] | None = None) -> list[tuple[str, str, str]]:
+    """读一个用户的记忆目录树 → [(uri, category, modTime)]。
+
+    stats["failed_users"] 记录扫描失败的用户数：增量靠「水位之后有没有新记忆」下判断，
+    少扫一个用户就会被误判成「没有新增」，所以调用方必须知道扫描是否完整。
+    """
     try:
         key = client.user_key(user)
         nodes = client.list_tree(key, f"viking://user/{user}/memories")
     except OVError:
+        if stats is not None:
+            stats["failed_users"] = stats.get("failed_users", 0) + 1
         return []
     out: list[tuple[str, str, str]] = []
     for node in nodes:
@@ -80,7 +87,8 @@ def _scan_user(client: OVClient, user: str) -> list[tuple[str, str, str]]:
     return out
 
 
-def scan_memory_index(client: OVClient, *, workers: int = SCAN_WORKERS
+def scan_memory_index(client: OVClient, *, workers: int = SCAN_WORKERS,
+                      stats: dict[str, Any] | None = None
                       ) -> tuple[dict[str, tuple[str, str]], str]:
     """扫全账号的记忆目录树。
 
@@ -95,7 +103,8 @@ def scan_memory_index(client: OVClient, *, workers: int = SCAN_WORKERS
     index: dict[str, tuple[str, str]] = {}
     latest = ""
     with ThreadPoolExecutor(max_workers=workers) as pool_exec:
-        batches = list(pool_exec.map(lambda user: _scan_user(client, user), users))
+        batches = list(pool_exec.map(
+            lambda user: _scan_user(client, user, stats), users))
     for batch in batches:
         for uri, category, mod_time in batch:
             index[uri] = (category, mod_time)

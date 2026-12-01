@@ -315,7 +315,61 @@ class IncrementalJudgeTests(unittest.TestCase):
         self.assertEqual(report.judged, 1, "只应判水位之后的那一条")
         self.assertIn("新记忆", report.judged_uris[0])
         self.assertEqual(len(decisions), 1)
+        # 只判定没归入：水位必须原地不动，否则这批「待归入」下一轮就进不了候选
+        save_wm.assert_not_called()
+        self.assertIn("水位未推进", report.message)
+
+    def _run(self, *, apply, store_ok=True, scan_failed=0):
+        """跑一次增量判定，返回 (report, save_watermark mock)。"""
+        new_uri = "viking://user/u1/memories/events/2026/12/01/新记忆.md"
+        candidates = [{"user": "u1", "entry": {"uri": new_uri}, "score": 0.9}]
+        decision = MemoryDecision(title="T", owner="u1", uri=new_uri,
+                                  stage="l2", project_id="p1", probability=0.9,
+                                  decision="review", landing_kind="project")
+
+        def fake_scan(client, stats=None, **kwargs):
+            if stats is not None and scan_failed:
+                stats["failed_users"] = scan_failed
+            return ({new_uri: ("events", "2026-12-01T00:00:00Z")},
+                    "2026-12-01T00:00:00Z")
+
+        with mock.patch.object(batch_judge, "list_projects",
+                               return_value=[{"project_id": "p1", "name": "P1"}]), \
+             mock.patch.object(batch_judge, "collect_all_candidates",
+                               return_value=candidates), \
+             mock.patch.object(batch_judge, "decide_memory", return_value=decision), \
+             mock.patch.object(batch_judge, "jev_settings",
+                               return_value={"judge_provider": "genllm",
+                                             "judge_limit": 10,
+                                             "judge_max_seconds": 5,
+                                             "judge_workers": 1,
+                                             "search_min_score": 0.0}), \
+             mock.patch("src.domain.tenantmem.semantic.genllm.available",
+                        return_value=(True, "stub-model")), \
+             mock.patch("src.domain.tenantmem.incremental.load_watermark",
+                        return_value="2026-11-25T00:00:00Z"), \
+             mock.patch("src.domain.tenantmem.incremental.scan_memory_index",
+                        side_effect=fake_scan), \
+             mock.patch.object(batch_judge, "_store", return_value=store_ok), \
+             mock.patch("src.domain.tenantmem.incremental.save_watermark") as save_wm:
+            report = batch_judge.judge_all_projects(
+                self.Client(), "k", incremental=True, apply=apply)
+        return report, save_wm
+
+    def test_apply_success_advances_watermark(self):
+        report, save_wm = self._run(apply=True)
+        self.assertEqual(report.wrote, 1)
         save_wm.assert_called_once_with("2026-12-01T00:00:00Z")
+
+    def test_write_failure_blocks_watermark(self):
+        report, save_wm = self._run(apply=True, store_ok=False)
+        save_wm.assert_not_called()
+        self.assertIn("写入未全部成功", report.message)
+
+    def test_scan_failure_blocks_watermark(self):
+        report, save_wm = self._run(apply=True, scan_failed=1)
+        save_wm.assert_not_called()
+        self.assertIn("扫描失败", report.message)
 
     def test_no_fresh_memories_skips_judging(self):
         with mock.patch.object(batch_judge, "list_projects",
