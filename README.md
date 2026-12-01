@@ -197,7 +197,6 @@ docs/                 方案、部署、代码地图、时序图
 | POST | `/api/share` | `{user, uris[], policy?}` 共享到 `resources/share/<user>/` |
 | POST | `/api/share/revoke` | `{share_id}` 撤销（删副本并置 revoked） |
 | GET | `/api/shares?owner=&include_revoked=` | 共享清单 |
-| POST | `/api/resync` | `{share_id?, dry_run?}` 对账 |
 | POST | `/api/share/acl` | `{target?}` 收紧共享区为全员只读 |
 | GET | `/api/audit?limit=` | 审计日志（每次读取与发布都留痕） |
 

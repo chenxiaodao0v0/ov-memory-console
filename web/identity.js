@@ -1,7 +1,7 @@
 /* 身份切换（登录）
  *
  * 不做鉴权：只决定「以谁的身份使用控制台」，据此区分管理员与普通成员。
- * 管理员：可管理团队、查看/修改权限、对账
+ * 管理员：可管理团队、查看/修改权限
  * 普通成员：只能看自己的记忆、只共享自己的、只能进自己所在的团队
  *
  * 身份存在 localStorage，刷新后保留。
@@ -105,7 +105,7 @@ function updateLoginPreview() {
     preview.innerHTML = `
         <span class="badge ${admin ? "ok" : "mute"}">${admin ? "管理员" : "普通成员"}</span>
         <div class="login-scope">${admin
-            ? "可管理团队与权限、查看全部成员的记忆、执行对账"
+            ? "可管理团队与权限、查看全部成员的记忆"
             : "只能查看与共享自己的记忆，只能进入自己所在的团队"}</div>`;
 }
 
@@ -140,11 +140,11 @@ function applyIdentity() {
     el("userChip").classList.toggle("is-admin", isAdmin());
 
     // 管理员专属导航
-    document.querySelectorAll('[data-tab="acl"], [data-tab="resync"]').forEach((btn) => {
+    document.querySelectorAll('[data-tab="acl"]').forEach((btn) => {
         btn.hidden = !isAdmin();
     });
     // 普通成员的「管理」分组若为空则隐藏分隔与标题
-    const hasManage = Array.from(document.querySelectorAll('[data-tab="teams"], [data-tab="acl"], [data-tab="resync"]'))
+    const hasManage = Array.from(document.querySelectorAll('[data-tab="teams"], [data-tab="acl"]'))
         .some((btn) => !btn.hidden);
     const sep = document.querySelector(".nav-sep");
     const groupTitle = document.querySelector(".nav-group-title");

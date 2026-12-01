@@ -271,7 +271,7 @@ CREATE TABLE share_audit (
 | POST | `/api/share/revoke` | owner（控制台代行并留痕） | `{share_id}` → 撤销（删镜像，无需 reindex） |
 | GET | `/api/shares?owner=&include_revoked=` | 任意 | 共享清单（含状态、版本、来源） |
 | GET | `/api/share/content?share_id=` | 任意 | **查看某条共享的副本正文**；已撤销返回 `content=null` + `note` |
-| POST | `/api/resync` | 任意 | `{share_id?, dry_run?}` 对账（正文 hash 口径） |
+| POST | ~~`/api/resync`~~ | 任意 | ~~`{share_id?, dry_run?}` 对账~~（0.57.2 随「对账」页一起下线） |
 | GET | `/api/audit` | admin | 审计查询 |
 
 ### 6.1 身份模型

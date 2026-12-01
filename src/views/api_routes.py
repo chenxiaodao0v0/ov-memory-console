@@ -245,14 +245,6 @@ def route_share_content(client: OVClient, query: dict[str, list[str]], body: dic
     return {**record.to_dict(), "content": content}
 
 
-def route_resync(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
-    payload = body or {}
-    share_id = str(payload.get("share_id") or "").strip() or None
-    dry_run = payload.get("dry_run")
-    dry_run = True if dry_run is None else bool(dry_run)
-    return client.share_service.resync(share_id, dry_run)
-
-
 def route_teams(client: OVClient, query: dict[str, list[str]], body: dict[str, Any] | None) -> dict[str, Any]:
     """GET 列团队；POST 建团队。"""
     if body is None:
@@ -661,7 +653,6 @@ ROUTES: dict[tuple[str, str], Callable[[OVClient, dict[str, list[str]], dict[str
     ("POST", "/api/compose/start"): _compose_post(route_compose_start),
     ("POST", "/api/compose/publish"): _compose_post(route_compose_publish),
     ("POST", "/api/compose/revoke"): _compose_post(route_compose_revoke),
-    ("POST", "/api/resync"): route_resync,
     ("POST", "/api/share/acl"): route_share_acl,
     ("GET", "/api/audit"): route_audit,
     # 记忆代理：控制台只下发「期望态」，客户端的文件由成员机器上的小工具去写。

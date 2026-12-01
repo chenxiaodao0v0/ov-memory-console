@@ -1,6 +1,6 @@
 /* OpenViking 共享记忆控制台 —— 核心：状态、API、Tab 路由、顶栏
  *
- * 页面按 Tab 分离：memory / shares / teams / acl / resync
+ * 页面按 Tab 分离：memory / shares / teams / acl
  * 各页面把自己的渲染函数注册到 PAGES，由 switchTab 统一调度。
  */
 
@@ -174,7 +174,6 @@ const TAB_META = {
     shares: { title: "共享清单", subtitle: "查看、对账与撤销已共享的记忆" },
     teams: { title: "团队", subtitle: "创建团队、管理成员与团队内共享" },
     acl: { title: "权限", subtitle: "设置每个目录谁能查看与使用" },
-    resync: { title: "对账", subtitle: "比对源记忆与共享副本的正文差异" },
     arbitration: { title: "记忆冲突裁决", subtitle: "处理成员提交的冲突：对比双方后批准或驳回" },
 };
 
