@@ -61,6 +61,7 @@ async function judgeAllProjects(options) {
                     rejected: result.rejected || 0,
                     mode: result.incremental ? "incremental(job)" : "full",
                     message: result.message || "",
+                    stats: result.stats || {},
                 };
                 await refreshPending();
                 paintBatchJudge();
@@ -86,11 +87,21 @@ function batchSummaryHtml() {
     const line = total
         ? `待归入 ${total} 条${last.judged ? ` · 本次判 ${last.judged} 条` : ""}`
         : (last.judged ? `本次判 ${last.judged} 条 · 没有待归入` : "没有待归入的结论");
+    // 候选是怎么筛出来的：候选少时这几项能直接看出是阈值、上限还是已有结论挡掉的
+    const stats = last.stats || {};
+    const parts = [];
+    if (stats.matched) parts.push(`命中 ${stats.matched}`);
+    if (stats.below_threshold) parts.push(`低于阈值 ${stats.below_threshold}`);
+    if (stats.category_dropped) parts.push(`类别排除 ${stats.category_dropped}`);
+    if (stats.skipped_pending) parts.push(`跳过已有结论 ${stats.skipped_pending}`);
+    if (stats.search_failed_users) parts.push(`检索失败 ${stats.search_failed_users} 人`);
+    const statsLine = parts.length ? parts.join(" · ") : "";
     return `<div class="batch-summary">
         <div class="batch-summary-main">
             <div class="batch-summary-title">批量判定${
                 mode ? ` <span class="batch-mode">${mode}</span>` : ""}</div>
             <div class="batch-summary-line">${line}</div>
+            ${statsLine ? `<div class="batch-summary-note">${statsLine}</div>` : ""}
             ${note ? `<div class="batch-summary-note">${note}</div>` : ""}
         </div>
         <span class="grow"></span>

@@ -7,6 +7,37 @@
 - **修订号**：缺陷修复、文案与样式微调
 ---
 
+## 0.71.0 — 2026-12-01
+
+**排查「候选记忆太少」：全量不再跳过 pending，候选闸门全部可见**
+
+用户反馈测试环境全量判定时星巴克只剩 1 个候选。查到两个原因：
+
+1. **配置把候选类型砍到只剩 events/trajectories**：`config.company.json` 的
+   `exclude_categories = [cases, experiences, entities, preferences]`（来自 f1608ae
+   「候选池只收过程型记忆」）。本地实测星巴克查询命中 ≥0.80 的 10 条里，
+   8 条是 cases/experiences → 被直接排除，只剩 2 条。
+2. **全量也会跳过「已有待归入结论」的记忆**（上一版把这个跳过做成了无条件），
+   导致判过没归入之后再点全量，候选只剩没判过的那几条。
+
+改动：
+- `judge_all_projects`：只有**增量**跳过 pending；**全量重判**包含 pending 里的记忆
+  （结论 upsert 覆盖，不会重复堆积）；
+- 判定报告新增 `search_stats`：命中数 / 低于阈值 / 类别排除 / 跳过已有结论 /
+  检索失败用户数 / judge_limit / min_score，任务结果里一并带回；
+- 左栏摘要直接显示这些口径（如「命中 40 · 低于阈值 22 · 类别排除 123」）；
+- `GET /api/jev/health` 暴露 `judge_limit`、`search_min_score`、`search_with_customers`、
+  `exclude_categories`，候选少时先看这几个值；
+- `_safe_search` 的静默失败改为计数（`search_failed_users`）；
+- 新增排查脚本 `scripts/diag_project_candidates.py <项目名>`：逐用户打印命中/分数/类别分布。
+
+实测：本地 `limit=1` 复现「星巴克只有 1 条」，`search_stats` 显示
+matched=40 / below_threshold=22 / category_dropped=123 / judge_limit=1；
+星巴克查询 ≥0.80 的 10 条中 events+trajectories 只有 2 条。
+400 测试（+1 全量重判用例）+ 115 冒烟 + 样式扫描全过。
+
+---
+
 ## 0.70.0 — 2026-12-01
 
 **判定进度同步到任务悬浮球：判定挪到服务端任务，切页/刷新都不中断**

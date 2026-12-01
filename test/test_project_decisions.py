@@ -133,7 +133,7 @@ class JudgeQueuesPendingTests(unittest.TestCase):
     def tearDown(self):
         decisions.discard()
 
-    def _judge(self, *, apply=False):
+    def _judge(self, *, apply=False, incremental=False):
         from src.domain.tenantmem import batch_judge
 
         decision = MemoryDecision(title="学时去重", owner="alice", uri=self.uri,
@@ -157,8 +157,13 @@ class JudgeQueuesPendingTests(unittest.TestCase):
              mock.patch("src.domain.tenantmem.semantic.genllm.available",
                         return_value=(True, "stub")), \
              mock.patch.object(batch_judge, "_store", return_value=True), \
+             mock.patch("src.domain.tenantmem.incremental.load_watermark",
+                        return_value=""), \
+             mock.patch("src.domain.tenantmem.incremental.scan_memory_index",
+                        return_value=({}, "")), \
              mock.patch("src.domain.tenantmem.incremental.save_watermark"):
-            return batch_judge.judge_all_projects(FakeClient(), "k", apply=apply)
+            return batch_judge.judge_all_projects(
+                FakeClient(), "k", apply=apply, incremental=incremental)
 
     def test_judge_writes_pending_with_digest(self):
         report = self._judge()
@@ -169,11 +174,19 @@ class JudgeQueuesPendingTests(unittest.TestCase):
         self.assertEqual(rows[0]["content_hash"], content_hash(BODY))
         self.assertEqual(report.queued, 1)
 
-    def test_pending_memory_is_not_judged_twice(self):
+    def test_incremental_skips_pending_memory(self):
         decisions.upsert([row(self.uri)])
-        report = self._judge()
-        self.assertEqual(report.judged, 0, "已经有待归入结论的记忆不该再判一次")
+        report = self._judge(incremental=True)
+        self.assertEqual(report.judged, 0, "增量判定里已有结论的记忆不该再判一次")
+        self.assertEqual(report.search_stats.get("skipped_pending"), 1)
         self.assertEqual(len(decisions.list_pending()), 1)
+
+    def test_full_mode_judges_pending_memory_again(self):
+        """全量是「重判」语义：pending 也要重新判，否则用户会看到候选只剩几条。"""
+        decisions.upsert([row(self.uri)])
+        report = self._judge(incremental=False)
+        self.assertEqual(report.judged, 1)
+        self.assertFalse(report.search_stats.get("skipped_pending"))
 
     def test_apply_does_not_leave_pending(self):
         report = self._judge(apply=True)

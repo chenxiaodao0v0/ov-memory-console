@@ -269,7 +269,12 @@ def route_jev_health(client: OVClient, query: dict[str, list[str]],
                             "base_url": settings["base_url"],
                             "force_review": bool(settings.get("force_review", True)),
                             "auto_threshold": settings["auto_threshold"],
-                            "review_threshold": settings["review_threshold"]}
+                            "review_threshold": settings["review_threshold"],
+                            # 候选闸门：候选太少时先看这几个值
+                            "judge_limit": settings.get("judge_limit"),
+                            "search_min_score": settings.get("search_min_score"),
+                            "search_with_customers": bool(settings.get("search_with_customers")),
+                            "exclude_categories": list(settings.get("exclude_categories") or [])}
     if not settings["enabled"]:
         info.update({"ok": False, "message": "判定已关闭"})
         return info

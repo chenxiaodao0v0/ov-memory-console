@@ -4,6 +4,7 @@
 
 | 版本 | 日期 | 一句话摘要 | 条目 |
 |---|---|---|---|
+| v0.71.0 | 2026-12-01 | `judge_all_projects`：只有**增量**跳过 pending；**全量重判**包含 pending 里 | 6 |
 | v0.70.0 | 2026-12-01 | 新增 `src/domain/tenantmem/judge_job.py`：判定包成后台任务（`kind=judge` | 4 |
 | v0.69.0 | 2026-12-01 | 新表 `project_decisions`（以记忆 URI 为主键）：判定写 pending，归入按台账写盘； | 6 |
 | v0.68.0 | 2026-12-01 | 新增 `GET /api/shares/missing`：按父目录批量探测（不逐条 404），列出 | 4 |

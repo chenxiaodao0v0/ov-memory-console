@@ -56,6 +56,8 @@ class BatchJudgeReport:
     labelled: list[dict[str, Any]] = field(default_factory=list)  # 落收件箱/产品空间
     judged_uris: list[str] = field(default_factory=list)          # 续判用
     queued: int = 0                  # 本轮写入待归入台账的条数
+    # 候选是怎么来的：命中/低于阈值/类别排除/被上限截断/检索失败，排查「候选太少」必看
+    search_stats: dict[str, Any] = field(default_factory=dict)
     mode: str = ""                   # full / incremental(since=...)
     watermark: str = ""              # 本轮扫到的最大 modTime，成功后写回水位
     backend: str = ""
@@ -75,6 +77,7 @@ class BatchJudgeReport:
             "labelled": self.labelled[:20],
             "judged_uris": self.judged_uris,
             "queued": self.queued,
+            "search_stats": self.search_stats,
             "mode": self.mode,
             "watermark": self.watermark,
             "backend": self.backend,
@@ -113,7 +116,8 @@ def collect_all_candidates(client: OVClient, key: str, projects: list[dict[str, 
         users = [user for user in users if user]
         with ThreadPoolExecutor(max_workers=SEARCH_WORKERS) as pool_exec:
             batches = list(pool_exec.map(
-                lambda user: _safe_search(client, user, query, per_user), users))
+                lambda user: _safe_search(client, user, query, per_user, stats),
+                users))
 
         # 先把本项目的结果去重排序，再按 per_project 截断，最后并入全局并集
         own: dict[str, dict[str, Any]] = {}
@@ -252,12 +256,14 @@ def judge_all_projects(client: OVClient, key: str, *,
     if skipped:
         pool = [item for item in pool if str(item["entry"].get("uri") or "") not in skipped]
 
-    # 已经有待归入结论的记忆不必再判一次（同一批记忆反复点判定就是在白烧模型）
-    already = decisions.pending_uris() if db.configured() else set()
+    # 增量判定跳过「已有待归入结论」的记忆（同一批反复判就是白烧模型）；
+    # 全量是「重判」语义，pending 里的也要重新判，否则用户会看到候选莫名其妙只剩几条。
+    already = decisions.pending_uris() if (incremental and db.configured()) else set()
     if already:
+        before_pending = len(pool)
         pool = [item for item in pool
                 if str(item["entry"].get("uri") or "") not in already]
-        stats["already_pending"] = len(already)
+        stats["skipped_pending"] = before_pending - len(pool)
 
     tenants = _tenant_aliases()
     groups: dict[str, dict[str, Any]] = {
@@ -345,6 +351,11 @@ def judge_all_projects(client: OVClient, key: str, *,
         report.queued = decisions.upsert(pending_rows)
     report.pending = max(0, len(pool) - report.judged - len(unreadable))
     report.groups = [groups[p["project_id"]] for p in projects if p["project_id"] in groups]
+    stats["judge_limit"] = per_project
+    stats["min_score"] = min_score
+    stats["per_user"] = per_user
+    stats["projects"] = len(projects)
+    report.search_stats = dict(stats)
     # 水位只在「本轮结果真的落盘了」时推进：只判定不归入、或写入有失败、
     # 或扫描不完整时都不推进 —— 否则这些「待归入」的记忆会被水位挡在候选之外。
     expected_writes = (sum(len(g["to_pull"]) for g in report.groups)

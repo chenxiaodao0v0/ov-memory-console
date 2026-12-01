@@ -264,7 +264,8 @@ def _search_query(project: dict[str, Any], with_customers: bool = False) -> str:
 
 
 def _safe_search(client: OVClient, user: str, query: str,
-                 per_user: int) -> list[dict[str, Any]]:
+                 per_user: int, stats: dict[str, Any] | None = None
+                 ) -> list[dict[str, Any]]:
     """单个用户的语义检索；失败当空结果，不让一个用户拖垮整次判定。
 
     检索是**按 key 的用户维度**走的：用 A 的 key 搜不到 B 的记忆，
@@ -275,6 +276,8 @@ def _safe_search(client: OVClient, user: str, query: str,
         key = client.user_key(user)
         result = client.search(key, query, limit=per_user)
     except OVError:
+        if stats is not None:
+            stats["search_failed_users"] = stats.get("search_failed_users", 0) + 1
         return []
     hits = []
     for hit in result.get("hits") or []:

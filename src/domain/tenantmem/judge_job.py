@@ -26,6 +26,7 @@ def run_judge_job(client: OVClient, *, incremental: bool, job_id: str = "") -> d
     skip: set[str] = set()
     judged = queued = rejected = 0
     message = ""
+    stats: dict[str, Any] = {}
     for round_no in range(1, MAX_ROUNDS + 1):
         if job_id:
             jobs.progress(job_id, current=f"第 {round_no} 轮：检索预筛 + 判定…",
@@ -36,6 +37,14 @@ def run_judge_job(client: OVClient, *, incremental: bool, job_id: str = "") -> d
         queued += part.queued
         rejected += part.rejected
         message = part.message or message
+        # 候选择优的口径要能回溯：命中多少、被阈值/上限/已有结论挡掉多少
+        for key in ("matched", "below_threshold", "category_dropped",
+                    "skipped_pending", "search_failed_users"):
+            if part.search_stats.get(key):
+                stats[key] = stats.get(key, 0) + int(part.search_stats[key])
+        for key in ("judge_limit", "min_score", "per_user", "projects"):
+            if part.search_stats.get(key) is not None:
+                stats[key] = part.search_stats[key]
         skip.update(part.judged_uris)
         if job_id:
             jobs.progress(job_id, done=judged,
@@ -46,7 +55,7 @@ def run_judge_job(client: OVClient, *, incremental: bool, job_id: str = "") -> d
         if not part.judged and not part.judged_uris:
             break
     result = {"judged": judged, "queued": queued, "rejected": rejected,
-              "incremental": incremental, "message": message}
+              "incremental": incremental, "message": message, "stats": stats}
     if job_id:
         jobs.set_result(job_id, result)
     return result
