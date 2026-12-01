@@ -745,30 +745,99 @@
 }
 
 /* ---------- 关键里程碑 ---------- */
-.milestone-list { margin: 0; padding: 0 0 0 18px; }
-.milestone-item { margin-bottom: 10px; }
-.milestone-head { display: flex; align-items: baseline; gap: 8px; }
-.milestone-date {
-    font-family: var(--font-mono);
-    font-size: var(--fs-xs);
-    color: var(--text-3);
-    flex-shrink: 0;
+/* 关键里程碑：左侧时间轴 + 卡片（高级简约，靠留白与细线表达层级） */
+.milestone-list {
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 0;
+    position: relative;
 }
-.milestone-title { font-weight: 600; color: var(--text-1); font-size: var(--fs-sm); }
+/* 时间轴竖线：从第一个点到最后一个点 */
+.milestone-list::before {
+    content: "";
+    position: absolute;
+    left: 5px;
+    top: 10px;
+    bottom: 18px;
+    width: 1px;
+    background: linear-gradient(var(--border-strong), var(--border) 85%, transparent);
+}
+.milestone-item {
+    position: relative;
+    display: flex;
+    gap: 14px;
+    padding-bottom: 12px;
+}
+.milestone-item:last-child { padding-bottom: 2px; }
+.milestone-rail {
+    position: relative;
+    width: 11px;
+    flex-shrink: 0;
+    display: flex;
+    justify-content: center;
+    padding-top: 15px;
+}
+.milestone-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--bg-panel);
+    border: 2px solid var(--text-3);
+    transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+}
+.milestone-item:hover .milestone-dot {
+    border-color: var(--text-1);
+    background: var(--text-1);
+    box-shadow: 0 0 0 4px var(--bg-hover);
+}
+.milestone-card {
+    flex: 1;
+    min-width: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-panel);
+    transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+.milestone-item:hover .milestone-card {
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-md);
+    transform: translateY(-1px);
+}
+.milestone-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.milestone-date {
+    flex-shrink: 0;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 18px;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+}
+.milestone-title {
+    font-weight: 600;
+    color: var(--text-1);
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+}
 .milestone-summary {
-    margin: 2px 0 4px 0;
+    margin-top: 6px;
     color: var(--text-2);
     font-size: var(--fs-sm);
-    line-height: 1.6;
+    line-height: 1.65;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
 }
-.milestone-ev > summary {
-    cursor: pointer;
-    font-size: 11px;
-    color: var(--text-3);
-    user-select: none;
+.milestone-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
 }
-.milestone-ev ul { margin: 4px 0 0; padding-left: 16px; font-size: 11px; color: var(--text-3); }
-.milestone-ev li { word-break: break-all; }
 
 /* ---------- 项目记忆：左侧项目列表 + 右侧卡片详情 ---------- */
 .proj-layout {
@@ -1119,29 +1188,37 @@
     font-size: var(--fs-xs);
 }
 
-/* ---------- 里程碑条目：可点击 ---------- */
-.milestone-item.is-clickable {
-    cursor: pointer;
-    padding: 6px 8px;
-    margin-left: -8px;
-    border-radius: var(--r-sm);
-    transition: background 0.12s;
+/* ---------- 里程碑条目：点击态与细节 ---------- */
+.milestone-item.is-clickable { cursor: pointer; }
+.milestone-item.is-clickable:focus-visible .milestone-card {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
 }
-.milestone-item.is-clickable:hover { background: var(--bg-hover); }
-.milestone-item.is-clickable:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
 .milestone-open {
-    margin-left: auto;
     font-size: 11px;
     color: var(--text-3);
+    white-space: nowrap;
     opacity: 0;
-    transition: opacity 0.12s;
+    transform: translateX(-4px);
+    transition: opacity 0.15s, transform 0.15s, color 0.15s;
+}
+.milestone-item:hover .milestone-open {
+    opacity: 1;
+    transform: translateX(0);
+    color: var(--text-1);
+}
+.milestone-evcount {
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--info-light);
+    color: var(--info);
+    font-size: 11px;
+    line-height: 18px;
     white-space: nowrap;
 }
-.milestone-item.is-clickable:hover .milestone-open { opacity: 1; }
-.milestone-evcount {
-    font-size: 11px;
+.milestone-evcount.is-none {
+    background: var(--bg-subtle);
     color: var(--text-3);
-    margin-top: 2px;
 }
 
 /* ---------- 里程碑抽屉 ---------- */

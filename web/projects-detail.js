@@ -137,13 +137,21 @@ function projectDetailHtml(project) {
         const files = item.evidence_files || [];
         return `<li class="milestone-item is-clickable" data-ms-index="${index}"
                     title="点击查看里程碑详情与证据记忆">
-            <div class="milestone-head">
-                <span class="milestone-date">${esc(item.date)}</span>
-                <span class="milestone-title">${esc(item.title)}</span>
-                <span class="milestone-open">详情 ›</span>
+            <span class="milestone-rail" aria-hidden="true"><span class="milestone-dot"></span></span>
+            <div class="milestone-card">
+                <div class="milestone-head">
+                    <span class="milestone-date">${esc(item.date)}</span>
+                    <span class="milestone-title">${esc(item.title)}</span>
+                </div>
+                ${item.summary ? `<div class="milestone-summary">${esc(item.summary)}</div>` : ""}
+                <div class="milestone-foot">
+                    ${files.length
+                        ? `<span class="milestone-evcount">证据 ${files.length} 条</span>`
+                        : '<span class="milestone-evcount is-none">无证据</span>'}
+                    <span class="grow"></span>
+                    <span class="milestone-open">查看详情 ›</span>
+                </div>
             </div>
-            ${item.summary ? `<div class="milestone-summary">${esc(item.summary)}</div>` : ""}
-            ${files.length ? `<div class="milestone-evcount">证据 ${files.length} 条</div>` : ""}
         </li>`;
     }).join("");
     const milestoneHtml = `<div class="proj-section">
