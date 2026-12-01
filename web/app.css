@@ -225,6 +225,10 @@ input[type="text"], select {
     height: 100vh;
     min-height: 0;
 }
+/* 类选择器里写了 display（flex/grid）就会盖掉浏览器默认的 [hidden]{display:none}，
+ * 已经踩过好几次（案例进度条、任务面板、项目占位…），这里统一兜底一次。 */
+[hidden] { display: none !important; }
+
 .console[hidden] { display: none; }
 
 /* ---------- 顶栏 48px ---------- */
