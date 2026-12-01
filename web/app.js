@@ -101,6 +101,8 @@ const API_BASE = (() => {
 function apiUrl(path) {
     return String(path).startsWith("/") ? API_BASE + path : path;
 }
+// 静态下载链接（如安装包）也要带同样的子路径前缀，否则会打到 OV Studio。
+window.ovApiUrl = apiUrl;
 
 async function api(path, options) {
     const opts = { ...(options || {}) };

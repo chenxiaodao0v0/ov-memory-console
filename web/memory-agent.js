@@ -87,7 +87,7 @@ function maMineState(profile) {
 
 function maHeroHtml(profile, installer, mine) {
     const download = installer && installer.available
-        ? `<a class="btn btn-primary ma-download" href="${esc(installer.download_path)}" download>
+        ? `<a class="btn btn-primary ma-download" href="${esc((window.ovApiUrl || ((p) => p))(installer.download_path || ""))}" download>
                下载 Windows 安装包
            </a>
            <div class="ma-download-meta">v${esc(installer.version)} · ${installer.size_mb} MB ·
