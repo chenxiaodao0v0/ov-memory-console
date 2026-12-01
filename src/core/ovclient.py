@@ -35,6 +35,15 @@ TOKEN_ENV = "OV_CONSOLE_TOKEN"
 SERVER_URL_ENV = "OV_SERVER_URL"
 ACCOUNT_ENV = "OV_ACCOUNT_ID"
 DB_URL_ENV = "OV_DB_URL"
+# 内网自签证书的环境：容器里 config.json 不进镜像，需要环境变量关掉校验。
+TLS_VERIFY_ENV = "OV_TLS_VERIFY"
+
+def _env_bool(name: str, default: bool) -> bool:
+    """把环境变量解析成布尔；bool("false") 是 True，必须显式处理。"""
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip():
+        return default
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
 
 # 服务端 pathlock 超时约 17ms，并发写同一路径会返回 409 ResourceBusyError，需重试。
 RETRY_STATUSES = frozenset({409})
@@ -162,7 +171,7 @@ def load_config(path: Path | str | None = None) -> Config:
         request_timeout_seconds=float(raw.get("request_timeout_seconds") or 60),
         retry_attempts=max(1, int(raw.get("retry_attempts") or 1)),
         retry_delay_seconds=float(raw.get("retry_delay_seconds") or 0),
-        tls_verify=bool(raw.get("tls_verify", True)),
+        tls_verify=_env_bool(TLS_VERIFY_ENV, bool(raw.get("tls_verify", True))),
         share_readonly=bool(raw.get("share_readonly", False)),
         db_url=str(os.environ.get(DB_URL_ENV) or raw.get("db_url") or ""),
         team_sync_interval_seconds=int(raw.get("team_sync_interval_seconds") or 1800),
