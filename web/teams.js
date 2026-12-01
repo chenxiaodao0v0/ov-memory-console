@@ -293,42 +293,97 @@ async function openCreateTeam() {
         return;
     }
     const acl = await api("/api/acl/account").catch(() => ({ enabled: false }));
+    // 这个选择页现在只服务于「新建团队」，标题跟着改，别再显示「选择要进入的空间」
+    const titleEl = document.querySelector(".picker-title");
+    const subEl = document.querySelector(".picker-sub");
+    if (titleEl) titleEl.textContent = "新建团队";
+    if (subEl) {
+        subEl.textContent = "团队 = 一个共享记忆空间 + 自动回流给成员。"
+            + "团队里的会话会沉淀成团队记忆，再复制进每位成员的个人记忆。";
+    }
+
     const grid = el("pickerGrid");
-    grid.innerHTML = `<div class="panel" style="grid-column:1/-1">
-        <div class="panel-head">
-            <button class="link-back" id="createBack">← 返回空间列表</button>
-            <span class="hint">账号权限：${acl.enabled ? "已启用" : "未启用（团队隔离需要它）"}</span>
-        </div>
-        <div class="field">
-            <span class="field-label">团队名（用户组名）</span>
-            <div class="field-control"><input type="text" id="newTeamName" placeholder="例：研发团队" autocomplete="off"></div>
-        </div>
-        <div class="field">
-            <span class="field-label">管理员（人类负责人）</span>
-            <div class="field-control"><select id="newTeamOwner">
-                ${users.map((u) => `<option value="${esc(u.user_id)}"${u.role === "admin" ? " selected" : ""}>${esc(u.user_id)}${u.role === "admin" ? "（管理员）" : ""}</option>`).join("")}
-            </select></div>
-        </div>
-        <div class="field">
-            <span class="field-label">团队标识</span>
-            <div class="field-control">
-                <input type="text" id="newTeamCode" placeholder="英文标识，例 rd-team；中文团队名必须另填" autocomplete="off">
-                <div class="hint">创建时会建这个标识的 OpenViking 用户 + 自动签发团队 key</div>
+    grid.innerHTML = `<section class="tm-create">
+        <header class="tm-head">
+            <button class="link-back" id="createBack">← 返回</button>
+            <div>
+                <h2 class="tm-title">新建团队</h2>
+                <p class="tm-sub">一个团队 = 一个共享记忆空间 + 一批成员持续回流</p>
+            </div>
+            <span class="grow"></span>
+            <span class="tm-acl ${acl.enabled ? "is-on" : "is-off"}">
+                账号权限${acl.enabled ? "已启用" : "未启用"}
+            </span>
+        </header>
+
+        <div class="tm-points">
+            <div class="tm-point">
+                <span class="tm-point-title">共享记忆</span>
+                <span class="tm-point-body">团队里的会话会提炼成团队记忆，统一存在团队空间</span>
+            </div>
+            <div class="tm-point">
+                <span class="tm-point-title">自动回流</span>
+                <span class="tm-point-body">每 30 分钟把团队记忆复制给成员，不重复调模型</span>
+            </div>
+            <div class="tm-point">
+                <span class="tm-point-title">仅成员可见</span>
+                <span class="tm-point-body">团队空间只对成员开放，依赖账号级权限开关</span>
             </div>
         </div>
-        <div class="field">
-            <span class="field-label">首批成员（可选）</span>
-            <div class="field-control">
-                <div class="member-picker" id="memberPicker">
-                    ${users.filter((u) => !teamCodes.has(u.user_id)).map((u) => `<label class="member-item"><input type="checkbox" value="${esc(u.user_id)}"> ${esc(u.user_id)}</label>`).join("")}
-                </div>
+
+        <section class="tm-sec">
+            <div class="tm-sec-head"><span class="tm-step">1</span><span>基本信息</span></div>
+            <div class="tm-grid">
+                <label class="tm-field">团队名
+                    <input type="text" id="newTeamName" placeholder="例：研发团队" autocomplete="off">
+                    <span class="tm-tip">展示用，可以写中文</span>
+                </label>
+                <label class="tm-field">团队标识
+                    <input type="text" id="newTeamCode" placeholder="例：rd-team" autocomplete="off">
+                    <span class="tm-tip">建后不可改，团队空间地址：<code id="teamSpacePreview">viking://user/…</code></span>
+                </label>
+                <label class="tm-field tm-wide">负责人（人类管理员）
+                    <select id="newTeamOwner">
+                        ${users.map((u) => `<option value="${esc(u.user_id)}"${u.role === "admin" ? " selected" : ""}>${esc(u.user_id)}${u.role === "admin" ? "（管理员）" : ""}</option>`).join("")}
+                    </select>
+                    <span class="tm-tip">负责这个团队的人，不代表权限等级</span>
+                </label>
             </div>
-        </div>
-        ${acl.enabled ? "" : '<div class="notice err">账号权限开关未启用，创建会被拒绝。请先到「权限」页开启。</div>'}
-        <div class="form-actions">
+        </section>
+
+        <section class="tm-sec">
+            <div class="tm-sec-head"><span class="tm-step">2</span><span>首批成员</span>
+                <span class="tm-sec-hint">可以先建团队，之后再拉人</span></div>
+            <div class="tm-members-bar">
+                <input type="search" id="teamMemberSearch" class="tm-search" placeholder="搜索成员…">
+                <span class="grow"></span>
+                <span class="tm-count" id="teamMemberCount">已选 0 人</span>
+                <button class="btn btn-sm" id="teamMemberClear" disabled>清空</button>
+            </div>
+            <div class="member-picker" id="memberPicker">
+                ${users.filter((u) => !teamCodes.has(u.user_id)).map((u) => `<label class="member-item" data-user="${esc(u.user_id)}"><input type="checkbox" value="${esc(u.user_id)}"> ${esc(u.user_id)}</label>`).join("")}
+            </div>
+            <div class="tm-tip">回流会把这些人的个人记忆和团队记忆对齐；后加入的成员从加入当天开始回流</div>
+        </section>
+
+        <section class="tm-sec">
+            <div class="tm-sec-head"><span class="tm-step">3</span><span>创建后会发生什么</span></div>
+            <ol class="tm-steps">
+                <li>建团队组，把首批成员加进去</li>
+                <li>开通团队空间（OpenViking 用户）并签发团队 key</li>
+                <li>把团队目录权限收紧成「仅成员可见」</li>
+                <li>挂上回流任务，首轮约 1 分钟后开始，之后每 30 分钟一轮</li>
+            </ol>
+            <div class="tm-eta">整个过程通常 30~60 秒，按钮下方会显示每一步的进度。</div>
+        </section>
+
+        ${acl.enabled ? "" : '<div class="notice err">账号权限开关未启用，创建会被拒绝：请先到「权限」页开启账号 ACL。</div>'}
+
+        <div class="tm-actions">
             <button class="btn btn-primary" id="createTeamBtn">创建团队</button>
-            <span class="hint">创建后会建组、建目录并配好权限</span>
+            <span class="hint">创建完成后会自动进入这个团队空间</span>
         </div>
+
         <div class="create-progress" id="createProgress" hidden>
             <span class="spinner" aria-hidden="true"></span>
             <div class="create-progress-main">
@@ -337,10 +392,11 @@ async function openCreateTeam() {
             </div>
             <span class="create-progress-time" id="createTime">0s</span>
         </div>
-    </div>`;
-    // 空间选择页已不再作为入口，新建团队的表单直接叠在控制台上，返回即关闭
+    </section>`;
+
     const nameInput = el("newTeamName");
     const codeInput = el("newTeamCode");
+    const spacePreview = el("teamSpacePreview");
     let codeTouched = false;
     codeInput.addEventListener("input", () => { codeTouched = true; });
     nameInput.addEventListener("input", () => {
@@ -348,7 +404,48 @@ async function openCreateTeam() {
         if (!codeTouched || !codeInput.value.trim()) {
             codeInput.value = mirrored ? nameInput.value.trim() : "";
         }
+        paintSpacePreview();
     });
+    codeInput.addEventListener("input", paintSpacePreview);
+
+    function paintSpacePreview() {
+        if (!spacePreview) return;
+        const code = (codeInput.value || "").trim();
+        spacePreview.textContent = code ? `viking://user/${code}` : "viking://user/…";
+    }
+
+    // 成员：搜索过滤 + 已选计数 + 清空
+    const picker = el("memberPicker");
+    const countNode = el("teamMemberCount");
+    const clearBtn = el("teamMemberClear");
+    const searchInput = el("teamMemberSearch");
+
+    function paintMemberState() {
+        const boxes = Array.from(picker.querySelectorAll("input[type=checkbox]"));
+        const chosen = boxes.filter((box) => box.checked).length;
+        if (countNode) countNode.textContent = `已选 ${chosen} 人`;
+        if (clearBtn) clearBtn.disabled = chosen === 0;
+    }
+
+    function filterMembers() {
+        const word = (searchInput.value || "").trim().toLowerCase();
+        picker.querySelectorAll(".member-item").forEach((item) => {
+            const name = (item.dataset.user || "").toLowerCase();
+            item.hidden = Boolean(word) && !name.includes(word);
+        });
+    }
+
+    picker.addEventListener("change", paintMemberState);
+    if (searchInput) searchInput.addEventListener("input", filterMembers);
+    if (clearBtn) {
+        clearBtn.onclick = () => {
+            picker.querySelectorAll("input[type=checkbox]").forEach((box) => { box.checked = false; });
+            paintMemberState();
+        };
+    }
+    paintMemberState();
+    paintSpacePreview();
+
     el("createBack").onclick = () => { hideSpacePicker(); };
     el("createTeamBtn").onclick = createTeam;
     el("newTeamName").focus();
