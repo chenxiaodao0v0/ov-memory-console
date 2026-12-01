@@ -1401,3 +1401,33 @@
     font-size: var(--fs-xs);
     font-family: inherit;
 }
+
+/* ---------- 批量判定：左栏摘要 + 结果抽屉 ---------- */
+.batch-summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 8px 0 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-panel);
+    box-shadow: var(--shadow-sm);
+}
+.batch-summary-title { font-size: var(--fs-xs); font-weight: 600; color: var(--text-1); }
+.batch-summary-line {
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+}
+.cmp-drawer-panel.is-judge { width: min(720px, 96vw); }
+.cmp-drawer .batch-judge {
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+}
+.cmp-drawer .batch-judge > .panel-head { padding: 0 0 10px; border-bottom: 1px solid var(--border); margin-bottom: 10px; }

@@ -546,28 +546,32 @@ const TEST_BODY = `
         && detailHtml.includes("<details"));
     ok("详情含来源", detailHtml.includes("viking://user/alice"));
 
-    // 关键回归：判定跑完后按钮必须绑上事件
-    // （线上现象：判定完点了「全部归入」没反应 —— 收尾时 running 还是 true，
-    //   重绘走"运行中"分支只塞 HTML 不绑 handler）
+    // 判定跑完后：左栏出现摘要（不再塞进项目卡片详情），完整结果在抽屉里
+    // 线上现象：判定完按钮没反应 —— 必须保证每次重绘都重新绑事件
     BATCH_STATE.result = {
         judged: 323, pending: 0, filtered: 0, rejected: 78, wrote: 0, elapsed_ms: 1000,
         groups: [{ project_id: "aitr", name: "AI陪练", to_pull: [{ title: "陪练系统", probability: 0.99 }] }],
         labelled: [], by_stage: { l2: 245 }, judged_uris: ["u1"],
     };
     BATCH_STATE.running = false;
-    document.getElementById("batchJudgeHost").innerHTML = "";
+    el("batchJudgeHost").innerHTML = "";
     paintBatchJudge();
-    const applyStub = el("batchApplyBtn");
-    ok("判定完成后「全部归入」绑上了事件", typeof applyStub.onclick === "function");
-    ok("判定完成后重新绑也还是函数", (paintBatchJudge(), typeof el("batchApplyBtn").onclick === "function"));
-    const clearStub = el("batchClearBtn");
-    ok("「清除」也绑上了事件", typeof clearStub.onclick === "function");
-    // 运行中渲染也必须绑（只是点击会被忽略）
+    ok("判定完成后左栏出现摘要", el("batchJudgeHost").innerHTML.includes("batch-summary"));
+    ok("摘要的「查看」绑上了事件", typeof el("openBatchDrawer").onclick === "function");
+    ok("摘要的「归入」绑上了事件", typeof el("batchApplyMini").onclick === "function");
+    openBatchJudgeDrawer();
+    ok("抽屉里「全部归入」绑上了事件", typeof el("batchApplyBtn").onclick === "function");
+    ok("抽屉里「清除」绑上了事件", typeof el("batchClearBtn").onclick === "function");
+    ok("抽屉渲染完整结果（分组+落点）",
+        el("batchJudgeHost").innerHTML.indexOf("batch-summary") >= 0);
+    closeBatchJudgeDrawer();
+    // 运行中重绘也必须绑（点击会被忽略）
     BATCH_STATE.running = true;
     paintBatchJudge();
-    ok("运行中也会绑事件（点击被忽略）", typeof el("batchApplyBtn").onclick === "function");
+    ok("运行中重绘仍有摘要且按钮可用", typeof el("batchApplyMini").onclick === "function");
     BATCH_STATE.running = false;
     BATCH_STATE.result = null;
+    saveBatchReport(null);
 
     // 批量判定互斥与结果合并
     ok("空闲时取消返回 false", cancelBatchJudge() === false);

@@ -76,6 +76,7 @@ async function judgeAllProjects(apply) {
             if (!running()) return;
             (part.judged_uris || []).forEach((uri) => skip.add(uri));
             BATCH_STATE.result = mergeBatchReports(BATCH_STATE.result, part);
+            saveBatchReport(BATCH_STATE.result);
             paintBatchJudge();
 
             if (!part.pending) break;
@@ -94,6 +95,7 @@ async function judgeAllProjects(apply) {
             : `判定 ${result.judged || 0} 条，待归入 ${countToPull(result)} 条`, "ok");
         if (apply) {
             BATCH_STATE.result = null;
+            saveBatchReport(null);
             await loadProjects();
         }
     } catch (error) {
@@ -165,6 +167,42 @@ function batchJudgeHtml(report) {
     </div>`;
 }
 
+const BATCH_STORE_KEY = "ov.batch.judge.v1";
+
+function saveBatchReport(report) {
+    try {
+        if (!report) {
+            localStorage.removeItem(BATCH_STORE_KEY);
+            return;
+        }
+        localStorage.setItem(BATCH_STORE_KEY, JSON.stringify({ report, at: Date.now() }));
+    } catch (error) { /* 存不下就算了，内存里还有 */ }
+}
+
+function loadBatchReport() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(BATCH_STORE_KEY) || "null");
+        return saved && saved.report ? saved.report : null;
+    } catch (error) {
+        return null;
+    }
+}
+
+/** 左栏摘要卡（收件箱上方）：判定完就一直留着，点「查看」看详情 */
+function batchSummaryHtml(report) {
+    const total = countToPull(report);
+    return `<div class="batch-summary">
+        <div class="batch-summary-main">
+            <div class="batch-summary-title">批量判定</div>
+            <div class="batch-summary-line">判 ${report.judged || 0} 条 · 待归入 ${total} 条${
+                report.rejected ? ` · 不属于 ${report.rejected} 条` : ""}</div>
+        </div>
+        <span class="grow"></span>
+        <button class="btn btn-sm" id="openBatchDrawer">查看</button>
+        ${total ? '<button class="btn btn-sm btn-primary" id="batchApplyMini">归入</button>' : ""}
+    </div>`;
+}
+
 function paintBatchJudge(html) {
     const host = el("batchJudgeHost");
     if (!host) return;
@@ -172,7 +210,61 @@ function paintBatchJudge(html) {
         host.innerHTML = html;
         return;
     }
-    host.innerHTML = batchJudgeHtml(BATCH_STATE.result) || "";
+    if (!BATCH_STATE.result) BATCH_STATE.result = loadBatchReport();
+    const report = BATCH_STATE.result;
+    if (!report) {
+        host.innerHTML = "";
+        return;
+    }
+    host.innerHTML = batchSummaryHtml(report);
+    const open = el("openBatchDrawer");
+    if (open) open.onclick = openBatchJudgeDrawer;
+    const mini = el("batchApplyMini");
+    if (mini) {
+        mini.onclick = () => {
+            if (!BATCH_STATE.running) judgeAllProjects(true);
+        };
+    }
+}
+
+function batchJudgeEsc(event) {
+    if (event.key === "Escape" && el("batchJudgeDrawer")) closeBatchJudgeDrawer();
+}
+
+function closeBatchJudgeDrawer() {
+    const node = el("batchJudgeDrawer");
+    if (node) node.remove();
+    document.body.style.overflow = "";
+    document.removeEventListener("keydown", batchJudgeEsc);
+}
+
+/** 完整判定结果：抽屉里看，不再往项目卡片详情里塞 */
+function openBatchJudgeDrawer() {
+    const report = BATCH_STATE.result;
+    if (!report) return;
+    closeBatchJudgeDrawer();
+    const node = document.createElement("div");
+    node.className = "cmp-drawer";
+    node.id = "batchJudgeDrawer";
+    node.innerHTML = `
+        <div class="cmp-drawer-mask" id="batchJudgeMask"></div>
+        <aside class="cmp-drawer-panel is-judge" role="dialog" aria-modal="true"
+               aria-label="批量判定结果">
+            <div class="cmp-drawer-head">
+                <div class="cmp-drawer-heading">
+                    <div class="cmp-drawer-kicker">项目记忆</div>
+                    <div class="cmp-drawer-title">批量判定结果</div>
+                </div>
+                <span class="grow"></span>
+                <button class="btn btn-sm" id="batchJudgeClose">关闭</button>
+            </div>
+            <div class="cmp-drawer-body">${batchJudgeHtml(report)}</div>
+        </aside>`;
+    document.body.appendChild(node);
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", batchJudgeEsc);
+    el("batchJudgeMask").onclick = closeBatchJudgeDrawer;
+    el("batchJudgeClose").onclick = closeBatchJudgeDrawer;
     bindBatchButtons();
 }
 
@@ -189,7 +281,9 @@ function bindBatchButtons() {
     if (clearBtn) {
         clearBtn.onclick = () => {
             BATCH_STATE.result = null;
-            paintBatchJudge("");
+            saveBatchReport(null);
+            closeBatchJudgeDrawer();
+            paintBatchJudge();
         };
     }
 }

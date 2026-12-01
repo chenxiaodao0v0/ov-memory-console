@@ -518,7 +518,6 @@ function renderDetailPanel(scroll) {
             <button class="btn btn-sm btn-primary" id="editProjBtn">编辑</button>
         </div>
         <div class="proj-detail-body" id="projDetailBody"></div>
-        <div id="judgeResultHost"></div>
     </div>`;
     el("closeProjDetail").onclick = () => selectProject(id);
     el("backfillStakeholderBtn").onclick = () => backfillStakeholders(id);
