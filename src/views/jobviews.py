@@ -34,6 +34,17 @@ def route_job_start(client: OVClient, query: dict[str, list[str]],
     """
     payload = body or {}
     kind = str(payload.get("kind") or "share")
+
+    # 判定是「单任务、多轮」，不走逐条 worker；进度由任务自己报
+    if kind == "judge":
+        from src.domain.tenantmem.judge_job import start_judge_job
+
+        incremental = bool(payload.get("incremental", True))
+        job = start_judge_job(client, incremental=incremental, actor="")
+        audit(client.config.audit_log, {"action": "job_start", "kind": "judge",
+                                        "incremental": incremental, "job_id": job["id"]})
+        return job
+
     user = str(payload.get("user") or "").strip()
     if not user:
         raise OVError(400, "缺少参数 user")

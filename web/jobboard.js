@@ -28,6 +28,7 @@ const JOB_KIND_LABEL = {
     publish: "发布",
     compose: "提炼并分享",
     milestone: "里程碑提炼",
+    judge: "项目记忆判定",
 };
 
 /** 启动一个批量任务并开始跟踪 */

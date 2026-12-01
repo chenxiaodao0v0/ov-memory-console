@@ -9,41 +9,8 @@
  * 分轮只为了不让单个 HTTP 请求超时：把已判 URI 作为 skip 回传，循环到 pending=0。
  */
 
-let BATCH_STATE = { running: false, controller: null, last: null };
+let BATCH_STATE = { last: null };
 let PENDING = { total: 0, groups: [], labelled: [], loaded: false, error: "" };
-
-function cancelBatchJudge() {
-    if (!BATCH_STATE.controller) return false;
-    try { BATCH_STATE.controller.abort(); } catch (error) { /* 已结束 */ }
-    BATCH_STATE.controller = null;
-    BATCH_STATE.running = false;
-    return true;
-}
-
-/** 两轮结果合并：计数相加、已判 URI 累积 */
-function mergeBatchReports(base, next) {
-    if (!base) return next;
-    const stages = { ...(base.by_stage || {}) };
-    Object.entries(next.by_stage || {}).forEach(([key, value]) => {
-        stages[key] = (stages[key] || 0) + value;
-    });
-    return {
-        ...next,
-        judged: (base.judged || 0) + (next.judged || 0),
-        rejected: (base.rejected || 0) + (next.rejected || 0),
-        errors: (base.errors || 0) + (next.errors || 0),
-        wrote: (base.wrote || 0) + (next.wrote || 0),
-        queued: (base.queued || 0) + (next.queued || 0),
-        elapsed_ms: (base.elapsed_ms || 0) + (next.elapsed_ms || 0),
-        judged_uris: [...(base.judged_uris || []), ...(next.judged_uris || [])],
-        by_stage: stages,
-        pending: next.pending || 0,
-        filtered: next.filtered || 0,
-        mode: next.mode || base.mode,
-        watermark: next.watermark || base.watermark,
-        message: next.message || base.message,
-    };
-}
 
 async function loadPending() {
     try {
@@ -66,59 +33,47 @@ async function refreshPending() {
     paintBatchJudge();
 }
 
+/** 是否已有判定任务在跑：判定挪到服务端任务后，重复点只会提醒，不会起两个 */
+function runningJudgeJob() {
+    return Object.values(jobTracked || {}).find(
+        (job) => job && job.kind === "judge" && job.status === "running") || null;
+}
+
 async function judgeAllProjects(options) {
     // 默认走增量：只判上次之后新增/变更的候选。全量要显式传 incremental:false
     const incremental = !options || options.incremental !== false;
-    cancelBatchJudge();
-    const controller = new AbortController();
-    BATCH_STATE.controller = controller;
-    BATCH_STATE.running = true;
-    const running = () => BATCH_STATE.controller === controller;
+    if (runningJudgeJob()) {
+        setStatus("已有判定在跑，进度看右下角任务球", "warn");
+        return;
+    }
+    paintBatchJudge('<div class="empty">判定中… 进度看右下角任务球</div>');
+    setStatus(incremental ? "增量判定已开始，进度见右下角任务球"
+        : "全量判定已开始，进度见右下角任务球");
 
-    BATCH_STATE.last = null;
-    paintBatchJudge('<div class="empty">判定中… 检索预筛 → 每条记忆比对全部项目卡片</div>');
-    setStatus("批量判定中…");
-
-    const skip = new Set();
     try {
-        for (let round = 0; round < 60; round += 1) {
-            if (!running()) return;
-            const part = await api("/api/projects/judge-all", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ apply: false, skip: [...skip], incremental }),
-                signal: controller.signal,
-            });
-            if (!running()) return;
-            (part.judged_uris || []).forEach((uri) => skip.add(uri));
-            BATCH_STATE.last = mergeBatchReports(BATCH_STATE.last, part);
-            paintBatchJudge();
-
-            if (!part.pending) break;
-            if (!part.judged && !(part.judged_uris || []).length) break;
-            setStatus(`已判 ${BATCH_STATE.last.judged} 条，还剩 ${part.pending} 条…`);
-        }
-        if (running()) {
-            BATCH_STATE.controller = null;
-            BATCH_STATE.running = false;
-        }
-        await refreshPending();
-        const last = BATCH_STATE.last || {};
-        setStatus(last.judged
-            ? `判定 ${last.judged} 条，待归入 ${PENDING.total} 条`
-            : (last.message || "没有需要判定的记忆"), "ok");
+        // 判定在服务端跑：切页/刷新都不会断，任务球里能一直看到进度
+        const job = await runJob({ kind: "judge", incremental });
+        trackJob(job, {
+            onDone: async (done) => {
+                const result = done.result || {};
+                BATCH_STATE.last = {
+                    judged: result.judged || 0,
+                    rejected: result.rejected || 0,
+                    mode: result.incremental ? "incremental(job)" : "full",
+                    message: result.message || "",
+                };
+                await refreshPending();
+                paintBatchJudge();
+                const failed = done.status === "failed";
+                const reason = (done.errors && done.errors[0] && done.errors[0].error) || "";
+                setStatus(failed ? `判定失败：${reason || "详情看任务球"}`
+                    : `判定 ${result.judged || 0} 条，待归入 ${PENDING.total} 条`,
+                    failed ? "err" : "ok");
+            },
+        });
     } catch (error) {
-        if (error && error.name === "AbortError") return;
-        if (!running()) return;
-        BATCH_STATE.controller = null;
-        BATCH_STATE.running = false;
-        paintBatchJudge(`<div class="notice err">判定失败：${esc(error.message)}</div>`);
-        setStatus(`判定失败：${error.message}`, "err");
-    } finally {
-        if (running()) {
-            BATCH_STATE.controller = null;
-            BATCH_STATE.running = false;
-        }
+        paintBatchJudge(`<div class="notice err">判定启动失败：${esc(error.message)}</div>`);
+        setStatus(`判定启动失败：${error.message}`, "err");
     }
 }
 

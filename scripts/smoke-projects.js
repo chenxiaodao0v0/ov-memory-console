@@ -564,29 +564,11 @@ const TEST_BODY = `
     ok("摘要的「归入」绑上了事件", typeof el("batchApplyMini").onclick === "function");
     ok("归入走 apply-pending（不调模型）", String(applyPending).includes("apply-pending"));
     ok("丢弃走 discard-pending", String(discardPending).includes("discard-pending"));
-    ok("判定只判不落盘", String(judgeAllProjects).includes("apply: false"));
+    ok("判定在服务端任务里跑（进任务球）",
+        String(judgeAllProjects).includes('kind: "judge"')
+        && String(judgeAllProjects).includes("trackJob"));
+    ok("重复点判定不会起两个任务", String(judgeAllProjects).includes("runningJudgeJob"));
     closeBatchJudgeDrawer();
-
-    // 批量判定互斥与结果合并
-    ok("空闲时取消返回 false", cancelBatchJudge() === false);
-    BATCH_STATE.controller = new AbortController();
-    ok("运行中取消返回 true", cancelBatchJudge() === true);
-    ok("取消后运行态清空", BATCH_STATE.controller === null);
-
-    const b1 = { judged: 2, judged_uris: ["u1", "u2"], rejected: 1, wrote: 0, errors: 0,
-                 elapsed_ms: 100, pending: 5, filtered: 0, by_stage: { l2: 2 },
-                 groups: [{ project_id: "aitr", name: "AI陪练", to_pull: [{ title: "A" }] }],
-                 labelled: [] };
-    const b2 = { judged: 1, judged_uris: ["u3"], rejected: 0, wrote: 0, errors: 0,
-                 elapsed_ms: 90, pending: 0, filtered: 7, by_stage: { l2: 1, l1: 1 },
-                 groups: [{ project_id: "aitr", name: "AI陪练", to_pull: [{ title: "B" }] }],
-                 labelled: [{ title: "C" }] };
-    const bm = mergeBatchReports(mergeBatchReports(null, b1), b2);
-    ok("批量续判计数累加", bm.judged === 3 && bm.rejected === 1);
-    ok("批量续判累积已判 URI", bm.judged_uris.length === 3);
-    ok("批量续判阶段累加", bm.by_stage.l2 === 3 && bm.by_stage.l1 === 1);
-    ok("待归入条数来自服务端台账", typeof loadPending === "function"
-        && String(loadPending).includes("/api/projects/pending"));
 
     // 租户名单面板（从「记忆规则设置」页搬进项目记忆页）
     document.getElementById("whitelistHost").innerHTML = "";

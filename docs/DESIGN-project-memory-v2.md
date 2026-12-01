@@ -117,7 +117,9 @@ members: [alice, bob, zhangsan]
 **一次执行 = 一次检索预筛 + 每条记忆对全部项目卡片判一次。**
 
 ```
-【一次执行】手动点「判定全部项目」，或定时任务跑 scripts/judge_projects.py
+【一次执行】手动点「增量判定 / 全量」，或定时任务跑 scripts/judge_projects.py
+  · 手动判定跑在服务端任务里（job kind=judge）：进度进右下角任务悬浮球，
+    切页/刷新都不会断；前端只负责 trackJob 拿结果
   ① 检索预筛：每个项目各语义检索一次（查询串 = 该项目「名称 + 目标」），取并集
        · 每个项目最多取 judge_limit 条（相似度 ≥ search_min_score）
        · 一条记忆在并集里**只出现一次**（分数取它在各项目里的最高分）
