@@ -136,7 +136,7 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         target = latest_installer()
         if target is None or not target.is_file():
             self._send_json(HTTP_NOT_FOUND,
-                            {"error": "还没有构建安装包（app/dist 下没有 exe）"})
+                            {"error": "安装包暂不可用：请确认 app/installers/ 下有 exe 或设置 OV_AGENT_INSTALLER_DIR"})
             return
         size = target.stat().st_size
         start, end = 0, size - 1

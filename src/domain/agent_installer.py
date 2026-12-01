@@ -6,10 +6,13 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger("ov.installer")
 
 # 控制台根目录（src/domain/ 往上两级）
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -37,6 +40,12 @@ def installer_dir() -> Path:
     for candidate in (BUNDLED_INSTALLER_DIR, PVC_INSTALLER_DIR):
         if candidate.is_dir() and any(_is_installer(p) for p in candidate.iterdir()):
             return candidate
+    # 诊断：部署后从日志能直接看出查了哪些目录、为什么判为没有安装包。
+    log.warning("未找到安装包，依次检查: %s(exists=%s), %s(exists=%s), %s(exists=%s); "
+                "若镜像里应有 exe，请确认 CI checkout 的 commit 含 app/installers/ 且 Dockerfile 执行了 COPY . /app",
+                BUNDLED_INSTALLER_DIR, BUNDLED_INSTALLER_DIR.is_dir(),
+                PVC_INSTALLER_DIR, PVC_INSTALLER_DIR.is_dir(),
+                DEFAULT_INSTALLER_DIR, DEFAULT_INSTALLER_DIR.is_dir())
     return DEFAULT_INSTALLER_DIR
 
 

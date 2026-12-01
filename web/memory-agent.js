@@ -92,7 +92,7 @@ function maHeroHtml(profile, installer, mine) {
            </a>
            <div class="ma-download-meta">v${esc(installer.version)} · ${installer.size_mb} MB ·
                ${esc(shortTime(installer.mtime))}</div>`
-        : `<div class="notice warn">管理员还没有上传安装包（app/dist 下没有 exe）。</div>`;
+        : `<div class="notice warn">安装包暂不可用。请确认部署用的是最新代码（app/installers/ 下应有 exe），或设置 OV_AGENT_INSTALLER_DIR 指向安装包目录。</div>`;
     return `<section class="ma-hero panel">
         <div class="ma-hero-main">
             <div class="ma-hero-kicker">记忆代理</div>
