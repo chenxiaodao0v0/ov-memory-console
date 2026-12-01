@@ -139,6 +139,7 @@ async function renderSharesPage() {
                         </span>
                     </div>
                     <span class="grow"></span>
+                    ${shTopPagerHtml(data)}
                     <button class="btn btn-sm" id="checkOrphans">检查未登记副本</button>
                     <button class="btn btn-sm" id="refreshShares">刷新</button>
                 </div>
@@ -162,7 +163,7 @@ async function renderSharesPage() {
                         </table>
                     </div>`
                     : '<div class="empty">这个人该分类下还没有共享记录</div>'}
-                ${pagerHtml(data)}
+                <div class="sh-pager">${pagerHtml(data)}</div>
             </section>
         </div>
         <div class="sh-drawer" id="shareDrawer" hidden>
@@ -279,7 +280,19 @@ function bindSharesPage(owners, data) {
     }
 }
 
-/* ---------- 条目卡片 ---------- */
+/** 顶部紧凑翻页：‹ 第 x/y 页 ›（列表长时不用滚到底） */
+function shTopPagerHtml(data) {
+    const pages = data.pages || 1;
+    const page = data.page || 1;
+    if (pages <= 1) return "";
+    return `<div class="sh-topnav">
+        <button class="pager-btn" data-page="${page - 1}" ${page <= 1 ? "disabled" : ""} title="上一页">‹</button>
+        <span class="sh-topnav-info">${page} / ${pages}</span>
+        <button class="pager-btn" data-page="${page + 1}" ${page >= pages ? "disabled" : ""} title="下一页">›</button>
+    </div>`;
+}
+
+/* ---------- 条目表格 ---------- */
 
 function shareIsDistilled(share) {
     return String(share.share_uri || "").includes("/_distilled/");
@@ -299,7 +312,6 @@ function shRowHtml(s) {
         <td class="sh-cell-time">${esc(fmtTime(s.shared_at))}</td>
         <td class="sh-cell-ops">
             ${revoked ? "" : `<button class="btn btn-sm btn-danger" data-revoke="${esc(s.share_id)}">撤销</button>`}
-            <span class="sh-caret">›</span>
         </td>
     </tr>`;
 }

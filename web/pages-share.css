@@ -412,15 +412,37 @@
 .sh-cell-ops {
     text-align: right;
 }
-.sh-caret {
-    display: inline-block;
-    margin-left: 6px;
-    color: var(--text-3);
-    opacity: 0;
-    transform: translateX(-3px);
-    transition: opacity 0.12s, transform 0.12s;
+/* 顶部紧凑翻页 */
+.sh-topnav {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
 }
-.sh-row:hover .sh-caret { opacity: 1; transform: translateX(0); }
+.sh-topnav .pager-btn {
+    min-width: 24px;
+    height: 24px;
+    padding: 0 6px;
+    font-size: 12px;
+}
+.sh-topnav-info {
+    font-size: 11px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+    padding: 0 2px;
+}
+
+/* 底部翻页吸底，长列表也能随时翻页 */
+.sh-pager {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    padding-top: 8px;
+    background: var(--bg-panel);
+    border-top: 1px dashed var(--border);
+}
+.sh-pager .pager { margin: 0; }
+
 .sh-tag {
     padding: 1px 8px;
     border-radius: 999px;
