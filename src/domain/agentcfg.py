@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import secrets
 from typing import Any
 
@@ -357,6 +358,11 @@ class AgentService:
         try:
             self.client.gateway_models(key)          # 真能用才算数
         except Exception as exc:                     # noqa: BLE001
+            # 保留真实原因到日志：网关不可达 / 401 / 证书 / 超时是不同问题，
+            # 全压成"钥匙失效"会让人反复换钥匙却找不到根因。
+            logging.getLogger("ov.agent").warning(
+                "bind 校验网关失败: user=%s key_prefix=%s err=%s",
+                user_id, key[:12], f"{type(exc).__name__}: {exc}")
             raise OVError(401, "这把钥匙连不上网关，请确认它没有失效") from exc
 
         member = self.store.ensure_member(user_id)
