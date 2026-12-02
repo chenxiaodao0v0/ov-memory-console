@@ -29,23 +29,48 @@ MEMORY = {"title": "拜访小美确认排期",
 
 
 class ParseTests(unittest.TestCase):
-    def test_uses_answer_confidence_not_confidence(self):
-        """实测踩坑：confidence 不是选中项概率，用它会全打成待复核。"""
+    def test_single_peak_goes_auto(self):
+        """单峰分布（概率集中在一个选项）→ 自动归集。"""
         outcome = ChoiceOutcome(
             choice="anta-peilian-01", probability=0.99,
-            probabilities=(("anta-peilian-01", 0.99), ("none", 0.01)))
+            probabilities=(("anta-peilian-01", 0.99), ("none", 0.01)),
+            confidence=0.95)
         verdict = verdict_from(outcome)
         self.assertEqual(verdict.decision, "auto")
         self.assertEqual(verdict.project_id, "anta-peilian-01")
 
-    def test_low_confidence_field_must_not_downgrade(self):
-        """即使模型给 confidence=0.06，只要 answer_confidence=0.99 就该自动。"""
+    def test_flat_distribution_downgrades_despite_high_probability(self):
+        """**关键**：选中项概率 0.71 但分布平坦（confidence 低）→ 必须落 inbox。
+
+        实测公司端点：负例「星巴克待办回滚」probability=0.521、confidence=0.001；
+        另一条误判 DNS 的 probability=0.780、confidence=0.240。
+        若按 probability 分档会进复核甚至自动；按 confidence 才正确落收件箱。
+        """
+        outcome = ChoiceOutcome(
+            choice="anta-peilian-01", probability=0.78,
+            probabilities=(("anta-peilian-01", 0.78), ("none", 0.22)),
+            confidence=0.24)
+        verdict = verdict_from(outcome)
+        self.assertEqual(verdict.decision, "inbox")
+        self.assertIn("分布分散", verdict.reason)
+
+    def test_parse_keeps_probability_and_confidence_separate(self):
+        """两个字段语义不同，不能混：probability=选中项概率，confidence=分布集中度。"""
         from src.domain.tenantmem.semantic.provider import _parse_choice
         outcome = _parse_choice({
-            "choice": "anta-peilian-01", "confidence": 0.0606,
-            "answer_confidence": 0.9900,
-            "probabilities": {"anta-peilian-01": 0.99, "none": 0.01}})
-        self.assertAlmostEqual(outcome.probability, 0.99)
+            "choice": "anta-peilian-01", "confidence": 0.320,
+            "answer_confidence": 0.684,
+            "probabilities": {"anta-peilian-01": 0.684, "none": 0.316}})
+        self.assertAlmostEqual(outcome.probability, 0.684)
+        self.assertAlmostEqual(outcome.confidence, 0.320)
+        self.assertEqual(verdict_from(outcome).decision, "inbox")
+
+    def test_missing_confidence_falls_back_to_probability(self):
+        """服务端不返回 confidence 时退回 probability，避免全部判成低置信。"""
+        from src.domain.tenantmem.semantic.provider import _parse_choice
+        outcome = _parse_choice({"choice": "a", "answer_confidence": 0.9,
+                                 "probabilities": {"a": 0.9, "none": 0.1}})
+        self.assertAlmostEqual(outcome.confidence, 0.9)
         self.assertEqual(verdict_from(outcome).decision, "auto")
 
     def test_falls_back_to_max_probability_when_answer_confidence_missing(self):
@@ -66,17 +91,20 @@ class ParseTests(unittest.TestCase):
 
 class ThresholdTests(unittest.TestCase):
     def test_auto_band(self):
-        verdict = verdict_from(ChoiceOutcome("anta-peilian-01", AUTO_THRESHOLD))
+        verdict = verdict_from(ChoiceOutcome("anta-peilian-01", 0.95,
+                                             confidence=AUTO_THRESHOLD))
         self.assertEqual(verdict.decision, "auto")
 
     def test_review_band(self):
-        verdict = verdict_from(ChoiceOutcome("anta-peilian-01", 0.80))
+        verdict = verdict_from(ChoiceOutcome("anta-peilian-01", 0.85,
+                                             confidence=0.60))
         self.assertEqual(verdict.decision, "review")
         self.assertTrue(verdict.landed)          # review 也要落，只是标待复核
 
     def test_below_review_goes_inbox(self):
-        """概率太低不硬归：错归等于记忆进错目录，而目录带 ACL。"""
-        verdict = verdict_from(ChoiceOutcome("anta-peilian-01", 0.45))
+        """置信度太低不硬归：错归等于记忆进错目录，而目录带 ACL。"""
+        verdict = verdict_from(ChoiceOutcome("anta-peilian-01", 0.75,
+                                             confidence=0.30))
         self.assertEqual(verdict.decision, "inbox")
         self.assertEqual(verdict.project_id, "")
         self.assertFalse(verdict.landed)
@@ -90,8 +118,11 @@ class ThresholdTests(unittest.TestCase):
         self.assertEqual(verdict_from(ChoiceOutcome("", 0.9)).decision, "inbox")
 
     def test_boundary_exactly_review_threshold(self):
-        self.assertEqual(verdict_from(ChoiceOutcome("p", REVIEW_THRESHOLD)).decision, "review")
-        self.assertEqual(verdict_from(ChoiceOutcome("p", REVIEW_THRESHOLD - 0.01)).decision,
+        self.assertEqual(verdict_from(ChoiceOutcome("p", 0.9,
+                                                    confidence=REVIEW_THRESHOLD)).decision,
+                         "review")
+        self.assertEqual(verdict_from(ChoiceOutcome("p", 0.9,
+                                                    confidence=REVIEW_THRESHOLD - 0.01)).decision,
                          "inbox")
 
 
@@ -193,7 +224,8 @@ class DecideTests(unittest.TestCase):
 
 class FormatTests(unittest.TestCase):
     def test_auto_format(self):
-        text = format_verdict(verdict_from(ChoiceOutcome("anta-peilian-01", 0.96)))
+        text = format_verdict(verdict_from(ChoiceOutcome("anta-peilian-01", 0.96,
+                                                         confidence=0.93)))
         self.assertIn("anta-peilian-01", text)
         self.assertIn("auto", text)
 

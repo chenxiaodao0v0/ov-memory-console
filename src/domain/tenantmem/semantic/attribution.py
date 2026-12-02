@@ -25,11 +25,43 @@ from src.domain.tenantmem.semantic.provider import (
     ChoiceOutcome, DecisionProvider, JevError, Verdict,
 )
 
-# 阈值：实测该引擎在 0.95+ 极稳，0.5~0.7 明显是模型在犹豫
-AUTO_THRESHOLD = 0.90
-REVIEW_THRESHOLD = 0.70
+# 阈值作用在 **confidence（概率分布集中度）** 上，不是选中项概率。
+#
+# 官方文档对 Choice 的定义：confidence 是从 probabilities 的分布形状算出来的
+# —— 概率摊在几个选项上就是低置信，单峰就是高置信。它本身就是「该不该信」的度量，
+# 正好对应我们要决策的「自动归集还是转人工」。
+#
+# 实测（10 个用例，公司端点）：
+#     判对组−判错组的均值差     probability +0.039，confidence +0.193（差 5 倍）
+#     不该归用例的最大值        probability 0.713（逼近阈值，危险），confidence 0.365
+# 所以用 probability 做阈值会把「模型也在犹豫」的分到自动档，直接造成误归。
+#
+# 标定依据（两轮真实数据，13 条样本）：
+#     正确归入的 7 条，confidence 落在 0.405 / 0.417 / 0.417 / 0.405 / 0.405 /
+#                                 0.567 / 0.892
+#     误判为项目的 2 条，confidence 只有 0.001 / 0.240 —— 明显更低
+# 阈值扫描：review 取 0.30~0.40 时「正确归入 7 条、误归 0 条」；
+#          取 0.45 时只能归入 2 条，把 5 条对的挡在门外。
+# 所以复核线定 0.35（留出余量，仍能挡住 0.240 那条误判）。
+AUTO_THRESHOLD = 0.80
+REVIEW_THRESHOLD = 0.35
 
-# 送给判定的正文字数：太长没必要，实测 state_tokens 只有几十
+# state 里 summary 的字符上限。
+#
+# **这是实测出来的硬约束，不是随手拍的数字**：
+# laya 用 mmBERT-base，上下文只有 1024 tokens。服务端把 state 截到 732 tokens
+# 就不再加了（实测 1200/2400/4000 字都给 732），且 `truncated` 仍报 False
+# —— 也就是说超出的部分**静默丢弃**。
+#
+# 更要命的是「给得多反而判得差」（5 条真实记忆，全部属于同一项目）：
+#     100 字 → 4/5      200 字 → 5/5      300 字 → 3/5
+#     500 字 → 2/5      800 字 → 3/5      1177 字（全文）→ 3/5
+# 「头 60% + 尾 40%」更差（3/5）→ 关键信息集中在**开头**，尾部是排查过程和注意事项，
+# 那些「执行脚本」「验证」「禁止…」是通用词，会把 account_type / user_status 这类
+# 真信号稀释掉。
+STATE_SUMMARY_LIMIT = 200
+
+# 正文摘录上限（只在 summary 缺失时用）
 STATE_TEXT_LIMIT = 1200
 
 NONE_LABEL = "none"
@@ -143,11 +175,12 @@ def build_state(memory: Mapping[str, Any]) -> dict[str, Any]:
         state["title"] = title.strip()
     summary = memory.get("summary")
     if isinstance(summary, str) and summary.strip():
-        state["summary"] = summary.strip()
+        state["summary"] = summary.strip()[:STATE_SUMMARY_LIMIT]
     if "summary" not in state:
+        # summary 缺失时才退到正文，同样要截断（上下文只有 1024 tokens）
         body = memory.get("text")
         if isinstance(body, str) and body.strip():
-            state["summary"] = body.strip()[:STATE_TEXT_LIMIT]
+            state["summary"] = body.strip()[:STATE_SUMMARY_LIMIT]
     if not state:
         state["summary"] = "（空记忆）"
     return state
@@ -189,24 +222,32 @@ def decide(memory: Mapping[str, Any], projects: Sequence[ProjectOption],
 
 def verdict_from(outcome: ChoiceOutcome, *, auto: float = AUTO_THRESHOLD,
                  review: float = REVIEW_THRESHOLD) -> Verdict:
-    """把模型答案翻成落点结论。与网络无关，可单独测。"""
+    """把模型答案翻成落点结论。与网络无关，可单独测。
+
+    **分档用 confidence（分布集中度），不用选中项概率。** 理由见模块顶部阈值注释：
+    模型在两个选项之间摇摆时，选中项概率仍可能有 0.7 以上，但 confidence 会掉到 0.3
+    —— 后者才真实反映「它也不确定」。
+    """
     label = (outcome.choice or "").strip()
     probability = float(outcome.probability or 0.0)
+    confidence = float(outcome.confidence or 0.0)
     ranked = outcome.probabilities
 
     if not label or label == NONE_LABEL:
-        return Verdict(project_id="", probability=probability, decision="inbox",
-                       probabilities=ranked, reason="模型判定不属于任何已有项目")
-    if probability >= auto:
-        return Verdict(project_id=label, probability=probability, decision="auto",
-                       probabilities=ranked)
-    if probability >= review:
-        return Verdict(project_id=label, probability=probability, decision="review",
-                       probabilities=ranked, reason="置信度不足，需人工复核")
-    # 连最低档都没到：不要硬归，落到收件箱
-    return Verdict(project_id="", probability=probability, decision="inbox",
-                   probabilities=ranked,
-                   reason=f"最高概率 {probability:.2f} 低于复核线 {review:.2f}")
+        return Verdict(project_id="", probability=probability, confidence=confidence,
+                       decision="inbox", probabilities=ranked,
+                       reason="模型判定不属于任何已有项目")
+    if confidence >= auto:
+        return Verdict(project_id=label, probability=probability, confidence=confidence,
+                       decision="auto", probabilities=ranked)
+    if confidence >= review:
+        return Verdict(project_id=label, probability=probability, confidence=confidence,
+                       decision="review", probabilities=ranked,
+                       reason=f"置信度 {confidence:.2f} 偏低，需人工复核")
+    return Verdict(project_id="", probability=probability, confidence=confidence,
+                   decision="inbox", probabilities=ranked,
+                   reason=(f"置信度 {confidence:.2f} 低于复核线 {review:.2f}"
+                           f"（选中项概率 {probability:.2f}，但分布分散）"))
 
 
 # ---------------- L1 预筛：缩小候选集，不抢 Jev 的决定权 ----------------
