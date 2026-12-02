@@ -1,4 +1,5 @@
 name: Build macOS Installer
+# re-scan 2026-12-02
 
 # 在 macOS runner 上打 Mac 安装包（.dmg / .zip，x64 + arm64）。
 # electron-builder 的 mac 目标只能在 macOS 上构建，这是 GitHub Actions 的价值所在。
