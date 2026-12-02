@@ -94,3 +94,32 @@ npm run build:mac
 | 时间 | 动作 | 结果 |
 |---|---|---|
 | 2026-12-02 | 调研现状、写本方案 | 方案确认 |\n| 2026-12-02 | 实现 Trae/WorkBuddy 路径分支、TeamAI bash 脚本、mac 构建配置、5 条 Mac 测试 | Windows 侧全部完成，82 测试全过 |\n| 2026-12-02 | 按反馈把 Trae/WorkBuddy 从写死路径改为**候选路径探测**（实际存在优先，环境变量最高） | 5 条测试全过，本机探测命中真实 mcp.json |
+
+---
+
+## 6. GitHub Actions 自动构建（推荐长期方案）
+
+Windows 上无法构建 Mac 包（electron-builder 在 Windows 把 `mac` 配置强制视为 null，
+实测 `--mac --dir` 都被拒绝）。GitHub Actions 的 `macos-latest` runner 是免费/低成本的解决方式。
+
+### 前提
+
+代码需要在 GitHub 上（当前仓库只有 `git.exexm.com` 的 remote）。两种做法：
+1. 把仓库镜像/同步到 GitHub（私有仓库每月 2000 分钟免费额度，够用）
+2. 或在 GitLab CI 上申请 macOS runner（如果平台支持）
+
+### Workflow
+
+已提供 `.github/workflows/build-mac.yml`：
+- 触发：手动 `workflow_dispatch` 或打 `v*` tag
+- runner：`macos-latest`
+- 步骤：checkout → setup-node(20) → `sips`+`iconutil` 从 `icon-512.png` 生成 `icon.icns` → `npm ci` → `npm run build:mac` → 上传 dmg/zip 为 artifact
+- 产物在 Actions 页下载，保留 30 天
+
+### 使用
+
+```
+打 tag: git tag v0.2.8 && git push origin v0.2.8
+或 Actions 页手动点 Run workflow
+→ 约 10 分钟后下载 ov-memory-agent-macos artifact
+```
