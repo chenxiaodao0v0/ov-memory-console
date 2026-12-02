@@ -289,9 +289,12 @@
                     ${steps}
                     ${appName === "WorkBuddy" ? `<img class="guide-shot" src="assets/workbuddy-trust.png" alt="WorkBuddy 首次信任 OpenViking MCP 的指引">` : ""}
                     <div class="guide-tip">
-                        WorkBuddy 只在你看过一次之后才连这个 MCP，审批记在它自己的
-                        mcp-approvals.json 里，按 MCP 地址判定。所以地址换了要重新点一次信任。
-                        这一步 App 代不了。
+                        ${client.id === "workbuddy"
+                            ? `WorkBuddy 只在你看过一次之后才连这个 MCP，审批记在它自己的
+                               mcp-approvals.json 里，按 MCP 地址判定。所以地址换了要重新点一次信任。
+                               这一步 App 代不了。`
+                            : `${appName} 首次连接 MCP 时可能需要在它的设置里确认一次，
+                               具体以客户端提示为准。这一步 App 代不了。`}
                     </div>
                 </div>
             </div>
