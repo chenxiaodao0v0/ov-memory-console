@@ -31,8 +31,8 @@
 | Claude Code | `~/.claude/settings.json` | 无需改，天然跨平台 | ✅ |
 | Codex | `~/.codex/config.toml` | 无需改 | ✅ |
 | DSH | `~/.dsh`（`DSH_HOME` 可覆盖） | 无需改 | ✅ |
-| WorkBuddy | `~/.workbuddy/mcp.json` | 路径通用；修安装检测里的 Windows 路径 | ✅ 已完成 |
-| Trae CN | `%APPDATA%\Trae CN\User\mcp.json`（硬编码） | 加 Mac 分支 `~/Library/Application Support/Trae CN/User/mcp.json` | ✅ 已完成 |
+| WorkBuddy | `~/.workbuddy/mcp.json` | ✅ 改为候选探测（.workbuddy/.codebuddy/Library），并修 Mac 安装检测 |
+| Trae CN | 原写死 `%APPDATA%...` | ✅ 改为**候选路径探测**：按平台优先 + 跨版本兼容（Library/AppData/.trae-cn/.trae），命中实际存在的 mcp.json；都没有才回落平台默认 |
 
 ### 2.3 TeamAI 一键安装
 
@@ -93,4 +93,4 @@ npm run build:mac
 
 | 时间 | 动作 | 结果 |
 |---|---|---|
-| 2026-12-02 | 调研现状、写本方案 | 方案确认 |\n| 2026-12-02 | 实现 Trae/WorkBuddy 路径分支、TeamAI bash 脚本、mac 构建配置、5 条 Mac 测试 | Windows 侧全部完成，77 测试全过 |
+| 2026-12-02 | 调研现状、写本方案 | 方案确认 |\n| 2026-12-02 | 实现 Trae/WorkBuddy 路径分支、TeamAI bash 脚本、mac 构建配置、5 条 Mac 测试 | Windows 侧全部完成，82 测试全过 |\n| 2026-12-02 | 按反馈把 Trae/WorkBuddy 从写死路径改为**候选路径探测**（实际存在优先，环境变量最高） | 5 条测试全过，本机探测命中真实 mcp.json |

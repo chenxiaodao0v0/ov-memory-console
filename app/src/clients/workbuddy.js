@@ -53,7 +53,17 @@ const CLIENT = {
 function configDir() {
     const override = process.env.WORKBUDDY_CONFIG_DIR;
     if (override) return override;
-    return path.join(os.homedir(), ".workbuddy");
+    const home = os.homedir();
+    // 优先用实际存在 mcp.json 的目录；都没有时回落默认（apply 会创建）。
+    const candidates = [
+        path.join(home, ".workbuddy"),
+        path.join(home, ".codebuddy"),
+        path.join(home, "Library", "Application Support", "WorkBuddy"),
+    ];
+    for (const dir of candidates) {
+        if (fs.existsSync(path.join(dir, "mcp.json"))) return dir;
+    }
+    return candidates[0];
 }
 
 function settingsPath() {

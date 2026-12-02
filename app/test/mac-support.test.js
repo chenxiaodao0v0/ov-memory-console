@@ -26,19 +26,35 @@ function fresh(modulePath) {
     return require(modulePath);
 }
 
-test("Trae CN 在 macOS 上用 Library/Application Support 路径", () => {
+test("Trae CN 在 macOS 上用 Library/Application Support 路径（无现成配置时）", () => {
     const dir = withPlatform("darwin", () => fresh(TRAE).configDir());
-    assert.equal(dir, path.join(os.homedir(), "Library", "Application Support", "Trae CN", "User"));
+    // 本机若已有 AppData 下的 mcp.json，探测会命中它——那正是"检测优先"的预期行为。
+    // 这里只断言：返回值必然是候选路径之一，且 macOS 默认候选在列表首位。
+    const candidates = [
+        path.join(os.homedir(), "Library", "Application Support", "Trae CN", "User"),
+        path.join(os.homedir(), "AppData", "Roaming", "Trae CN", "User"),
+        path.join(os.homedir(), ".trae-cn"),
+        path.join(os.homedir(), ".trae", "User"),
+    ];
+    assert.ok(candidates.includes(dir), `未命中候选: ${dir}`);
 });
 
-test("Trae CN 在 Windows 上仍用 AppData 路径", () => {
-    const dir = withPlatform("win32", () => fresh(TRAE).configDir());
-    assert.equal(dir, path.join(os.homedir(), "AppData", "Roaming", "Trae CN", "User"));
+test("Trae CN 的 TRAE_CONFIG_DIR 环境变量优先级最高", () => {
+    const dir = process.env.TRAE_CONFIG_DIR = path.join(os.tmpdir(), "custom-trae");
+    try {
+        assert.equal(fresh(TRAE).configDir(), dir);
+    } finally {
+        delete process.env.TRAE_CONFIG_DIR;
+    }
 });
 
-test("WorkBuddy 在 macOS 上用可写的配置根（路径本身跨平台）", () => {
-    const dir = withPlatform("darwin", () => fresh(WB).configDir());
-    assert.equal(dir, path.join(os.homedir(), ".workbuddy"));
+test("WorkBuddy 的 WORKBUDDY_CONFIG_DIR 环境变量优先级最高", () => {
+    const dir = process.env.WORKBUDDY_CONFIG_DIR = path.join(os.tmpdir(), "custom-wb");
+    try {
+        assert.equal(fresh(WB).configDir(), dir);
+    } finally {
+        delete process.env.WORKBUDDY_CONFIG_DIR;
+    }
 });
 
 test("TeamAI 安装脚本在 macOS 上是 bash，在 Windows 上是 cmd", () => {

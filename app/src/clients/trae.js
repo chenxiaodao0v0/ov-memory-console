@@ -34,17 +34,33 @@ const CLIENT = {
 
 /* ---------- 路径 ---------- */
 
+/**
+ * Trae CN 的 mcp.json 可能在多个位置（版本/平台/安装方式不同）：
+ *   Windows: %APPDATA%\Trae CN\User\mcp.json
+ *   macOS:   ~/Library/Application Support/Trae CN/User/mcp.json
+ *   兼容旧版/国际版: ~/.trae-cn/... 或 ~/.trae/...
+ * 优先返回**实际存在 mcp.json** 的那个目录；都不存在时回落到平台默认
+ * （让 apply 能创建配置文件）。环境变量 TRAE_CONFIG_DIR 始终最高优先级。
+ */
 function configDir() {
     const override = process.env.TRAE_CONFIG_DIR;
     if (override) return override;
-    // Trae CN 的 MCP 配置目录按平台不同：
-    //   Windows: %APPDATA%\Trae CN\User
-    //   macOS:   ~/Library/Application Support/Trae CN/User
-    // 都不是 ~/.trae-cn（那个目录存的是 skills / mcps 运行时缓存）。
-    if (process.platform === "darwin") {
-        return path.join(os.homedir(), "Library", "Application Support", "Trae CN", "User");
+
+    const home = os.homedir();
+    const candidates = [
+        ...(process.platform === "darwin"
+            ? [path.join(home, "Library", "Application Support", "Trae CN", "User")]
+            : [path.join(home, "AppData", "Roaming", "Trae CN", "User")]),
+        path.join(home, "Library", "Application Support", "Trae CN", "User"),  // 跨平台兼容
+        path.join(home, "AppData", "Roaming", "Trae CN", "User"),              // 跨平台兼容
+        path.join(home, ".trae-cn"),
+        path.join(home, ".trae", "User"),
+    ];
+    for (const dir of candidates) {
+        if (fs.existsSync(path.join(dir, "mcp.json"))) return dir;
     }
-    return path.join(os.homedir(), "AppData", "Roaming", "Trae CN", "User");
+    // 没找到现成配置：返回平台默认，apply 会在那里创建
+    return candidates[0];
 }
 
 function settingsPath() {
