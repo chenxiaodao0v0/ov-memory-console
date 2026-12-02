@@ -186,9 +186,11 @@ def route_agent_installer(client: OVClient, query: dict[str, list[str]],
     页面上的「下载」按钮走免 token 的 /download/memory-agent.exe，
     这里只提供文件名/版本/大小用于展示。
     """
-    from src.domain.agent_installer import installer_info
+    from src.domain.agent_installer import installer_info, platform_installers
 
-    return installer_info()
+    info = installer_info()
+    info["platforms"] = platform_installers()
+    return info
 
 
 def route_agent_events(client: OVClient, query: dict[str, list[str]],

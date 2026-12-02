@@ -100,6 +100,10 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         if method == "GET" and path == DOWNLOAD_PATH:
             self._send_installer()
             return
+        # 按文件名下载（多平台安装包）：/download/ov-memory-agent-0.2.8-arm64.dmg
+        if method == "GET" and path.startswith("/download/"):
+            self._send_installer(os.path.basename(path[len("/download/"):]))
+            return
         if method == "GET" and self._send_static(path):
             return
         route = ROUTES.get((method, path))
@@ -127,13 +131,25 @@ class ConsoleHandler(BaseHTTPRequestHandler):
         supplied = self.headers.get("X-Console-Token") or (query.get("token") or [""])[0]
         return hmac.compare_digest(str(supplied or ""), expected)
 
-    def _send_installer(self) -> None:
-        """下载最新的记忆代理安装包。
+    def _send_installer(self, name: str = "") -> None:
+        """下载记忆代理安装包。
 
         125MB 不能一次读进内存，按块流式发送；支持 Range 以支持浏览器断点续传。
         免 token：浏览器直接点链接下载时带不了自定义头，且安装包本身不是机密。
+        name 非空时按文件名取（多平台：exe / dmg / zip），只在安装包目录内找，防目录穿越。
         """
-        target = latest_installer()
+        target = None
+        if name:
+            # 只接受简单文件名，拒绝路径分隔符与 ..，防目录穿越
+            if "/" in name or "\\" in name or ".." in name:
+                self._send_json(HTTP_NOT_FOUND, {"error": "非法的下载地址"})
+                return
+            from src.domain.agent_installer import installer_dir
+            candidate = installer_dir() / name
+            if candidate.is_file() and candidate.stat().st_size > 0:
+                target = candidate
+        if target is None:
+            target = latest_installer()
         if target is None or not target.is_file():
             self._send_json(HTTP_NOT_FOUND,
                             {"error": "安装包暂不可用：请确认 app/installers/ 下有 exe 或设置 OV_AGENT_INSTALLER_DIR"})

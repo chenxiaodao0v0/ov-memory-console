@@ -75,6 +75,47 @@ def version_from_name(name: str) -> str:
     return found.group(1) if found else ""
 
 
+def platform_installers() -> dict[str, Any]:
+    """按平台列出所有可用安装包，供记忆代理页显示多个下载按钮。
+
+    平台判定按文件名后缀与关键字：
+      windows  → ov-memory-agent-*-x64.exe / *-portable.exe
+      mac-intel → ov-memory-agent-*-x64.dmg
+      mac-arm   → ov-memory-agent-*-arm64.dmg
+    """
+    folder = installer_dir()
+    out: dict[str, Any] = {"available": False, "items": []}
+    if not folder.is_dir():
+        return out
+    for item in folder.iterdir():
+        if not item.is_file() or item.stat().st_size == 0:
+            continue
+        name = item.name
+        lower = name.lower()
+        platform = ""
+        if lower.endswith(".exe") and not lower.endswith(".blockmap"):
+            platform = "windows"
+        elif lower.endswith(".dmg"):
+            platform = "mac-arm" if "arm64" in lower else "mac-intel"
+        elif lower.endswith(".zip") and "mac" in lower:
+            platform = "mac-intel"
+        if not platform:
+            continue
+        stat = item.stat()
+        out["items"].append({
+            "platform": platform,
+            "name": name,
+            "version": version_from_name(name),
+            "size_mb": round(stat.st_size / (1024 * 1024), 1),
+            "mtime": stat.st_mtime,
+            "download_path": f"/download/{name}",
+        })
+    out["available"] = bool(out["items"])
+    # 兼容：versions 里取所有出现过的版本号（一般只有一个）
+    out["versions"] = sorted({i["version"] for i in out["items"] if i["version"]}, reverse=True)
+    return out
+
+
 def installer_info(path: Path | None = None) -> dict[str, Any]:
     """给前端用的安装包信息（没有产物时 available=False）。"""
     target = Path(path) if path is not None else latest_installer()

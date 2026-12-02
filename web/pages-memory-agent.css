@@ -52,6 +52,8 @@
     margin-top: 18px;
 }
 .ma-download { padding: 8px 18px; }
+.ma-downloads { display: flex; flex-wrap: wrap; gap: 12px 20px; }
+.ma-download-item { display: flex; flex-direction: column; gap: 4px; }
 .ma-download-meta {
     font-size: var(--fs-xs);
     color: var(--text-3);

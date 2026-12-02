@@ -86,13 +86,29 @@ function maMineState(profile) {
 }
 
 function maHeroHtml(profile, installer, mine) {
-    const download = installer && installer.available
-        ? `<a class="btn btn-primary ma-download" href="${esc((window.ovApiUrl || ((p) => p))(installer.download_path || ""))}" download>
-               下载 Windows 安装包
-           </a>
-           <div class="ma-download-meta">v${esc(installer.version)} · ${installer.size_mb} MB ·
-               ${esc(shortTime(installer.mtime))}</div>`
-        : `<div class="notice warn">安装包暂不可用。请确认部署用的是最新代码（app/installers/ 下应有 exe），或设置 OV_AGENT_INSTALLER_DIR 指向安装包目录。</div>`;
+    const urlOf = (p) => (window.ovApiUrl || ((x) => x))(p || "");
+    const platformLabel = {
+        windows: "下载 Windows 安装包",
+        "mac-intel": "下载 macOS 安装包（Intel）",
+        "mac-arm": "下载 macOS 安装包（Apple Silicon）",
+    };
+    const items = installer && installer.platforms && installer.platforms.items || [];
+    const download = items.length
+        ? `<div class="ma-downloads">${items.map((it) => `
+            <div class="ma-download-item">
+                <a class="btn btn-primary ma-download" href="${esc(urlOf(it.download_path))}" download>
+                    ${esc(platformLabel[it.platform] || ("下载 " + it.name))}
+                </a>
+                <div class="ma-download-meta">v${esc(it.version)} · ${it.size_mb} MB ·
+                    ${esc(shortTime(it.mtime))}</div>
+            </div>`).join("")}</div>`
+        : installer && installer.available
+            ? `<a class="btn btn-primary ma-download" href="${esc(urlOf(installer.download_path))}" download>
+                   下载 Windows 安装包
+               </a>
+               <div class="ma-download-meta">v${esc(installer.version)} · ${installer.size_mb} MB ·
+                   ${esc(shortTime(installer.mtime))}</div>`
+            : `<div class="notice warn">安装包暂不可用。请确认部署用的是最新代码（包含 app/installers/ 或 web/installers/），或设置 OV_AGENT_INSTALLER_DIR 指向安装包目录。</div>`;
     return `<section class="ma-hero panel">
         <div class="ma-hero-main">
             <div class="ma-hero-kicker">记忆代理</div>
