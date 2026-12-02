@@ -43,6 +43,20 @@ win:
   icon: assets/icon-512.png
   artifactName: ov-memory-agent-${version}-${arch}.${ext}
 
+# macOS：Intel(x64) 与 Apple Silicon(arm64) 双架构。
+# 只能在 macOS 上构建（dmg/签名依赖系统工具链），见 docs/APP-MAC-SUPPORT.md。
+# icon.icns 需在 Mac 上从 icon-512.png 转换生成（工具见该文档）。
+mac:
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+    - target: zip
+      arch: [x64, arm64]
+  icon: assets/icon.icns
+  artifactName: ov-memory-agent-${version}-${arch}.${ext}
+  # 内网分发先不签名：同事需右键 → 打开（Gatekeeper）。后续补签名/公证后可去掉。
+  identity: null
+
 nsis:
   oneClick: false                 # 给个安装向导，同事能选盘符
   perMachine: false               # 装到当前用户，不需要管理员权限

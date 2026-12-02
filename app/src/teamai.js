@@ -395,9 +395,8 @@ function installState() {
     return {
         ok: true,
         state,
-        // 一键安装目前只实现了 Windows 脚本（.cmd），mac/linux 明确告知，
-        // 不再用 sh 去跑批处理语法（那样只会报一堆 command not found）。
-        supported: process.platform === "win32",
+        // 一键安装支持 Windows（.cmd）与 macOS（.sh）；其它平台明确告知。
+        supported: process.platform === "win32" || process.platform === "darwin",
         teamaiHome: TEAMAI_HOME,
         cliPath: CLI_CMD,
         repoPath: repo,
@@ -472,6 +471,28 @@ function resolveCommand(command, args) {
  * 每一步用 `__OV_STEP_OK__` / `__OV_STEP_FAIL__` 标记结果，Node 只解析结构化输出。
  */
 function buildInstallScript() {
+    if (process.platform === "darwin") {
+        // macOS：bash 脚本，标记协议与 Windows 版一致，runInstall 复用同一套解析。
+        // set -u 避免变量未定义；不用 set -e（要自己按步骤发 OK/FAIL 标记）。
+        return [
+            "#!/bin/bash",
+            `export GITLAB_URL="${GITLAB_URL}"`,
+            "echo __OV_STEP_1__",
+            "npm install -g teamai-cli@latest",
+            "if [ $? -eq 0 ]; then echo __OV_OK_1__; else echo __OV_FAIL_1__; exit 1; fi",
+            "echo __OV_STEP_2__",
+            "echo GITLAB_URL exported for init step",
+            "echo __OV_OK_2__",
+            "echo __OV_STEP_3__",
+            `teamai init ${TEAM_REPO} --provider git --scope user --agent ${INIT_AGENTS.join(" --agent ")}`,
+            "if [ $? -eq 0 ]; then echo __OV_OK_3__; else echo __OV_FAIL_3__; exit 1; fi",
+            "echo __OV_STEP_4__",
+            "teamai pull",
+            "if [ $? -eq 0 ]; then echo __OV_OK_4__; else echo __OV_FAIL_4__; exit 1; fi",
+            "echo __OV_DONE__",
+            "exit 0",
+        ].join("\n") + "\n";
+    }
     const lines = [
         "@echo off",
         "chcp 65001 >nul 2>&1",
@@ -505,25 +526,27 @@ function buildInstallScript() {
  */
 function runInstall(onProgress) {
     return new Promise((resolve) => {
-        if (process.platform !== "win32") {
+        const isMac = process.platform === "darwin";
+        if (process.platform !== "win32" && !isMac) {
             resolve({
                 ok: false,
                 results: [],
-                error: "TeamAI 一键安装目前仅支持 Windows，请在 Windows 电脑上操作。",
+                error: "TeamAI 一键安装目前仅支持 Windows 与 macOS。",
                 state: installState().state,
             });
             return;
         }
         const { spawn } = require("node:child_process");
         const script = buildInstallScript();
-        const scriptPath = path.join(os.tmpdir(), `ov-teamai-install-${process.pid}.cmd`);
-        fs.writeFileSync(scriptPath, script, "utf8");
+        const scriptPath = path.join(os.tmpdir(),
+            `ov-teamai-install-${process.pid}.${isMac ? "sh" : "cmd"}`);
+        fs.writeFileSync(scriptPath, script, { encoding: "utf8", mode: isMac ? 0o700 : undefined });
 
         const env = { ...process.env, GITLAB_URL };
         const options = { cwd: os.homedir(), env, windowsHide: true };
-        const command = process.env.ComSpec || "cmd.exe";
+        const command = isMac ? "/bin/bash" : (process.env.ComSpec || "cmd.exe");
         // execFile 会自己处理引号，这里不要再包一层；spawn 同理。
-        const child = spawn(command, ["/c", scriptPath], options);
+        const child = spawn(command, [scriptPath], options);
 
         let raw = "";
         let lineBuf = "";

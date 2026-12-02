@@ -233,12 +233,17 @@ function normalize(value) {
 function detectInstalled() {
     const dir = configDir();
     if (fs.existsSync(dir)) return true;
-    const candidates = [
-        "C:\\Program Files\\WorkBuddy",
-        "C:\\Program Files (x86)\\WorkBuddy",
-        path.join(os.homedir(), "AppData", "Local", "Programs", "WorkBuddy"),
-        "D:\\install\\WorkBuddy",
-    ];
+    const candidates = process.platform === "darwin"
+        ? [
+            "/Applications/WorkBuddy.app",
+            path.join(os.homedir(), "Applications", "WorkBuddy.app"),
+        ]
+        : [
+            "C:\\Program Files\\WorkBuddy",
+            "C:\\Program Files (x86)\\WorkBuddy",
+            path.join(os.homedir(), "AppData", "Local", "Programs", "WorkBuddy"),
+            "D:\\install\\WorkBuddy",
+        ];
     return candidates.some((item) => {
         try { return fs.existsSync(item); } catch (error) { return false; }
     });

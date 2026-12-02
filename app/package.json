@@ -8,7 +8,9 @@
     "start": "electron .",
     "pack": "electron-builder --dir",
     "build:win": "electron-builder --win",
-    "build:win:nsis": "electron-builder --win nsis"
+    "build:win:nsis": "electron-builder --win nsis",
+    "build:mac": "electron-builder --mac",
+    "build:mac:dmg": "electron-builder --mac dmg"
   },
   "dependencies": {
     "electron-updater": "^6.6.2"

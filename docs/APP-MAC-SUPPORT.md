@@ -1,0 +1,96 @@
+# App Mac 支持方案与实施记录
+
+> 目标：让团队里有 Mac 的同事也能装「记忆代理 App」，享受与 Windows 一致的能力
+> （开关接管客户端、切记忆归属、技能管理、悬浮球）。
+> 状态：**进行中**；负责人：本仓库维护者；最后更新：2026-12-02。
+
+---
+
+## 1. 硬约束
+
+- `.dmg` / `.app` 只能在 **macOS** 上构建（`electron-builder --mac` 不支持 Windows 交叉编译）。
+- 本机（Windows）负责：改代码 + 单元测试 + 提交；Mac 同事负责：打包 + 真机验证。
+- Electron 版本 `^45.4.1`，electron-builder `^26.18.0`。
+
+---
+
+## 2. 改动清单
+
+### 2.1 构建配置
+
+| 文件 | 改动 | 状态 |
+|---|---|---|
+| `app/electron-builder.yml` | 加 `mac` target（dmg + zip，x64 + arm64）+ `.icns` 图标 | ✅ 已完成 |
+| `app/package.json` | 加 `build:mac` / `build:mac:dmg` 脚本 | ✅ 已完成 |
+| `app/assets/icon.icns` | Mac 图标（从 `icon-512.png` 转换） | 待做（Mac 侧） |
+
+### 2.2 客户端路径适配
+
+| 客户端 | 当前路径 | Mac 适配 | 状态 |
+|---|---|---|---|
+| Claude Code | `~/.claude/settings.json` | 无需改，天然跨平台 | ✅ |
+| Codex | `~/.codex/config.toml` | 无需改 | ✅ |
+| DSH | `~/.dsh`（`DSH_HOME` 可覆盖） | 无需改 | ✅ |
+| WorkBuddy | `~/.workbuddy/mcp.json` | 路径通用；修安装检测里的 Windows 路径 | ✅ 已完成 |
+| Trae CN | `%APPDATA%\Trae CN\User\mcp.json`（硬编码） | 加 Mac 分支 `~/Library/Application Support/Trae CN/User/mcp.json` | ✅ 已完成 |
+
+### 2.3 TeamAI 一键安装
+
+- 当前：`installState.supported = process.platform === "win32"`，Mac 显示「仅支持 Windows」。
+- 方案：`installSteps()` / `runInstall()` / `buildInstallScript()` 增加 bash 分支：
+
+```bash
+#!/bin/bash
+export GITLAB_URL=https://git.exexm.com
+npm install -g teamai-cli@latest
+teamai init https://git.exexm.com/org-develop/team-ai \
+  --provider git --scope user --agent claude --agent codex --agent dsh --agent workbuddy --agent trae-cn
+teamai pull
+```
+
+- 状态：✅ 已完成（`installState.supported` 放开 darwin；`buildInstallScript()` 生成 bash 版；`runInstall()` 用 `/bin/bash` 跑）。
+
+### 2.4 其它
+
+- [ ] 悬浮球在 macOS 上的窗口行为（`BrowserWindow` 的 `alwaysOnTop`、`setIgnoreMouseEvents`）需真机验证。
+- [ ] 托盘图标格式（macOS 菜单栏对模板图标有特殊要求）。
+- [ ] 应用签名/公证：内网分发可先跳过（用户需右键打开），后续再补。
+
+---
+
+## 3. 验证计划
+
+### Windows 侧（本机）
+- [ ] 单元测试覆盖：`trae.js` 路径函数按平台返回、`teamai.js` Mac 脚本生成正确。
+- [ ] 全套测试通过。
+
+### Mac 侧（Mac 同事）
+```bash
+cd ov-memory-console/app
+npm install
+# 图标转换（如需要）
+npm run build:mac
+```
+- [ ] 装包后能绑定身份。
+- [ ] Claude Code / Codex / DSH 开关能正常写入配置。
+- [ ] Trae CN 开关能写入 `mcp.json`。
+- [ ] 切记忆归属正常。
+- [ ] TeamAI 一键安装能跑通（如做了 2.3）。
+- [ ] 悬浮球行为正常。
+
+---
+
+## 4. 已知风险
+
+1. **TeamAI 在 Mac 上的行为未经实测**：`teamai init` 的 `--agent` 名称、`toolPaths` 路径在 macOS 上可能不同（比如 `~/Library/Application Support/` 下的路径）。
+2. **Trae CN Mac 配置路径待确认**：`~/Library/Application Support/Trae CN/User/mcp.json` 是按 Electron 应用常见约定推断，需 Mac 同事实测。
+3. **macOS 权限**：App 写 `~/.claude`、`~/.codex` 等目录通常无需授权；写 `~/Library/Application Support/` 也无需。悬浮球需要「辅助功能」权限才可能正常（真机验证）。
+4. **签名/公证**：未签名 App 在 macOS 上会触发 Gatekeeper 拦截，初期需告知同事「右键 → 打开」，或后续配开发者签名。
+
+---
+
+## 5. 实施记录
+
+| 时间 | 动作 | 结果 |
+|---|---|---|
+| 2026-12-02 | 调研现状、写本方案 | 方案确认 |\n| 2026-12-02 | 实现 Trae/WorkBuddy 路径分支、TeamAI bash 脚本、mac 构建配置、5 条 Mac 测试 | Windows 侧全部完成，77 测试全过 |

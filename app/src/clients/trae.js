@@ -37,8 +37,13 @@ const CLIENT = {
 function configDir() {
     const override = process.env.TRAE_CONFIG_DIR;
     if (override) return override;
-    // Trae CN 把 MCP 配置放在 %APPDATA%\Trae CN\User\mcp.json，
-    // 不是 ~/.trae-cn/mcp.json（那个目录存的是 skills / mcps 运行时缓存）。
+    // Trae CN 的 MCP 配置目录按平台不同：
+    //   Windows: %APPDATA%\Trae CN\User
+    //   macOS:   ~/Library/Application Support/Trae CN/User
+    // 都不是 ~/.trae-cn（那个目录存的是 skills / mcps 运行时缓存）。
+    if (process.platform === "darwin") {
+        return path.join(os.homedir(), "Library", "Application Support", "Trae CN", "User");
+    }
     return path.join(os.homedir(), "AppData", "Roaming", "Trae CN", "User");
 }
 
@@ -219,12 +224,17 @@ function normalize(value) {
 function detectInstalled() {
     const dir = configDir();
     if (fs.existsSync(dir)) return true;
-    const candidates = [
-        "C:\\Program Files\\Trae CN",
-        "C:\\Program Files (x86)\\Trae CN",
-        path.join(os.homedir(), "AppData", "Local", "Programs", "Trae CN"),
-        "D:\\install\\Trae CN",
-    ];
+    const candidates = process.platform === "darwin"
+        ? [
+            "/Applications/Trae CN.app",
+            path.join(os.homedir(), "Applications", "Trae CN.app"),
+        ]
+        : [
+            "C:\\Program Files\\Trae CN",
+            "C:\\Program Files (x86)\\Trae CN",
+            path.join(os.homedir(), "AppData", "Local", "Programs", "Trae CN"),
+            "D:\\install\\Trae CN",
+        ];
     return candidates.some((item) => {
         try { return fs.existsSync(item); } catch (error) { return false; }
     });
