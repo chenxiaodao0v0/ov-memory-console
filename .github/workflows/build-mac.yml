@@ -56,14 +56,23 @@ jobs:
         run: npm run build:mac
 
       - name: List artifacts
-        run: ls -lh app/dist/*.dmg app/dist/*.zip 2>/dev/null || true
+        run: ls -lh app/dist/*.dmg 2>/dev/null || true
 
-      - name: Upload macOS installers
+      # 拆成独立 artifact：504MB 的大包下载极慢，同事只需要自己架构的那个 dmg（约 120MB）。
+      - name: Upload Apple Silicon (arm64) DMG
         uses: actions/upload-artifact@v4
         with:
-          name: ov-memory-agent-macos
-          path: |
-            app/dist/*.dmg
-            app/dist/*.zip
+          name: ov-memory-agent-macos-arm64
+          path: app/dist/*arm64.dmg
           if-no-files-found: error
           retention-days: 30
+
+      - name: Upload Intel (x64) DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: ov-memory-agent-macos-x64
+          path: app/dist/*x64.dmg
+          if-no-files-found: error
+          retention-days: 30
+
+

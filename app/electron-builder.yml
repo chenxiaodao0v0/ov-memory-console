@@ -50,8 +50,6 @@ mac:
   target:
     - target: dmg
       arch: [x64, arm64]
-    - target: zip
-      arch: [x64, arm64]
   icon: assets/icon.icns
   artifactName: ov-memory-agent-${version}-${arch}.${ext}
   # 内网分发先不签名：同事需右键 → 打开（Gatekeeper）。后续补签名/公证后可去掉。
