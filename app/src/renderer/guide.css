@@ -1,0 +1,82 @@
+/* 使用说明页：7 步图文指南 */
+.guide-item {
+    margin-bottom: 26px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--bg-2);
+}
+.guide-item:last-child { border-bottom: none; margin-bottom: 0; }
+
+.guide-item-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+.guide-item-head h3 {
+    margin: 0;
+    font-size: var(--fs-md, 13px);
+    font-weight: 600;
+    color: var(--text-1);
+}
+.guide-num {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--brand-light);
+    color: var(--brand);
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.guide-text {
+    margin: 0 0 12px;
+    font-size: var(--fs-sm, 12px);
+    line-height: 1.75;
+    color: var(--text-2);
+}
+
+.guide-figure { margin: 0; }
+.guide-figure img {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    border: 1px solid var(--border-1);
+    border-radius: 10px;
+    background: var(--bg-1);
+    cursor: zoom-in;
+    transition: border-color 0.14s var(--ease), box-shadow 0.14s var(--ease);
+}
+.guide-figure img:hover {
+    border-color: #b9caea;
+    box-shadow: 0 3px 14px rgba(24, 44, 84, 0.09);
+}
+.guide-figure figcaption {
+    margin-top: 5px;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    text-align: right;
+}
+
+/* 点击图片后的放大预览层 */
+.guide-viewer {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(15, 20, 30, 0.82);
+    cursor: zoom-out;
+    padding: 24px;
+}
+.guide-viewer img {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    border-radius: 8px;
+    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4);
+}

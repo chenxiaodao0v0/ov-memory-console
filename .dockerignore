@@ -1,0 +1,21 @@
+# 构建上下文瘦身：这些都不需要进镜像
+.git
+.gitignore
+.idea
+.venv
+__pycache__
+**/__pycache__
+*.pyc
+data
+docs
+# 镜像里只需要建表/迁移这三个脚本；本地启停与压测脚本不进镜像
+scripts/*
+!scripts/init_db.py
+!scripts/schema.pg.sql
+!scripts/migrate_sqlite_to_pg.py
+test
+*.md
+*.bak*
+config.json
+Dockerfile
+k8s

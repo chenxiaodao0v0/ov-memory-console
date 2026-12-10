@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>项目记忆 v2 方案说明</title>
+<style>
+  :root{
+    --bg:#f7f7f8; --panel:#fff; --text:#242426; --text2:#5b5b61; --text3:#8e8e95;
+    --border:#e4e4e7; --border2:#d4d4d8; --brand:#242426; --brand-light:#f0f0f1;
+    --info:#4679ae; --info-light:#eaf0f7; --success:#328574; --success-light:#e8f4f2;
+    --warning:#b57712; --warning-light:#fdf6e7; --danger:#d64545; --danger-light:#fdf2f2;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;background:var(--bg);color:var(--text);
+    font-family:"Noto Sans SC","PingFang SC","Microsoft YaHei",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    font-size:15px;line-height:1.75;-webkit-font-smoothing:antialiased;
+  }
+  .wrap{display:grid;grid-template-columns:220px minmax(0,1fr);gap:40px;max-width:1160px;margin:0 auto;padding:40px 28px 96px}
+
+  /* 侧边目录 */
+  .toc{position:sticky;top:32px;align-self:start;font-size:13px}
+  .toc-title{font-size:12px;letter-spacing:.08em;color:var(--text3);margin-bottom:10px;font-weight:600}
+  .toc a{display:block;padding:5px 10px;border-left:2px solid var(--border);color:var(--text2);text-decoration:none;transition:.15s}
+  .toc a:hover{color:var(--text);background:var(--brand-light)}
+  .toc a.active{border-left-color:var(--brand);color:var(--text);font-weight:600;background:var(--brand-light)}
+
+  header{grid-column:1/-1;margin-bottom:8px}
+  .kicker{font-size:12px;letter-spacing:.14em;color:var(--text3);font-weight:600;text-transform:uppercase}
+  h1{font-size:34px;line-height:1.3;margin:10px 0 12px;letter-spacing:-.01em}
+  .lede{font-size:17px;color:var(--text2);max-width:760px;margin:0}
+
+  section{scroll-margin-top:28px}
+  h2{font-size:22px;margin:44px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--border);letter-spacing:-.01em}
+  h2 .num{color:var(--text3);font-weight:500;margin-right:8px;font-variant-numeric:tabular-nums}
+  h3{font-size:16px;margin:26px 0 8px}
+  p{margin:10px 0}
+  ul,ol{margin:10px 0;padding-left:22px}
+  li{margin:5px 0}
+  strong{font-weight:600}
+  code{font-family:var(--mono);font-size:12.5px;background:var(--brand-light);padding:1px 5px;border-radius:4px}
+
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:20px 22px;margin:16px 0}
+  .card > h3{margin-top:0}
+  .note{background:var(--info-light);border-left:3px solid var(--info);border-radius:0 8px 8px 0;padding:12px 16px;margin:14px 0;font-size:14px}
+  .warn{background:var(--warning-light);border-left:3px solid var(--warning);border-radius:0 8px 8px 0;padding:12px 16px;margin:14px 0;font-size:14px}
+  .good{background:var(--success-light);border-left:3px solid var(--success);border-radius:0 8px 8px 0;padding:12px 16px;margin:14px 0;font-size:14px}
+  .bad{background:var(--danger-light);border-left:3px solid var(--danger);border-radius:0 8px 8px 0;padding:12px 16px;margin:14px 0;font-size:14px}
+  .note b,.warn b,.good b,.bad b{color:var(--text)}
+
+  table{width:100%;border-collapse:collapse;margin:16px 0;font-size:13.5px;background:var(--panel);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+  th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{background:#fafafa;font-weight:600;font-size:12.5px;color:var(--text2);white-space:nowrap}
+  tr:last-child td{border-bottom:none}
+  td.mono,th.mono{font-family:var(--mono);font-size:12px}
+  .num-r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+  /* 落点三去向 */
+  .quad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
+  .quad div{border:1px solid var(--border);border-radius:8px;padding:14px 16px;background:var(--panel)}
+  .quad .q-hit{border-color:var(--success);background:var(--success-light)}
+  .quad .q-inbox{border-color:var(--warning);background:var(--warning-light)}
+  .quad .q-drop{background:#fafafa;color:var(--text3)}
+  .quad .qh{font-size:12px;color:var(--text3);margin-bottom:4px}
+  .quad .qv{font-weight:600;font-size:14px}
+  .quad .qp{font-family:var(--mono);font-size:11.5px;color:var(--text2);margin-top:4px;word-break:break-all}
+
+  /* 流程 */
+  .flow{margin:18px 0;display:flex;flex-direction:column;gap:0}
+  .step{display:grid;grid-template-columns:34px minmax(0,1fr);gap:14px;position:relative;padding-bottom:20px}
+  .step:not(:last-child)::before{content:"";position:absolute;left:16px;top:34px;bottom:0;width:1px;background:var(--border2)}
+  .step .dot{width:34px;height:34px;border-radius:50%;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;flex-shrink:0}
+  .step .body{}
+  .step .st{font-weight:600;margin-bottom:2px}
+  .step .sd{color:var(--text2);font-size:13.5px}
+  .step .metric{display:inline-block;margin-top:6px;font-size:12px;color:var(--info);background:var(--info-light);padding:1px 8px;border-radius:10px}
+
+  /* 界面示意 */
+  .mock{border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--panel);margin:18px 0;font-size:12.5px}
+  .mock-head{background:#fafafa;border-bottom:1px solid var(--border);padding:7px 12px;font-size:11.5px;color:var(--text3);display:flex;gap:8px;align-items:center}
+  .mock-body{display:grid;grid-template-columns:190px minmax(0,1fr);min-height:180px}
+  .mock-side{border-right:1px solid var(--border);padding:10px;display:flex;flex-direction:column;gap:6px;background:#fcfcfd}
+  .mock-main{padding:12px 14px}
+  .mrow{border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:11.5px;color:var(--text2)}
+  .mrow.sel{border-color:var(--brand);background:var(--brand-light);color:var(--text)}
+  .mlabel{font-size:10.5px;color:var(--text3);margin:8px 0 2px;letter-spacing:.04em}
+  .mline{height:8px;border-radius:4px;background:#eee;margin:6px 0}
+  .mline.w60{width:60%}.mline.w80{width:80%}.mline.w40{width:40%}
+  .mchip{display:inline-block;border:1px solid var(--border2);border-radius:10px;padding:1px 7px;font-size:10.5px;color:var(--text2);margin-right:4px}
+  .mkey{font-family:var(--mono);font-size:10.5px;color:var(--info)}
+
+  /* 目录结构树 */
+  .dirtree{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:14px 16px 12px;margin:16px 0;overflow-x:auto}
+  .dt-root{display:flex;align-items:center;gap:8px;padding:4px 8px 8px;border-bottom:1px dashed var(--border);margin-bottom:6px}
+  .dt-root code{background:none;padding:0;font-size:13px;color:var(--text-1);font-weight:600}
+  .dt-list,.dt-list ul{list-style:none;margin:0;padding:0}
+  .dt-list ul{padding-left:20px}
+  .dt-list li{position:relative;padding-left:16px}
+  .dt-list ul li::before{content:"";position:absolute;left:0;top:0;bottom:0;width:1px;background:var(--border2)}
+  .dt-list ul li:last-child::before{bottom:auto;height:15px}
+  .dt-list ul li::after{content:"";position:absolute;left:0;top:15px;width:11px;height:1px;background:var(--border2)}
+  .dt-row{display:flex;align-items:baseline;gap:8px;padding:3px 8px;border-radius:6px;transition:background .12s}
+  .dt-row:hover{background:var(--bg-hover)}
+  .dt-ico{flex-shrink:0;width:14px;text-align:center;font-size:11px;color:var(--text-3)}
+  .dt-name{font-family:var(--mono);font-size:12.5px;color:var(--text-1);white-space:nowrap}
+  .dt-name.dir{font-weight:600}
+  .dt-note{margin-left:auto;padding-left:20px;color:var(--text-3);font-size:12px;white-space:nowrap}
+  .dt-row.is-card{background:var(--info-light)}
+  .dt-row.is-card .dt-name{color:var(--info);font-weight:600}
+  .dt-row.is-landing{background:var(--success-light)}
+  .dt-row.is-landing .dt-name{color:var(--success);font-weight:600}
+  .dt-row.is-inbox{background:var(--warning-light)}
+  .dt-row.is-inbox .dt-name{color:var(--warning);font-weight:600}
+  .dt-legend{display:flex;flex-wrap:wrap;gap:14px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--border);font-size:11.5px;color:var(--text-3)}
+  .dt-legend span{display:flex;align-items:center;gap:5px}
+  .dt-legend i{width:9px;height:9px;border-radius:2px;display:inline-block}
+  @media (max-width:760px){ .dt-note{display:none} }
+
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0}
+  @media (max-width:900px){
+    .wrap{grid-template-columns:1fr;gap:0;padding:24px 18px 64px}
+    .toc{display:none}
+    h1{font-size:26px}
+    .grid2,.quad{grid-template-columns:1fr}
+    .mock-body{grid-template-columns:1fr}
+    .mock-side{border-right:none;border-bottom:1px solid var(--border)}
+  }
+  footer{grid-column:1/-1;margin-top:56px;padding-top:18px;border-top:1px solid var(--border);color:var(--text3);font-size:12.5px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="kicker">ov-memory-console · 项目记忆 v2</div>
+    <h1>把散落的记忆，收成一个个项目的档案</h1>
+    <p class="lede">每条记忆都能回答三个问题：属于哪个项目、涉及哪个客户、凭什么这么判。判完落盘、可追溯、可增量维护。</p>
+  </header>
+
+  <nav class="toc" id="toc">
+    <div class="toc-title">目录</div>
+    <a href="#why">1 · 要解决什么</a>
+    <a href="#model">2 · 核心模型</a>
+    <a href="#landing">3 · 落点规则</a>
+    <a href="#pipeline">4 · 判定链路</a>
+    <a href="#guard">5 · 怎么防止幻觉</a>
+    <a href="#ui">6 · 界面</a>
+    <a href="#status">7 · 交付现状</a>
+  </nav>
+
+  <main>
+
+    <section id="why">
+      <h2><span class="num">01</span>要解决什么</h2>
+      <p>记忆都躺在每个人的个人空间里。同一件事、同一个客户、同一个项目，散在不同人的不同时间里。等项目要复盘、要交接、要写验收材料的时候，没人知道该翻哪里。</p>
+      <div class="grid2">
+        <div class="card">
+          <h3>现在的样子</h3>
+          <ul>
+            <li>9200+ 条记忆，按<b>人</b>存放</li>
+            <li>要找一个项目的来龙去脉，只能靠人回忆</li>
+            <li>同一个客户做了三个项目，记忆混在一起</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>要的样子</h3>
+          <ul>
+            <li>按<b>项目</b>组织：一个交付一套档案</li>
+            <li>点开项目就能看到：项目范围、干系人、里程碑、全部记忆</li>
+            <li>客户、产品降级成<b>标签</b>，不再决定记忆放在哪</li>
+          </ul>
+        </div>
+      </div>
+      <div class="note"><b>一句话原则：</b>一个项目 = 一次有始有终的交付；一条记忆只落一处。</div>
+    </section>
+
+    <section id="model">
+      <h2><span class="num">02</span>核心模型</h2>
+      <p>判断归属靠的是「项目卡片」。其中<b>项目名称</b>和<b>项目范围</b>真正起决定作用，其余字段是补充线索或给人看的：</p>
+      <table>
+        <thead><tr><th>卡片字段</th><th>参与判定</th><th>作用</th></tr></thead>
+        <tbody>
+          <tr><td>项目名称</td><td>✓</td><td>主要锚点</td></tr>
+          <tr><td><b>项目范围</b></td><td>✓ <b>最关键</b></td><td>这次交付做什么、不做什么；写得越具体，判定越准</td></tr>
+          <tr><td>干系人（客户）</td><td>✓（作为线索）</td><td>干系人候选，也帮模型消歧</td></tr>
+          <tr><td>产品 / 周期</td><td>✓</td><td>辅助线索</td></tr>
+          <tr><td>成员 / 管理员</td><td>✗</td><td>目录权限</td></tr>
+          <tr><td>状态 / 记忆数</td><td>✗</td><td>界面展示</td></tr>
+        </tbody>
+      </table>
+      <div class="card">
+        <h3>模型实际看到的「结构化提示词」</h3>
+        <pre style="margin:0;font-family:var(--mono);font-size:12.5px;line-height:1.7;color:var(--text2);white-space:pre-wrap">- id: aitr
+  名称：AI陪练
+  项目范围：AI陪练 4.0：陪练时长接入在线时长体系、陪练任务造数与派发、情景陪练、评分算法与话术库
+  干系人（客户）：乐高、喜茶、波司登
+  产品：AI陪练
+  周期：2026-09-09 ~ 进行中</pre>
+      </div>
+      <div class="warn"><b>项目范围写成「完善某功能」这种，判定就只能靠名称硬猜。</b>实测把「不包含哪些相邻工作」写进项目范围后，同客户多项目场景的准确率从 5/10 提到 9/10。</div>
+    </section>
+
+    <section id="landing">
+      <h2><span class="num">03</span>落点规则</h2>
+      <p>判完之后只有三种去处，一条记忆只落一处。<b>全部落在 OpenViking 的
+        <code>resources</code> 空间（团队共享资源区）下的 <code>projects</code> 目录里</b>——
+        不在任何人的个人记忆空间。<br>
+        个人空间里的原始记忆<b>保持不动</b>，项目目录里放的是副本，副本头用 <code>source</code>
+        指回原记忆。</p>
+      <div class="quad">
+        <div class="q-hit">
+          <div class="qh">判出项目</div>
+          <div class="qv">项目记忆</div>
+          <div class="qp">viking://resources/projects/&lt;项目 ID&gt;/memory/</div>
+        </div>
+        <div class="q-inbox">
+          <div class="qh">判不出项目，但有客户</div>
+          <div class="qv">收件箱（待归类）</div>
+          <div class="qp">viking://resources/projects/_inbox/&lt;客户&gt;/</div>
+        </div>
+        <div class="q-drop">
+          <div class="qh">都没有</div>
+          <div class="qv">不归集</div>
+          <div class="qp">（不落盘，个人空间里那条保持原样）</div>
+        </div>
+      </div>
+      <h3>目录长这样</h3>
+      <div class="dirtree">
+        <div class="dt-root"><span class="dt-ico">◆</span><code>viking://resources/projects/</code>
+          <span class="dt-note">团队共享资源区，按项目目录做权限</span></div>
+        <ul class="dt-list">
+          <li>
+            <div class="dt-row"><span class="dt-ico">▸</span><span class="dt-name dir">aitr/</span>
+              <span class="dt-note">一个项目一个目录</span></div>
+            <ul>
+              <li><div class="dt-row is-card"><span class="dt-ico">▸</span><span class="dt-name dir">_project.md</span>
+                <span class="dt-note">项目卡：项目范围 / 干系人 / 关键里程碑</span></div></li>
+              <li>
+                <div class="dt-row is-landing"><span class="dt-ico">▸</span><span class="dt-name dir">memory/</span>
+                  <span class="dt-note">← 归入本项目的记忆副本都落这里</span></div>
+                <ul>
+                  <li><div class="dt-row"><span class="dt-ico">·</span><span class="dt-name">Lijun_Wu-陪练时长接入方案定稿-3f9a1c2b.md</span></div></li>
+                  <li><div class="dt-row"><span class="dt-ico">·</span><span class="dt-name">…</span></div></li>
+                </ul>
+              </li>
+            </ul>
+          </li>
+          <li>
+            <div class="dt-row"><span class="dt-ico">▸</span><span class="dt-name dir">payment/</span></div>
+            <ul>
+              <li><div class="dt-row"><span class="dt-ico">▸</span><span class="dt-name dir">_project.md</span></div></li>
+              <li><div class="dt-row"><span class="dt-ico">▸</span><span class="dt-name dir">memory/</span></div></li>
+            </ul>
+          </li>
+          <li>
+            <div class="dt-row is-inbox"><span class="dt-ico">▸</span><span class="dt-name dir">_inbox/</span>
+              <span class="dt-note">收件箱：客户明确、项目未定的暂存区</span></div>
+            <ul>
+              <li>
+                <div class="dt-row"><span class="dt-ico">▸</span><span class="dt-name dir">星巴克/</span></div>
+                <ul>
+                  <li><div class="dt-row"><span class="dt-ico">·</span><span class="dt-name">alice-星巴克课程数据修复-5c7d0e1f.md</span></div></li>
+                </ul>
+              </li>
+            </ul>
+          </li>
+        </ul>
+        <div class="dt-legend">
+          <span><i style="background:var(--info-light);border:1px solid var(--info)"></i>项目卡</span>
+          <span><i style="background:var(--success-light);border:1px solid var(--success)"></i>记忆落点</span>
+          <span><i style="background:var(--warning-light);border:1px solid var(--warning)"></i>暂存区</span>
+        </div>
+      </div>
+      <div class="note"><b>为什么放在共享资源区：</b>项目记忆是团队资产，要能按项目目录做权限
+        （谁是这个项目的成员，谁就能看）。放个人空间做不到这件事。</div>
+      <div class="note"><b>收件箱不是垃圾桶，是缓冲区。</b>客户明确但项目未定的记忆先暂存，等人决定：归入某个项目、用它建新项目、或者丢弃。</div>
+    </section>
+
+    <section id="pipeline">
+      <h2><span class="num">04</span>判定链路</h2>
+      <p>一次完整执行走七步，实测 145 条记忆落盘、耗时约 10 分钟：</p>
+      <div class="flow">
+        <div class="step">
+          <div class="dot">1</div>
+          <div class="body">
+            <div class="st">候选池：每个项目各做一次语义检索，再取并集</div>
+            <div class="sd">查询串 = 项目名称 + 项目范围，必须<b>逐用户检索再合并</b>——管理员 key 全局搜只覆盖自己，与逐用户结果的交集只有 1/89。</div>
+            <div class="metric">三项目并集 205 条</div>
+          </div>
+        </div>
+        <div class="step">
+          <div class="dot">2</div>
+          <div class="body">
+            <div class="st">三道过滤</div>
+            <div class="sd">类别白名单（只收过程型）+ 排除 OV 元数据文件（profile.md / .overview.md）+ 相似度下限 0.80；另外跳过项目里已归入的来源 URI，保证幂等。</div>
+          </div>
+        </div>
+        <div class="step">
+          <div class="dot">3</div>
+          <div class="body">
+            <div class="st">大模型判定：一次调用输出四个字段</div>
+            <div class="sd"><code>{"project_id", "stakeholders", "confidence", "reason"}</code>，8 路并发。模型给出的归属结论直接采用；判定的阶段、分数与理由都记在副本头，事后可回查。</div>
+          </div>
+        </div>
+        <div class="step">
+          <div class="dot">4</div>
+          <div class="body">
+            <div class="st">干系人：候选来自卡片，模型挑，正文验</div>
+            <div class="sd">候选是项目卡片上的客户标签（如乐高 / 喜茶 / 波司登）。模型在同一次调用里挑出它认为相关的客户——可以一个都不挑。代码再做两道检查：模型挑的名字必须在正文里找得到（它不确定时会把候选全列出来）；反过来，<b>标题或摘要里出现的客户名，即使模型没挑也会补上</b>；只在正文深处提到的仍需模型认可。最终写进副本头的 <code>tenant</code> 字段，一个都没留下就是「通用」。</div>
+            <div class="metric">校验后：通用 28 / 喜茶 2</div>
+          </div>
+        </div>
+        <div class="step">
+          <div class="dot">5</div>
+          <div class="body">
+            <div class="st">按落点规则分发</div>
+            <div class="sd">按上面的三种去向落盘；一条记忆只落一处。</div>
+          </div>
+        </div>
+        <div class="step">
+          <div class="dot">6</div>
+          <div class="body">
+            <div class="st">写盘</div>
+            <div class="sd">文件名 <code>&lt;owner&gt;-&lt;标题&gt;-&lt;源URI短哈希&gt;.md</code>；文件头记 owner / source / category / tenant（干系人）/ matched_alias / matched_in；目录先设 restricted ACL 再写内容。</div>
+          </div>
+        </div>
+        <div class="step">
+          <div class="dot">7</div>
+          <div class="body">
+            <div class="st">收敛：回传已判 URI，续跑直到 pending = 0</div>
+            <div class="sd">不用下标游标——检索排序轮次间会漂移，按下标会重复判还会漏判。</div>
+            <div class="metric">4 轮判完 49 条，重复率 0%</div>
+          </div>
+        </div>
+      </div>
+      <div class="good"><b>最终结果：</b>145 条落盘 —— AI陪练 80 / 报名审核 46 / 支付对接 19。</div>
+    </section>
+
+    <section id="guard">
+      <h2><span class="num">05</span>怎么防止记忆幻觉</h2>
+      <p>大模型在这套流程里只做「选择题」——从固定的项目卡片里选一个，或者明确说不属于。
+        <b>它不写正文、不生成文件名、不直接落盘。</b>四道约束：</p>
+
+      <div class="grid2">
+        <div class="card">
+          <h3>① 输入有界</h3>
+          <ul>
+            <li>候选项目一次性给全，模型在有限集合里选，不是自由作答</li>
+            <li>单条记忆正文截断到 4000 字，只给标题 + 摘要 + 正文</li>
+            <li>卡片字段固定：名称 / 项目范围 / 干系人 / 产品 / 周期</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>② 输出受限</h3>
+          <ul>
+            <li>JSON 只有四个字段：<code>project_id</code> / <code>stakeholders</code> / <code>confidence</code> / <code>reason</code>（≤30 字）</li>
+            <li><b>project_id 必须命中给定候选</b>：编一个不存在的 id，解析直接失败，整条不落盘</li>
+            <li>允许判 <code>none</code>、里程碑允许返回 <code>[]</code>——给它「不知道」的出口，不逼它硬归</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>③ 内容不由模型产生</h3>
+          <ul>
+            <li>副本正文是<b>原样搬运</b>：模型只决定归属，一个字都不改</li>
+            <li>英文记忆的中文导读是独立一步翻译，块后固定标注「（以下为原文，未改动）」，原文完整保留</li>
+            <li>文件头记 <code>source</code>（原始记忆 URI）和 <code>digest</code>（正文 sha256），随时可核验是不是同一份</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>④ 结论直接采用，但每条留痕</h3>
+          <ul>
+            <li>模型给出归属即生效，<b>不设人工复核闸门</b>——否则流程会卡在「等人确认」</li>
+            <li>但每条副本头都记：<code>matched_in</code>（阶段 + 分数）、<code>reason</code>（判定理由）、<code>source</code>（原始记忆 URI）</li>
+            <li>置信度不参与自动放行：模型自评分数实测全落在 0.90~1.00，<b>拿它做阈值等于没阈值</b></li>
+          </ul>
+        </div>
+      </div>
+
+      <h3>模型真要编，会卡在哪一步</h3>
+      <table>
+        <thead><tr><th>可能的编造</th><th>卡在哪</th><th>实测结果</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>编一个不存在的项目</td>
+            <td>解析时校验 <code>project_id</code> 必须在候选集内，否则整条判无效</td>
+            <td>不会落盘</td>
+          </tr>
+          <tr>
+            <td>干系人乱填（把项目全部客户都列上）</td>
+            <td>正文证据校验：名字没在正文里出现，一律丢掉</td>
+            <td>校验前有 4 条把客户全列出来，校验后<b>全部拦掉</b></td>
+          </tr>
+          <tr>
+            <td>编里程碑</td>
+            <td>每条必须指回时间线的编号；编号不存在整条丢弃，并计入丢弃数</td>
+            <td>机制常态运行，正常批次丢弃数为 0</td>
+          </tr>
+          <tr>
+            <td>编日期</td>
+            <td>只接受 <code>YYYY-MM-DD</code>；取不到真实日期就标「近似（以归集时间）」，不假装精确</td>
+            <td>日期三级兜底：正文日期 → 来源 URI 日期目录 → 归集时间</td>
+          </tr>
+          <tr>
+            <td>客户 / 产品标签乱猜</td>
+            <td>标签<b>不交给模型</b>，用确定性关键词匹配（谁的名字出现了就是谁）</td>
+            <td>一条标题明写「星巴克」的记忆，模型只给 0.545（等于抛硬币）；关键词匹配 100%</td>
+          </tr>
+          <tr>
+            <td>改写 / 概括原文</td>
+            <td>正文原样搬运，不经过模型；<code>digest</code> 记录内容哈希</td>
+            <td>内容可校验，与原文一致</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="note"><b>为什么把「允许说不知道」当成机制：</b>幻觉很多时候不是模型想编，
+        而是被迫在两个都不像的选项里选一个。所以提示词里明确写了「确实不属于任何一项时判 none」
+        「材料不足就返回空数组」——宁可漏判进收件箱，也不要硬塞进某个项目。</div>
+
+      <div class="good"><b>可复核性：</b>每条落盘副本都能回答三个问题 ——
+        它来自哪条原始记忆（<code>source</code>）、内容有没有被动过（<code>digest</code>）、
+        是怎么被判成这个项目的（<code>matched_in</code> + 判定理由）。</div>
+    </section>
+
+    <section id="ui">
+      <h2><span class="num">06</span>界面</h2>
+
+      <h3>项目记忆：左侧项目列表 + 右侧卡片</h3>
+      <div class="mock">
+        <div class="mock-head"><span>项目记忆</span></div>
+        <div class="mock-body">
+          <div class="mock-side">
+            <div class="mlabel">项目 1</div>
+            <div class="mrow sel">星巴克课程数据修复<div style="font-size:10px;color:var(--text3);font-family:var(--mono)">sbux-course-fix</div></div>
+            <div style="margin-top:auto;border-top:1px solid var(--border);padding-top:6px;font-size:11px;color:var(--text2)">收件箱 0 ▾</div>
+          </div>
+          <div class="mock-main">
+            <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px">
+              <b style="font-size:13px">星巴克课程数据修复</b>
+              <span class="mchip">进行中</span>
+            </div>
+            <div class="mlabel">关键里程碑</div>
+            <div style="font-size:11.5px;color:var(--text2)">2026-09-18　ETL 中断故障修复交付<br>2026-11-25　空值字段全量修复完成</div>
+            <div class="mlabel">关联记忆</div>
+            <div class="mline w80"></div><div class="mline w60"></div><div class="mline w40"></div>
+          </div>
+        </div>
+      </div>
+
+      <h3>记忆详情：点行展开，按结构美化</h3>
+      <p>不是把 markdown 原样摊出来。中文标题、摘要块、<code>## 字段</code> 卡片、JSON 渲染成定义列表、长对话默认折叠。</p>
+      <div class="warn"><b>踩坑：</b>公司 145 条记忆里 <b>127 条（88%）没有 <code>##</code> 二级标题</b>——English trajectories 用 <code>- Domain: …</code> 列表式字段，events 用 <code># Summary</code> 当字段名。早期只认 <code>##</code>，这些记忆全显示「没有正文」。</div>
+
+      <h3>收件箱：左下角固定，能点开也能处理</h3>
+      <p>点数量展开客户列表 → 点客户在右栏看具体记忆 → 勾选后<b>归入项目 / 建新项目 / 丢弃</b>。</p>
+      <div class="note"><b>先写后删：</b>OV 没有 rename/move，只能 read → write（带 409 重试）→ delete。写失败就保留源文件，不会出现「源删了、目标没写成」的丢数据。</div>
+    </section>
+
+    <section id="status">
+      <h2><span class="num">07</span>交付现状</h2>
+      <div class="card">
+        <h3>已交付并验证</h3>
+        <ul>
+          <li><b>判定链路</b>：检索 → 过滤 → 大模型判定 → 落点 → 写盘 → 收敛到 pending = 0</li>
+          <li><b>候选池口径</b>：只收过程型记忆，附三种口径的对比实测</li>
+          <li><b>干系人</b>：模型给候选 + 正文证据校验，支持一条记忆多个干系人</li>
+          <li><b>落点与机制</b>：项目 / 收件箱 / 不归集三类去处；按来源 URI 去重，重复执行不重写</li>
+          <li><b>防幻觉</b>：输出白名单校验、干系人正文取证、里程碑编号回指、正文原样搬运、每条判定留痕（阶段 / 分数 / 理由）</li>
+          <li><b>增量执行</b>：只处理上次之后新增或变更的记忆（有新增约 76 秒、无新增约 20 秒）</li>
+          <li><b>里程碑提炼</b>：一键生成、整段覆盖幂等、每条都能指回原记忆</li>
+          <li><b>控制台</b>：项目工作台、记忆详情（按结构渲染）、收件箱分拣（归入 / 建项目 / 丢弃）</li>
+          <li><b>质量</b>：299 个后端测试、118 条前端冒烟；关键改动均做过真机验证</li>
+        </ul>
+      </div>
+      <div class="good"><b>一句话收口：</b>项目是主角，客户和产品只是标签；判定靠结构化项目卡片，每个结论都能指回原文；落盘可追溯，之后每次只处理新增的部分。</div>
+    </section>
+
+    <footer>ov-memory-console · 项目记忆 v2 方案说明 · 数据来自二〇二六年十一月的实测运行</footer>
+  </main>
+</div>
+
+<script>
+  // 目录高亮：滚动到哪一节就点亮哪一条
+  (function () {
+    var links = Array.prototype.slice.call(document.querySelectorAll('.toc a'));
+    var sections = links.map(function (a) {
+      return document.querySelector(a.getAttribute('href'));
+    }).filter(Boolean);
+    if (!sections.length || !('IntersectionObserver' in window)) return;
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (!entry.isIntersecting) return;
+        links.forEach(function (a) {
+          a.classList.toggle('active', a.getAttribute('href') === '#' + entry.target.id);
+        });
+      });
+    }, { rootMargin: '-15% 0px -70% 0px' });
+    sections.forEach(function (section) { observer.observe(section); });
+  })();
+</script>
+</body>
+</html>

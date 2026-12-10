@@ -1,0 +1,237 @@
+/* 案例分享页 = 暖色文献感：舒展卡片 + 琥珀徽章 + 纸张浮起动效。
+ * 与技能页（冷色工程感 + 涟漪）形成明确区分。 */
+
+/* 工具栏：与技能页的灰底工具条不同，用暖色淡底 + 更舒展的内边距 */
+.share-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    margin-bottom: 12px;                 /* 与下方提示/列表统一节奏 */
+    background: #fdfaf3;
+    border: 1px solid #f0e4cc;
+    border-radius: 12px;
+}
+.share-search {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 1 1 220px;
+    min-width: 0;
+}
+.share-search::before {
+    content: "⌕";                        /* 放大镜符号，CSP 下不用外部图标 */
+    position: absolute;
+    left: 11px;
+    font-size: 16px;
+    color: var(--text-3);
+    pointer-events: none;
+}
+.share-search input {
+    width: 100%;
+    font: inherit;
+    font-size: var(--fs-sm);
+    padding: 8px 12px 8px 32px;
+    border: 1px solid var(--border-1);
+    border-radius: 8px;
+    background: var(--bg-1);
+    color: var(--text-1);
+    outline: none;
+    transition: border-color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+.share-search input:focus {
+    border-color: #e0b45c;
+    box-shadow: 0 0 0 3px rgba(224, 180, 92, 0.12);
+}
+/* 来源筛选器：有团队才显示，chip 风格 */
+.share-filter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 12px;
+}
+.share-filter-label {
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    margin-right: 2px;
+}
+.share-filter-chip {
+    font: inherit;
+    font-size: var(--fs-xs);
+    padding: 4px 11px;
+    border: 1px solid #e8dcc2;
+    border-radius: 999px;
+    background: var(--bg-1);
+    color: var(--text-2);
+    cursor: pointer;
+    transition: background 0.16s var(--ease), border-color 0.16s var(--ease), color 0.16s var(--ease);
+}
+.share-filter-chip:hover { border-color: #d9bd85; color: var(--text-1); }
+.share-filter-chip.on {
+    background: #fdf3dc;
+    border-color: #e0b45c;
+    color: #9a6700;
+    font-weight: 600;
+}
+/* 提示：有内容时才显示，空提示 hidden 不占位；与列表间距统一 */
+.share-hint {
+    margin: 0 0 12px;
+    font-size: var(--fs-xs);
+    line-height: 1.5;
+}
+.share-hint[hidden] { display: none; }
+
+.share-list { display: flex; flex-direction: column; gap: 10px; }
+
+.share-row {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 16px;
+    border: 1px solid var(--border-1);
+    border-radius: 12px;
+    background: var(--bg-1);
+    /* 纸张浮起：上浮 + 暖色柔影 + 边框微变 */
+    transition: transform 0.22s var(--ease), box-shadow 0.22s var(--ease),
+                border-color 0.22s var(--ease);
+}
+.share-row::before {
+    content: "";
+    position: absolute;
+    left: 16px; right: 16px; top: 0;
+    height: 2px;
+    border-radius: 0 0 2px 2px;
+    background: linear-gradient(90deg, #f0b429, #e3a008);
+    opacity: 0;
+    transform: scaleX(0.4);
+    transition: opacity 0.22s var(--ease), transform 0.22s var(--ease);
+}
+.share-row:hover {
+    transform: translateY(-3px);
+    border-color: #e8d3a8;
+    box-shadow: 0 8px 22px rgba(154, 103, 0, 0.12);
+}
+.share-row:hover::before { opacity: 1; transform: scaleX(1); }
+
+.share-row-main { flex: 1; min-width: 0; }
+.share-row-name {
+    font-family: inherit;                 /* 案例用无衬线，区别于技能的等宽名 */
+    font-size: var(--fs-base, 14px);      /* 标题更大，文献感 */
+    font-weight: 650;
+    color: var(--text-1);
+    margin-bottom: 6px;
+    line-height: 1.4;
+}
+.share-row-meta {
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    line-height: 1.6;
+}
+.share-linked, .share-badge {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: var(--fs-xs);
+}
+.share-linked { background: var(--bg-2); color: var(--text-2); }
+/* 已分享徽章用琥珀色，呼应分享主题 */
+.share-badge {
+    background: #fdf3dc;
+    color: #9a6700;
+    border: 1px solid #f0dca8;
+    font-weight: 600;
+}
+.share-row-actions {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;       /* 按钮竖排，标题区更舒展 */
+    gap: 6px;
+    align-self: center;
+}
+.share-row-actions .btn { min-width: 96px; }
+.share-row-actions .btn:disabled { opacity: 0.6; }
+.share-pager {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 14px;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+}
+.share-pager .btn { margin-left: 4px; }
+.ok-text { color: var(--ok); }
+.err-text { color: var(--err); }
+
+/* ---------- 案例详情抽屉 ---------- */
+.case-drawer-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: rgba(20, 18, 14, 0.38);
+    backdrop-filter: blur(2px);
+    display: flex;
+    justify-content: flex-end;
+    animation: case-fade-in 0.18s var(--ease);
+}
+.case-drawer {
+    width: min(620px, 88vw);
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-1);
+    border-left: 1px solid #f0e4cc;
+    box-shadow: -8px 0 32px rgba(60, 40, 10, 0.16);
+    animation: case-slide-in 0.26s var(--ease);
+}
+.case-drawer-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 20px 14px;
+    border-bottom: 1px solid var(--border-1);
+}
+.case-drawer-title {
+    font-size: var(--fs-base);
+    font-weight: 650;
+    color: var(--text-1);
+    line-height: 1.4;
+}
+.case-drawer-meta {
+    margin-top: 4px;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+}
+.case-drawer-body {
+    flex: 1;
+    overflow: auto;
+    padding: 18px 22px 28px;
+    font-size: var(--fs-sm);
+    line-height: 1.75;
+    color: var(--text-2);
+}
+.case-drawer-body h1, .case-drawer-body h2, .case-drawer-body h3 { color: var(--text-1); }
+.case-linked {
+    margin-top: 20px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #fdfaf3;
+    border: 1px solid #f0e4cc;
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    line-height: 1.8;
+}
+.case-linked b { color: var(--text-1); }
+@keyframes case-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes case-slide-in { from { transform: translateX(24px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+.share-row-name[data-detail] { cursor: pointer; }
+.share-row-name[data-detail]:hover { color: #9a6700; text-decoration: underline; }
+
+@media (prefers-reduced-motion: reduce) {
+    .case-drawer-mask, .case-drawer { animation: none; }
+}

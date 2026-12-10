@@ -1,0 +1,622 @@
+/* 案例分享
+ * 全部使用 app.css 的设计令牌（Studio 中性色），不再散落硬编码 hex。
+ */
+
+/* ---------- 布局 ---------- */
+.compose-wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    gap: 18px;
+    align-items: start;
+}
+@media (max-width: 1100px) {
+    .compose-wrap { grid-template-columns: 1fr; }
+    .compose-side { position: static; }
+}
+
+/* ---------- 左侧：案例选择卡片 ---------- */
+.compose-pick {
+    min-width: 0;
+    padding: 14px 14px 10px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-sm);
+}
+
+.compose-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+.compose-bar .input {
+    flex: 1;
+    min-width: 0;
+    padding: 8px 12px;
+    font-size: var(--fs-sm);
+    border-radius: var(--r-md);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-page);
+    color: var(--text-1);
+    transition: border-color 0.12s, background 0.12s;
+}
+.compose-bar .input:focus {
+    outline: none;
+    border-color: var(--text-2);
+    background: var(--bg-panel);
+}
+.compose-count {
+    flex-shrink: 0;
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+}
+.compose-count b { color: var(--text-1); font-weight: 600; }
+
+.compose-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-bottom: 10px;
+    margin-bottom: 6px;
+    border-bottom: 1px solid var(--border);
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+}
+.compose-size { display: inline-flex; align-items: center; gap: 6px; }
+.compose-size select {
+    padding: 3px 6px;
+    font-size: var(--fs-xs);
+    border-radius: var(--r-sm);
+    border: 1px solid var(--border);
+    background: var(--bg-panel);
+    color: var(--text-1);
+}
+.compose-link {
+    margin-left: 8px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-2);
+    font-size: var(--fs-xs);
+    cursor: pointer;
+}
+.compose-link:hover { color: var(--text-1); text-decoration: underline; }
+
+/* ---------- 案例行 ---------- */
+.compose-list { display: flex; flex-direction: column; gap: 2px; }
+.compose-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: var(--r-md);
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: background 0.12s, border-color 0.12s;
+}
+.compose-item:hover { background: var(--bg-hover); }
+.compose-item.is-picked {
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
+    box-shadow: inset 2px 0 0 var(--text-1);
+}
+.compose-item input[type="checkbox"] {
+    margin-top: 2px;
+    flex-shrink: 0;
+    width: 15px;
+    height: 15px;
+    accent-color: var(--text-1);
+    cursor: pointer;
+}
+.compose-item-main {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+    flex: 1;
+}
+.compose-item-name {
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    color: var(--text-1);
+    line-height: var(--lh-sm);
+    word-break: break-all;
+}
+.compose-item-sig {
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    line-height: 1.55;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.compose-item-side {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+}
+.compose-item-date {
+    font-size: 11px;
+    color: var(--text-3);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.compose-linked {
+    flex-shrink: 0;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    line-height: 16px;
+    white-space: nowrap;
+    background: var(--info-light);
+    color: var(--info);
+}
+.compose-linked.is-none { background: var(--bg-subtle); color: var(--text-3); }
+
+/* ---------- 右侧栏 ---------- */
+.compose-side {
+    position: sticky;
+    top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+.compose-side-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 14px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-sm);
+}
+.compose-side-title {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--text-1);
+}
+.compose-side-title .hint { font-weight: 400; }
+.compose-label { font-size: var(--fs-xs); color: var(--text-2); }
+.compose-textarea {
+    width: 100%;
+    min-height: 72px;
+    resize: vertical;
+    font: inherit;
+    font-size: var(--fs-sm);
+    padding: 8px 10px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-page);
+    color: var(--text-1);
+}
+.compose-textarea:focus { outline: none; border-color: var(--text-2); background: var(--bg-panel); }
+.compose-go { width: 100%; height: 34px; }
+
+/* ---------- 生成任务 ---------- */
+.compose-task {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+    font-size: var(--fs-sm);
+}
+.compose-task.is-running { border-color: var(--border-strong); }
+.compose-task.is-done    { border-color: var(--success-border); background: var(--success-light); }
+.compose-task.is-failed  { border-color: var(--danger); background: var(--danger-light); }
+.compose-task.is-running {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+}
+.compose-task.is-running .compose-task-text { flex: 1 1 auto; min-width: 0; }
+.compose-task-text {
+    color: var(--text-1);
+    font-size: var(--fs-xs);
+    line-height: 1.55;
+    word-break: break-all;
+}
+.compose-task-time {
+    color: var(--text-2);
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+}
+.compose-task .hint { font-size: 11px; }
+.compose-task .btn { align-self: flex-start; }
+.compose-task-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--info);
+    animation: compose-pulse 1.1s ease-in-out infinite;
+}
+@keyframes compose-pulse {
+    0%, 100% { opacity: 0.35; transform: scale(0.85); }
+    50%      { opacity: 1;    transform: scale(1.15); }
+}
+
+/* ---------- 已发布案例包（右栏卡片） ---------- */
+.compose-bundle-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 320px;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+.compose-bundle {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    padding: 10px 12px;
+    text-align: left;
+    font-family: inherit;
+    cursor: pointer;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    transition: border-color 0.12s, background 0.12s, box-shadow 0.12s;
+}
+.compose-bundle:hover {
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow-sm);
+}
+.compose-bundle-top { display: flex; align-items: center; gap: 8px; }
+.compose-bundle-name {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--text-1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.compose-bundle-arrow {
+    flex-shrink: 0;
+    color: var(--text-3);
+    font-size: 16px;
+    line-height: 1;
+}
+.compose-bundle:hover .compose-bundle-arrow { color: var(--text-1); }
+.compose-bundle-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--text-3);
+}
+.compose-bundle-count { color: var(--text-2); }
+.compose-bundle-scopes { display: flex; flex-wrap: wrap; gap: 4px; }
+.compose-chip {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    color: var(--text-2);
+    font-size: 11px;
+    line-height: 18px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ---------- 预览 ---------- */
+.compose-preview {
+    margin-top: 18px;
+    padding: 16px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    box-shadow: var(--shadow-sm);
+}
+.compose-preview-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.compose-title {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--fs-md);
+    font-weight: 600;
+    padding: 7px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
+    background: var(--bg-page);
+    color: var(--text-1);
+}
+.compose-title:focus { outline: none; border-color: var(--text-2); background: var(--bg-panel); }
+.compose-preview-body {
+    max-height: 460px;
+    overflow: auto;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-page);
+}
+.compose-targets {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    margin: 14px 0 10px;
+    padding-top: 12px;
+    border-top: 1px dashed var(--border);
+}
+.compose-target-fixed {
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    font-size: var(--fs-sm);
+    color: var(--text-1);
+}
+.compose-preview-actions { display: flex; gap: 8px; }
+
+/* ---------- 抽屉：案例包详情 ---------- */
+.cmp-drawer { position: fixed; inset: 0; z-index: 330; }
+.cmp-drawer-mask {
+    position: absolute;
+    inset: 0;
+    background: rgba(20, 20, 22, 0.32);
+    backdrop-filter: blur(1px);
+}
+.cmp-drawer-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(640px, 94vw);
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-panel);
+    box-shadow: var(--shadow-lg);
+    animation: cmp-slide-in 0.18s ease-out;
+}
+@keyframes cmp-slide-in {
+    from { transform: translateX(24px); opacity: 0.6; }
+    to   { transform: translateX(0); opacity: 1; }
+}
+.cmp-drawer-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 16px 20px 14px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+}
+.cmp-drawer-heading { min-width: 0; }
+.cmp-drawer-kicker {
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    margin-bottom: 3px;
+}
+.cmp-drawer-title {
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--text-1);
+    word-break: break-word;
+}
+.cmp-drawer-sub {
+    margin-top: 4px;
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+}
+.cmp-drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px 24px; }
+.cmp-section { margin-bottom: 20px; }
+.cmp-section:last-child { margin-bottom: 0; }
+.cmp-section-title {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: var(--text-2);
+}
+.cmp-section-title .hint { font-weight: 400; }
+.cmp-targets {
+    list-style: none;
+    margin: 0 0 10px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.cmp-targets li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-page);
+    font-size: var(--fs-sm);
+}
+.cmp-state { margin-left: auto; font-size: 11px; }
+.cmp-state.is-on { color: var(--success); }
+.cmp-state.is-off { color: var(--text-3); }
+.cmp-content {
+    padding: 16px 18px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-page);
+    font-size: var(--fs-sm);
+    line-height: 1.75;
+    color: var(--text-1);
+}
+.cmp-content h1, .cmp-content h2, .cmp-content h3 { margin-top: 18px; }
+.cmp-content h1:first-child, .cmp-content h2:first-child { margin-top: 0; }
+.cmp-content pre { overflow-x: auto; }
+
+@media (max-width: 760px) {
+    .cmp-drawer-panel { width: 100%; }
+    .compose-pick { padding: 10px; }
+}
+
+/* ---------- 案例分享：预览抽屉 ---------- */
+.cmp-drawer-panel.is-preview { width: min(780px, 96vw); }
+.cmp-drawer .compose-preview {
+    margin-top: 0;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
+}
+.cmp-drawer .compose-preview-body { max-height: none; }
+
+/* ---------- 单选案例行 ---------- */
+.compose-item input[type="radio"] {
+    margin-top: 3px;
+    flex-shrink: 0;
+    width: 15px;
+    height: 15px;
+    accent-color: var(--text-1);
+    cursor: pointer;
+}
+.compose-item-arrow { font-size: 15px; line-height: 1; color: var(--text-3); }
+.compose-item:hover .compose-item-arrow { color: var(--text-1); }
+.compose-picked-case {
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    background: var(--bg-subtle);
+    font-size: var(--fs-sm);
+    color: var(--text-1);
+    line-height: 1.5;
+    word-break: break-word;
+}
+
+/* ---------- 抽屉底部按钮条 ---------- */
+.cmp-drawer-foot {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 20px;
+    border-top: 1px solid var(--border);
+    flex-shrink: 0;
+    background: var(--bg-panel);
+}
+.cmp-signature {
+    padding: 8px 10px;
+    border-radius: var(--r-sm);
+    background: var(--bg-page);
+    border: 1px solid var(--border);
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    line-height: 1.6;
+}
+.cmp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* ---------- 单选命中区：整行可点，圆点做大 ---------- */
+.compose-radio-hit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    margin: -6px -2px -6px -6px;
+    flex-shrink: 0;
+    cursor: pointer;
+    border-radius: 50%;
+}
+.compose-radio-hit:hover { background: var(--bg-active); }
+.compose-radio-hit input[type="radio"] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--text-1);
+    cursor: pointer;
+}
+
+.compose-item { user-select: none; }
+.compose-item-detail {
+    flex-shrink: 0;
+    align-self: center;
+    padding: 3px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--bg-panel);
+    color: var(--text-2);
+    font-size: 11px;
+    font-family: inherit;
+    cursor: pointer;
+    opacity: 0.75;
+    transition: opacity 0.12s, border-color 0.12s, color 0.12s;
+}
+.compose-item:hover .compose-item-detail { opacity: 1; }
+.compose-item-detail:hover { border-color: var(--text-2); color: var(--text-1); }
+
+/* ---------- 抽屉底部：额外要求 + 按钮 ---------- */
+.cmp-drawer-foot-col {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+}
+.cmp-foot-label { font-size: var(--fs-xs); color: var(--text-2); }
+.cmp-foot-textarea {
+    width: 100%;
+    min-height: 54px;
+    max-height: 120px;
+    resize: vertical;
+    padding: 8px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
+    background: var(--bg-page);
+    color: var(--text-1);
+    font: inherit;
+    font-size: var(--fs-sm);
+}
+.cmp-foot-textarea:focus { outline: none; border-color: var(--text-2); background: var(--bg-panel); }
+.cmp-foot-actions { display: flex; align-items: center; gap: 10px; }
+
+/* ---------- 分享按钮：同步加载动画 ---------- */
+.btn.is-loading {
+    position: relative;
+    padding-left: 30px;
+    pointer-events: none;
+    opacity: 0.9;
+}
+.btn.is-loading::before {
+    content: "";
+    position: absolute;
+    left: 11px;
+    top: 50%;
+    width: 12px;
+    height: 12px;
+    margin-top: -7px;
+    border-radius: 50%;
+    border: 2px solid currentColor;
+    border-top-color: transparent;
+    animation: compose-spin 0.7s linear infinite;
+}
+@keyframes compose-spin {
+    to { transform: rotate(360deg); }
+}
+
+/* ---------- 案例行：已分享徽章 ---------- */
+.compose-shared {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    line-height: 16px;
+    white-space: nowrap;
+    background: var(--success-light);
+    color: var(--success);
+    border: 1px solid var(--success-border);
+}

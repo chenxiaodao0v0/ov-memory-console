@@ -1,0 +1,69 @@
+# 打包配置：给同事发的 Windows 安装包 / 免安装版
+#
+# 用法（在 app/ 目录）：
+#   npm install          # 首次
+#   npm run build:win    # 产出 dist/ 下的安装包与免安装 exe
+#
+# 内网拉不到 GitHub 时，先设镜像再跑（脚本里已默认带上）：
+#   ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/
+#   ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/
+
+appId: com.exexm.ov-memory-agent
+productName: OpenViking记忆代理
+copyright: Copyright © 2026 职行力
+
+directories:
+  output: dist
+  buildResources: assets
+
+# 只打进运行必需的东西，node_modules 里只有 electron 本身（devDependency 不打包）
+files:
+  - src/**/*
+  - assets/**/*
+  - package.json
+
+asar: true
+
+# 自动更新通道：内网静态目录（generic provider）。
+#
+# ⚠️ 当前**未启用**：公司内网还没有确定的静态目录，先按手动分发（发 exe 覆盖安装）。
+# 拿到地址后，取消下面三行的注释、把 url 换成实际地址，然后 `npm run build:win` 重新构建。
+# App 启动后会拉 <url>/latest.yml 比对版本号。
+#
+# publish:
+#   provider: generic
+#   url: https://<你们的内网静态目录>/ov-agent
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  icon: assets/icon-512.png
+  artifactName: ov-memory-agent-${version}-${arch}.${ext}
+
+# macOS：Intel(x64) 与 Apple Silicon(arm64) 双架构。
+# 只能在 macOS 上构建（dmg/签名依赖系统工具链），见 docs/APP-MAC-SUPPORT.md。
+# icon.icns 需在 Mac 上从 icon-512.png 转换生成（工具见该文档）。
+mac:
+  target:
+    - target: dmg
+      arch: [x64, arm64]
+  icon: assets/icon.icns
+  artifactName: ov-memory-agent-${version}-${arch}.${ext}
+  # 内网分发先不签名：同事需右键 → 打开（Gatekeeper）。后续补签名/公证后可去掉。
+  identity: null
+
+nsis:
+  oneClick: false                 # 给个安装向导，同事能选盘符
+  perMachine: false               # 装到当前用户，不需要管理员权限
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: OpenViking记忆代理
+  deleteAppDataOnUninstall: false # 卸载不删配置：重装后不用重新绑身份
+
+portable:
+  artifactName: ov-memory-agent-${version}-portable.exe

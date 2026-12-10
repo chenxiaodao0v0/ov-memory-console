@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;">
+    <title>记忆代理</title>
+    <link rel="stylesheet" href="shell.css">
+    <link rel="stylesheet" href="shell-layout.css">
+    <link rel="stylesheet" href="detail.css">
+    <link rel="stylesheet" href="skills.css">
+    <link rel="stylesheet" href="guide.css">
+    <link rel="stylesheet" href="share.css">
+    <link rel="stylesheet" href="loader.css">
+    <link rel="stylesheet" href="page-head.css">
+</head>
+<body>
+    <div class="shell" id="shell" data-layout="topbar" data-view="providers">
+        <!-- 侧边栏（仅侧边栏布局时显示） -->
+        <aside class="sidebar" id="sidebar">
+            <div class="brand">
+                <img src="assets/app.png" alt="">
+                <span>记忆代理</span>
+            </div>
+            <nav class="nav" id="navSide"></nav>
+            <div class="sidebar-foot">
+                <button class="icon-btn" id="toggleLayoutSide" title="切换到顶栏布局">⇥</button>
+            </div>
+        </aside>
+
+        <div class="main-col">
+            <!-- 顶栏：状态 + 导航（顶栏布局时） + 版本 -->
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button class="icon-btn only-sidebar" id="toggleLayoutTop" title="切换到侧边栏布局">☰</button>
+                    <span class="dot" id="dot"></span>
+                    <span class="conn" id="connText">未绑定</span>
+                </div>
+                <nav class="nav nav-inline" id="navTop"></nav>
+                <div class="topbar-right">
+                    <span class="ver" id="appVersion"></span>
+                    <button class="icon-btn only-topbar" id="toggleLayout" title="切换布局">▤</button>
+                </div>
+            </header>
+
+            <main id="content">
+                <!-- 视图一：供应商 -->
+                <section class="view" id="viewProviders">
+                    <section class="hero" id="identityCard">
+                        <div class="identity">
+                            <div class="identity-avatar" id="identityAvatar">·</div>
+                            <div class="identity-text">
+                                <div class="identity-name" id="identityName">—</div>
+                                <div class="identity-sub" id="identitySub">—</div>
+                            </div>
+                            <button class="btn btn-sm" id="viewIdentityBtn">我的身份</button>
+                        </div>
+                        <div class="identity-meta" id="identityMeta"></div>
+                    </section>
+
+                    <section class="block" id="providerCard">
+                        <div class="block-head">
+                            <h2 class="block-title">供应商</h2>
+                            <button class="btn btn-sm" id="probeBtn">刷新模型目录</button>
+                        </div>
+                        <div class="list" id="providerBody"></div>
+                    </section>
+
+                    <section class="card" id="detailCard" hidden>
+                        <div class="card-head">
+                            <button class="btn btn-sm" id="backBtn">← 返回</button>
+                            <span class="card-title" id="detailTitle">供应商详情</span>
+                        </div>
+                        <div class="card-body" id="detailBody"></div>
+                    </section>
+                </section>
+
+                <!-- 视图二：我的身份 -->
+                <section class="view" id="viewSkills" hidden>
+            <section class="block">
+                <div class="page-head" data-tone="cool">
+                    <span class="page-eyebrow">SKILL REGISTRY</span>
+                    <h2 class="page-title">技能库</h2>
+                    <p class="page-desc">团队分发的技能，一处开关，即时生效于各 AI 客户端。</p>
+                    <span class="page-rule" aria-hidden="true"></span>
+                </div>
+                <div class="skill-toolbar">
+                    <label class="skill-search">
+                        <input type="search" id="skillSearch" placeholder="搜索技能名或描述" spellcheck="false">
+                    </label>
+                    <button class="btn btn-sm" id="skillReloadBtn">刷新</button>
+                    <button class="btn btn-sm" id="skillApplyBtn">完整同步</button>
+                </div>
+                <div class="skill-summary" id="skillSummary"></div>
+                <p class="skill-hint" id="skillHint"></p>
+                <div class="skill-list" id="skillList"><div class="empty">加载中…</div></div>
+            </section>
+        </section>
+
+        <section class="view" id="viewIdentity" hidden>
+                    <article class="profile">
+                        <div class="profile-head">
+                            <div class="profile-avatar" id="profileAvatar">·</div>
+                            <div>
+                                <h2 class="profile-name" id="profileName">—</h2>
+                                <p class="profile-sub" id="profileSub">—</p>
+                            </div>
+                        </div>
+                        <div class="profile-body" id="profileBody"></div>
+                        <div class="profile-actions">
+                            <button class="btn" id="unbindBtn">换绑身份</button>
+                        </div>
+                    </article>
+
+                    <section class="block">
+                        <div class="block-head">
+                            <h2 class="block-title">记忆归属</h2>
+                            
+                        </div>
+                        <div class="list" id="identityOptions"></div>
+                        <div class="block-head" style="margin-top:10px">
+                            <h2 class="block-title">客户端配置</h2>
+                            <button class="btn btn-sm" id="reapplyClientsBtn">重新应用</button>
+                        </div>
+                        <p class="note" id="reapplyHint">App 更新后，用它把已开启的客户端按当前期望态重写一遍。</p>
+                        <p class="note" id="identityHint">切换后，已开启的客户端会被改写成对应身份的钥匙。</p>
+                    </section>
+                </section>
+
+                <!-- 视图三：设置 -->
+                <section class="view" id="viewSettings" hidden>
+                    <section class="block">
+                        <div class="block-head"><h2 class="block-title">界面布局</h2></div>
+                        <div class="list">
+                            <div class="setting-row">
+                                <div>
+                                    <div class="setting-name">导航方式</div>
+                                    <div class="setting-desc">侧边栏适合宽屏，顶栏适合窄屏</div>
+                                </div>
+                                <div class="segmented" id="layoutSwitch">
+                                    <button data-layout="sidebar">侧边栏</button>
+                                    <button data-layout="topbar">顶栏</button>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="block">
+                        <div class="block-head"><h2 class="block-title">连接</h2></div>
+                        <div class="list">
+                            <div class="setting-row">
+                                <div>
+                                    <div class="setting-name">桌面悬浮球</div>
+                                    <div class="setting-desc">桌面上放一个小球，随时切换记忆归属</div>
+                                </div>
+                                <div class="segmented" id="floatSwitch">
+                                    <button data-float="on">显示</button>
+                                    <button data-float="off">隐藏</button>
+                                </div>
+                            </div>
+                            <div class="setting-row">
+                                <div>
+                                    <div class="setting-name">控制台地址</div>
+                                    <div class="setting-desc">随安装包内置，不需要手动填</div>
+                                </div>
+                                <span class="mono setting-value" id="settingConsole">—</span>
+                            </div>
+                            <div class="setting-row">
+                                <div>
+                                    <div class="setting-name">本机存储</div>
+                                    <div class="setting-desc">令牌与两把钥匙只存在这台电脑</div>
+                                </div>
+                                <span class="mono setting-value" id="settingPath">—</span>
+                            </div>
+                        </div>
+                    </section>
+                </section>
+            <!-- 视图五：使用说明 -->
+    <section class="view" id="viewGuide" hidden>
+        <div class="block">
+            <div class="block-head">
+                <h2>使用说明</h2>
+                <p>按下面 7 步操作，即可把 AI 客户端接入 OpenViking 记忆。</p>
+            </div>
+            <div id="guideSteps"></div>
+        </div>
+    </section>
+    <!-- 视图六：案例分享 -->
+    <section class="view" id="viewShare" hidden>
+        <div class="block">
+            <div class="page-head" data-tone="warm">
+                <span class="page-eyebrow">CASE LIBRARY</span>
+                <h2 class="page-title">案例分享</h2>
+                <p class="page-desc">从个人记忆中取案例，分享原件，或交由模型提炼成文。</p>
+                <span class="page-rule" aria-hidden="true"></span>
+            </div>
+            <div class="share-toolbar">
+                <label class="share-search">
+                    <input type="search" id="shareSearch" placeholder="搜索案例名" spellcheck="false">
+                </label>
+                <button class="btn btn-sm" id="shareRefresh">刷新</button>
+            </div>
+            <div class="share-filter" id="shareFilter" hidden>
+                <span class="share-filter-label">来源</span>
+                <button class="share-filter-chip on" data-team="">全部</button>
+                <button class="share-filter-chip" data-team="__personal__">个人</button>
+                <span id="shareTeamChips"></span>
+            </div>            <p class="share-hint" id="shareHint" hidden></p>
+            <div class="share-list" id="shareList"></div>
+            <div class="share-pager" id="sharePager"></div>
+        </div>
+    </section>
+    </main>
+        </div>
+    </div>
+
+    <!-- 登录 / 绑定身份（首次使用，或点了换绑之后）
+         这是一个整屏页面：把主界面整个盖住，而不是在下面露出来 -->
+    <section class="login" id="bindView" hidden>
+        <div class="login-panel">
+            <div class="login-brand">
+                <img class="login-logo" src="assets/app.png" alt="">
+                <div>
+                    <div class="login-title">记忆代理</div>
+                    <div class="login-caption">绑定你的身份</div>
+                </div>
+            </div>
+
+            <div class="login-clients">
+                <img src="assets/claude.svg" alt="Claude Code" title="Claude Code">
+                <img src="assets/codex.svg" alt="Codex" title="Codex">
+                <img src="assets/dsh.svg" alt="DSH" title="DSH">
+                <img src="assets/workbuddy.png" alt="WorkBuddy" title="WorkBuddy">
+            </div>
+
+            <p class="login-hint" id="loginReason">用网关钥匙认一下人，控制台会告诉你属于谁、在哪个团队。</p>
+
+            <label class="field">
+                <span>网关钥匙 <code>ovgw_</code></span>
+                <input id="bindGatewayKey" type="password" placeholder="ovgw_..." spellcheck="false" autocomplete="off">
+            </label>
+            <label class="field">
+                <span>厂商钥匙 <code>sk-</code></span>
+                <input id="bindVendorKey" type="password" placeholder="sk-..." spellcheck="false" autocomplete="off">
+            </label>
+            <p class="note">两把钥匙都只存在这台电脑上，不会上传控制台。</p>
+
+            <button class="btn btn-primary btn-block" id="bindBtn">绑定身份</button>
+            <p class="login-error" id="bindHint"></p>
+            <p class="login-endpoint">控制台：<span id="bindEndpoint">—</span></p>
+        </div>
+    </section>
+
+
+    <!-- 通用确认弹窗（换绑等破坏性操作前用） -->
+    <div class="modal-mask" id="confirmModal" hidden>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+            <div class="modal-title" id="confirmTitle">确认</div>
+            <div class="modal-body" id="confirmBody"></div>
+            <div class="modal-actions">
+                <button class="btn" id="confirmCancel">取消</button>
+                <button class="btn btn-danger" id="confirmOk">确认</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 技能详情弹窗（技能页点「详情」时弹出，冷色工程感） -->
+    <div class="skill-modal-mask" id="skillModal" hidden>
+        <div class="skill-modal" role="dialog" aria-modal="true" aria-labelledby="skillModalTitle">
+            <div class="skill-modal-head">
+                <div>
+                    <div class="skill-modal-title" id="skillModalTitle">技能详情</div>
+                    <div class="skill-modal-sub" id="skillModalSub"></div>
+                </div>
+                <button class="icon-btn" id="skillModalClose" title="关闭">✕</button>
+            </div>
+            <div class="skill-modal-body" id="skillModalBody"></div>
+        </div>
+    </div>
+    <!-- 案例详情抽屉（案例分享页点条目时展开） -->
+    <div class="case-drawer-mask" id="caseDrawerMask" hidden>
+        <aside class="case-drawer" role="dialog" aria-modal="true" aria-labelledby="caseDrawerTitle">
+            <div class="case-drawer-head">
+                <div>
+                    <div class="case-drawer-title" id="caseDrawerTitle">案例详情</div>
+                    <div class="case-drawer-meta" id="caseDrawerMeta"></div>
+                </div>
+                <button class="icon-btn" id="caseDrawerClose" title="关闭">✕</button>
+            </div>
+            <div class="case-drawer-body" id="caseDrawerBody"></div>
+        </aside>
+    </div>
+    <script src="loader.js"></script>
+    <script src="settings.js"></script>
+    <script src="markdown.js"></script>
+    <script src="skills.js"></script>
+    <script src="detail.js"></script>
+    <script src="identity.js"></script>
+    <script src="guide.js"></script>
+    <script src="share.js"></script>
+    <script src="shell.js"></script>
+</body>
+</html>

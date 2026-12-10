@@ -1,0 +1,47 @@
+name: Generate macOS Installer ISO
+on:
+  workflow_dispatch:
+    inputs:
+      macos_version:
+        type: choice
+        description: "macOS 版本"
+        required: true
+        default: "14.8.9"
+        options:
+          - "14.8.9"
+          - "15.8.3"
+jobs:
+  generate:
+    runs-on: macos-latest
+    steps:
+      - name: Extract version
+        run: |
+          echo "VERSION=${{ github.event.inputs.macos_version }}" >> $GITHUB_ENV
+          echo "NAME=macOS-${{ github.event.inputs.macos_version }}" >> $GITHUB_ENV
+      - name: Download macOS installer from Apple
+        run: softwareupdate --fetch-full-installer --full-installer-version ${VERSION}
+      - name: Create ISO
+        run: |
+          set -e
+          hdiutil create -o /tmp/${NAME} -size 16384m -volname ${NAME} -layout SPUD -fs HFS+J
+          hdiutil attach /tmp/${NAME}.dmg -noverify -mountpoint /Volumes/${NAME}
+          sudo /Applications/Install\ macOS\ *.app/Contents/Resources/createinstallmedia --volume /Volumes/${NAME} --nointeraction
+          sleep 60
+          hdiutil eject -force /Volumes/Install\ macOS\ * || true
+          hdiutil convert /tmp/${NAME}.dmg -format UDTO -o /tmp/${NAME}
+          mv /tmp/${NAME}.cdr /tmp/${NAME}.iso
+          ls -lh /tmp/${NAME}.iso
+      # GitHub artifact 单文件上限 8GB，ISO 16GB 必须分卷
+      - name: Split ISO into 2GB parts
+        run: |
+          cd /tmp
+          split -b 2000m -d -a 2 ${NAME}.iso ${NAME}-part-
+          ls -lh ${NAME}-part-* | head -20
+          echo "PARTS=$(ls ${NAME}-part-* | wc -l)" >> $GITHUB_ENV
+
+      - name: Upload ISO parts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-installer-${{ github.event.inputs.macos_version }}
+          path: /tmp/${{ env.NAME }}-part-*
+          retention-days: 30

@@ -1,0 +1,271 @@
+/* 悬浮球与面板
+ *
+ * 窗口是透明无边框的，尺寸在 floatball.js 里定：
+ *   ball 窗口 124×104（球 56 + 标签一行）
+ *   panel 窗口 258×340
+ * 这里只负责画，不含任何业务判断。
+ */
+
+:root {
+    --brand: #2b6cf6;
+    --brand-2: #6aa0ff;
+    --violet: #7c5cff;
+    --violet-2: #a98bff;
+    --text-1: #1f2328;
+    --text-2: #57606a;
+    --text-3: #8b949e;
+    --bg-1: #ffffff;
+    --bg-2: #f4f6f9;
+    --border-1: #e5e7eb;
+    --ok: #1a9c4a;
+    --err: #cf222e;
+    --ease: cubic-bezier(0.22, 0.9, 0.3, 1);
+}
+
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    background: transparent;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    user-select: none;
+    overflow: hidden;
+}
+
+/* ================= 桌宠（TraeBao 风格） ================= */
+
+.pet-wrap {
+    position: absolute;
+    left: 50%;
+    top: 18px;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    cursor: grab;
+    -webkit-app-region: no-drag;
+}
+.pet-wrap:active { cursor: grabbing; }
+/* 3D 就绪后关掉 CSS 呼吸，交给模型自带动画（避免两套动画打架） */
+.pet-wrap[data-pet3d="on"] .pet { animation: none; }
+
+/* 宠物容器：待机呼吸（Trae 3D 的 idle 动画由 setHover(false) 触发） */
+.pet {
+    position: relative;
+    width: 105px;
+    height: 105px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation: petBreathe 3.2s ease-in-out infinite;
+    will-change: transform;
+}
+@keyframes petBreathe {
+    0%, 100% { transform: translateY(0) scaleY(1); }
+    50% { transform: translateY(-2px) scaleY(0.985); }
+}
+
+/* 多层状态图：idle 是眼神层，其余是 webp 序列帧动画层 */
+.pet-layer {
+    position: absolute;
+    inset: 0;
+    width: 88px;
+    height: 88px;
+    object-fit: contain;
+    pointer-events: none;
+    filter: drop-shadow(0 3px 5px rgba(31, 35, 40, 0.18));
+}
+.pet-layer[hidden] { display: none !important; }
+/* 3D canvas：照抄 Trae 原版定位（renderer 自带 traebao3d class 控制内部动画） */
+canvas.traebao3d {
+    position: absolute;
+    left: 1.5px;
+    top: 1.5px;
+    width: 102px !important;
+    height: 102px !important;
+    transform: scale(.85);
+    pointer-events: none;
+}
+
+/* hover / drag：整体抬升 + 微倾，模拟 Trae 3D 的 body lift */
+.pet-wrap[data-state="hover"] .pet { animation: none; transform: translateY(-3px); }
+.pet-wrap[data-state="drag"] .pet {
+    animation: none;
+    transform: translateY(-6px) scale(1.03) rotate(-4deg);
+}
+
+/* 落地阴影：hover/drag 时淡出收缩（Trae 3D landing shadow） */
+.pet-shadow {
+    position: absolute;
+    left: 50%;
+    bottom: -2px;
+    transform: translateX(-50%);
+    width: 46px;
+    height: 6px;
+    border-radius: 50%;
+    background: rgba(31, 35, 40, 0.16);
+    filter: blur(2px);
+    transition: width 0.2s var(--ease), opacity 0.2s var(--ease);
+    pointer-events: none;
+}
+.pet-shadow.lift { width: 30px; opacity: 0.35; }
+
+/* 团队归属：琥珀色光晕 */
+.pet-wrap.team .pet-layer { filter: drop-shadow(0 0 7px rgba(230, 162, 44, 0.5)); }
+
+/* 当前归属标签 */
+.pet-label {
+    margin-top: 0;
+    max-width: 110px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--border-1);
+    box-shadow: 0 2px 6px rgba(31, 35, 40, 0.14);
+    font-size: 10.5px;
+    line-height: 14px;
+    color: var(--text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    /* 呼吸光效：个人=蓝色，团队=琥珀（下面按 data-identity 覆盖） */
+    animation: labelBreathe 3s ease-in-out infinite;
+}
+@keyframes labelBreathe {
+    0%, 100% { box-shadow: 0 2px 6px rgba(31,35,40,.14), 0 0 3px 1px rgba(43,108,246,.32), 0 0 0 0 rgba(43,108,246,.28); border-color: #a8c1ff; }
+    50%      { box-shadow: 0 2px 6px rgba(31,35,40,.14), 0 0 11px 3px rgba(43,108,246,.48), 0 0 20px 6px rgba(43,108,246,.16); border-color: #4b80f8; }
+}
+/* 团队归属：琥珀色呼吸 */
+.pet-wrap[data-identity^="team:"] .pet-label {
+    color: #9a6700;
+    border-color: #efd9a8;
+    animation-name: labelBreatheTeam;
+}
+@keyframes labelBreatheTeam {
+    0%, 100% { box-shadow: 0 2px 6px rgba(31,35,40,.14), 0 0 3px 1px rgba(230,162,44,.38), 0 0 0 0 rgba(230,162,44,.3); border-color: #f3dfb0; }
+    50%      { box-shadow: 0 2px 6px rgba(31,35,40,.14), 0 0 13px 4px rgba(230,162,44,.55), 0 0 22px 7px rgba(230,162,44,.2); border-color: #e6b45c; }
+}
+/* 归属切换瞬间：标签一次性的弹跳 + 光晕扩散 */
+.pet-label.switching { animation: labelSwitch .9s var(--ease) both; }
+@keyframes labelSwitch {
+    0%   { transform: scale(.7); opacity: .3; filter: brightness(1.4); }
+    30%  { transform: scale(1.14); opacity: 1; filter: brightness(1.15); }
+    55%  { transform: scale(.96); }
+    75%  { transform: scale(1.04); }
+    100% { transform: scale(1); filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .pet-label, .pet-wrap[data-identity^="team:"] .pet-label { animation: none; }
+}
+.pet-wrap.team .pet-label { color: #9a6700; }
+/* ================= 面板 ================= */
+
+.panel {
+    position: absolute;
+    inset: 6px;
+    background: rgba(255, 255, 255, 0.98);
+    backdrop-filter: blur(22px);
+    border: 1px solid var(--border-1);
+    border-radius: 15px;
+    box-shadow: 0 16px 40px rgba(31, 35, 40, 0.2), 0 2px 6px rgba(31, 35, 40, 0.08);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: panelIn 0.15s var(--ease) both;
+}
+@keyframes panelIn {
+    from { opacity: 0; transform: scale(0.97) translateY(-2px); }
+    to { opacity: 1; transform: none; }
+}
+
+.panel-head {
+    padding: 13px 14px 11px;
+    border-bottom: 1px solid var(--border-1);
+}
+.panel-title { font-size: 13px; font-weight: 600; color: var(--text-1); }
+.panel-sub { margin-top: 3px; font-size: 11px; color: var(--text-3); }
+
+.panel-list { flex: 1; overflow-y: auto; padding: 5px 6px; }
+
+.item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 9px 9px;
+    margin-bottom: 1px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    font: inherit;
+    text-align: left;
+    color: var(--text-1);
+    cursor: pointer;
+    transition: background 0.12s var(--ease);
+}
+.item:hover:not(:disabled) { background: var(--bg-2); }
+.item:disabled { cursor: not-allowed; opacity: 0.45; }
+.item.on { background: rgba(43, 108, 246, 0.09); }
+
+.item-radio {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 1.5px solid #cfd6de;
+    background: #fff;
+    position: relative;
+    transition: border-color 0.15s var(--ease);
+}
+.item.on .item-radio { border-color: var(--brand); }
+.item.on .item-radio::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    border-radius: 50%;
+    background: var(--brand);
+    animation: dotIn 0.16s var(--ease) both;
+}
+@keyframes dotIn {
+    from { transform: scale(0.3); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+}
+
+.item-main { flex: 1; min-width: 0; }
+.item-name {
+    display: block;
+    font-size: 12.5px;
+    line-height: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.item-note { display: block; font-size: 10.5px; color: var(--text-3); line-height: 14px; }
+.item-now {
+    flex: 0 0 auto;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    color: var(--brand);
+    background: rgba(43, 108, 246, 0.12);
+}
+
+.panel-foot {
+    padding: 10px 14px 12px;
+    border-top: 1px solid var(--border-1);
+    font-size: 10.5px;
+    line-height: 15px;
+    color: var(--text-3);
+    background: #fafbfc;
+}
+.panel-foot.busy { color: var(--brand); }
+.panel-foot.err { color: var(--err); }
+.panel-foot.ok { color: var(--ok); }
+
+
+/* hidden 必须真的隐藏：上面用类选择器给了 display:flex，
+   会压过 UA 的 [hidden]{display:none}，导致球窗口里同时显示面板。 */
+[hidden] { display: none !important; }

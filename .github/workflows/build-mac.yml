@@ -1,0 +1,78 @@
+name: Build macOS Installer
+# re-scan 2026-12-02
+
+# 在 macOS runner 上打 Mac 安装包（.dmg / .zip，x64 + arm64）。
+# electron-builder 的 mac 目标只能在 macOS 上构建，这是 GitHub Actions 的价值所在。
+#
+# 触发方式：
+#   - 手动：Actions 页 → Build macOS Installer → Run workflow
+#   - 打 tag：git tag v0.2.8 && git push origin v0.2.8
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-mac:
+    runs-on: macos-latest        # Apple Silicon runner；x64 通过 Rosetta/交叉编译产出
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Generate .icns icon from PNG
+        run: |
+          set -e
+          mkdir -p app/assets/icon.iconset
+          SRC=app/assets/icon-512.png
+          # iconutil 要求成对的 1x/2x 尺寸
+          sips -z 16 16     "$SRC" --out app/assets/icon.iconset/icon_16x16.png
+          sips -z 32 32     "$SRC" --out app/assets/icon.iconset/icon_16x16@2x.png
+          sips -z 32 32     "$SRC" --out app/assets/icon.iconset/icon_32x32.png
+          sips -z 64 64     "$SRC" --out app/assets/icon.iconset/icon_32x32@2x.png
+          sips -z 128 128   "$SRC" --out app/assets/icon.iconset/icon_128x128.png
+          sips -z 256 256   "$SRC" --out app/assets/icon.iconset/icon_128x128@2x.png
+          sips -z 256 256   "$SRC" --out app/assets/icon.iconset/icon_256x256.png
+          sips -z 512 512   "$SRC" --out app/assets/icon.iconset/icon_256x256@2x.png
+          sips -z 512 512   "$SRC" --out app/assets/icon.iconset/icon_512x512.png
+          sips -z 1024 1024 "$SRC" --out app/assets/icon.iconset/icon_512x512@2x.png
+          iconutil -c icns app/assets/icon.iconset -o app/assets/icon.icns
+          ls -lh app/assets/icon.icns
+
+      - name: Install dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Build macOS app (x64 + arm64)
+        working-directory: app
+        run: npm run build:mac
+
+      - name: List artifacts
+        run: ls -lh app/dist/*.dmg 2>/dev/null || true
+
+      # 拆成独立 artifact：504MB 的大包下载极慢，同事只需要自己架构的那个 dmg（约 120MB）。
+      - name: Upload Apple Silicon (arm64) DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: ov-memory-agent-macos-arm64
+          path: app/dist/*arm64.dmg
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Intel (x64) DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: ov-memory-agent-macos-x64
+          path: app/dist/*x64.dmg
+          if-no-files-found: error
+          retention-days: 30
+
+

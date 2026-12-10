@@ -1,0 +1,46 @@
+{
+  "server_url": "https://intra-dev-openviking-memory.exexm.com",
+  "root_key": "",
+  "account_id": "default",
+  "admin_user": "",
+  "publish_root": "viking://resources/team-memory",
+  "share_root": "viking://resources/share",
+  "categories": [
+    "experiences",
+    "cases",
+    "events",
+    "entities",
+    "preferences"
+  ],
+  "http_host": "0.0.0.0",
+  "http_port": 8766,
+  "request_timeout_seconds": 90,
+  "retry_attempts": 6,
+  "retry_delay_seconds": 0.5,
+  "tls_verify": true,
+  "share_readonly": false,
+  "audit_log": "data/audit.company.log",
+  "db_url": "",
+  "console_token": "",
+  "team_sync_interval_seconds": 1800,
+  "team_sync_concurrency": 12,
+  "team_sync_member_concurrency": 2,
+  "team_sync_min_idle_seconds": 1800,
+  "team_sync_max_sessions": 30,
+  "team_sync_max_messages": 400,
+  "team_sync_lease_seconds": 600,
+  "team_key_policy": "memory-on",
+  "team_key_upstreams": [
+    "company-gateway"
+  ],
+  "team_backflow_mode": "products",
+  "team_memcopy_types": [
+    "cases",
+    "experiences",
+    "entities"
+  ],
+  "team_memcopy_parallel": 4,
+  "team_memcopy_per_member_limit": 0,
+  "team_memcopy_prune_batch": 50,
+  "team_memcopy_retention_days": 0
+}

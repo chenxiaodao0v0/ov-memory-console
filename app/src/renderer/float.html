@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy"
+          content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src blob:; worker-src blob:;">
+    <title>记忆桌宠</title>
+    <link rel="stylesheet" href="float.css">
+</head>
+<body>
+    <!-- 桌宠窗口：3D canvas（TraeBao 同款程序化模型）+ 2D 状态图 fallback -->
+    <div id="ball" class="pet-wrap" hidden>
+        <div class="pet" id="petBody">
+            <!-- 3D 渲染 canvas：renderer.js 画出程序化模型后显示 -->
+            <canvas class="pet-layer pet-3d" id="pet3d" hidden></canvas>
+            <!-- 待机：默认脸 + 8 向眼神（3D 失败时 fallback，与 TraeBao 一致） -->
+            <img class="pet-layer pet-idle" id="petFace" src="assets/pet/default.png" alt="记忆桌宠">
+            <!-- 动画层（3D 失败时 fallback） -->
+            <img class="pet-layer pet-anim" id="petHover" src="assets/pet/hover-drag.webp" alt="">
+            <img class="pet-layer pet-anim" id="petBusy" src="assets/pet/busy.webp" alt="">
+            <img class="pet-layer pet-anim" id="petSuperBusy" src="assets/pet/super-busy.webp" alt="">
+            <img class="pet-layer pet-anim" id="petVoice" src="assets/pet/voice.webp" alt="">
+            <!-- 落地阴影（3D 模式下隐藏，由模型自带阴影） -->
+            <div class="pet-shadow" id="petShadow"></div>
+        </div>
+        <div class="pet-label" id="petLabel">未绑定</div>
+    </div>
+
+    <!-- 弹出面板（保留原功能） -->
+    <div id="panel" class="panel" hidden>
+        <div class="panel-head">
+            <div class="panel-title">一键切换记忆归属</div>
+            <div class="panel-sub" id="panelSub">—</div>
+        </div>
+        <div class="panel-list" id="panelList"></div>
+        <div class="panel-foot" id="panelFoot"></div>
+    </div>
+
+    <!-- 3D 桌宠渲染器（TraeBao 同款 Three.js 程序化模型，自包含无外部依赖） -->
+    <script src="assets/pet/renderer.js"></script>
+    <script src="float.js"></script>
+</body>
+</html>

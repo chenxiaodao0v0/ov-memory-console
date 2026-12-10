@@ -1,0 +1,575 @@
+/* 技能页样式
+ *
+ * 结构：工具栏 / 统计 / 列表（每条 = 折叠行 + 就地展开区）
+ * 展开区里的正文由 markdown.js 渲染，这里只负责排版（.md-body）。
+ */
+
+/* ---------- 工具栏 ---------- */
+
+.skill-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 10px;
+    padding: 10px 12px;
+    margin-bottom: 12px;                 /* 与下方 summary/hint/list 统一节奏 */
+    background: var(--bg-2);
+    border: 1px solid var(--border-1);
+    border-radius: 10px;
+}
+
+.skill-search {
+    position: relative;
+    flex: 1 1 240px;
+    min-width: 0;
+}
+.skill-search::before {
+    content: "";
+    position: absolute;
+    left: 10px;
+    top: 50%;
+    width: 12px;
+    height: 12px;
+    margin-top: -7px;
+    border: 1.6px solid var(--text-3);
+    border-radius: 50%;
+    opacity: 0.7;
+}
+.skill-search::after {
+    content: "";
+    position: absolute;
+    left: 20px;
+    top: 50%;
+    width: 5px;
+    height: 1.6px;
+    margin-top: 4px;
+    background: var(--text-3);
+    transform: rotate(45deg);
+    opacity: 0.7;
+}
+.skill-search input {
+    width: 100%;
+    height: 32px;
+    padding: 0 10px 0 30px;
+    font: inherit;
+    font-size: var(--fs-sm);
+    color: var(--text-1);
+    background: var(--bg-1);
+    border: 1px solid var(--border-1);
+    border-radius: 8px;
+    outline: none;
+    transition: border-color 0.14s var(--ease), box-shadow 0.14s var(--ease);
+}
+.skill-search input:focus {
+    border-color: var(--brand);
+    box-shadow: 0 0 0 3px rgba(43, 108, 246, 0.12);
+}
+
+/* ---------- 统计 ---------- */
+
+.skill-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin: 0 0 8px;                     /* 统计条独占一行，与列表保持呼吸 */
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+}
+.skill-summary b {
+    color: var(--text-1);
+    font-weight: 600;
+    font-family: var(--font-mono);
+}
+.skill-summary .stat {
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--bg-2);
+    border: 1px solid var(--border-1);
+}
+.skill-summary .stat.is-off {
+    color: #b4761a;
+    border-color: #f0d9b5;
+    background: #fdf6ea;
+}
+
+/* 说明：开关即时生效（同时改配置和客户端目录）；「完整同步」才跑 pull */
+.skill-hint {
+    min-height: 16px;                    /* 有内容时给反馈位，避免开关时布局跳动 */
+    margin: 0 0 4px;                     /* 紧贴列表 */
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+}
+/* 空提示不占位：工具栏与列表间距稳定（内容出现时恢复 16px 高度） */
+.skill-hint:empty { display: none; }
+
+/* ---------- 列表 ---------- */
+
+/* 技能页 = 方块网格：与案例分享页的长条列表形成布局差异 */
+.skill-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 12px;
+    align-items: start;          /* 展开详情时只撑高自己那格 */
+}
+
+/* 刷新中：保留旧内容，只做视觉降噪并拦住重复点击 */
+.skill-list.is-loading {
+    opacity: 0.55;
+    pointer-events: none;
+    transition: opacity 0.12s var(--ease);
+}
+
+/* 技能页 = 冷色工程感：紧凑卡片 + 左侧状态色条 + 从光标扩散的蓝色涟漪 */
+.skill-item {
+    position: relative;
+    border: 1px solid var(--border-1);
+    border-radius: 10px;
+    background: var(--bg-1);
+    overflow: hidden;
+    transition: border-color 0.18s var(--ease), box-shadow 0.18s var(--ease),
+                transform 0.18s var(--ease);
+}
+/* 左侧状态色条：蓝=载入中，灰=已取消 */
+.skill-item::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 3px;
+    background: linear-gradient(180deg, #5b8cff, var(--brand));
+    opacity: 0.9;
+    transition: background 0.18s var(--ease), opacity 0.18s var(--ease);
+    z-index: 2;
+}
+.skill-item.is-off::before { background: var(--border-1); opacity: 0.7; }
+/* 涟漪：从鼠标位置扩散的柔和蓝色光晕（--mx/--my 由 JS 更新） */
+.skill-item::after {
+    content: "";
+    position: absolute;
+    left: var(--mx, 50%); top: var(--my, 50%);
+    width: 260px; height: 260px;
+    margin: -130px 0 0 -130px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(43, 108, 246, 0.14) 0%, rgba(43, 108, 246, 0) 68%);
+    opacity: 0;
+    transform: scale(0.3);
+    transition: opacity 0.35s var(--ease), transform 0.5s var(--ease);
+    pointer-events: none;
+    z-index: 1;
+}
+.skill-item:hover {
+    border-color: #bccbe2;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 16px rgba(24, 44, 84, 0.08);
+}
+.skill-item:hover::after { opacity: 1; transform: scale(1); }
+.skill-item.is-off { background: var(--bg-2); }
+.skill-item.is-off .skill-name { color: var(--text-3); text-decoration: line-through; }
+.skill-item.is-off .skill-desc { color: var(--text-3); }
+/* 行内容在涟漪之上 */
+.skill-row, .skill-detail { position: relative; z-index: 1; }
+
+/* 方块内竖排：名称 → 描述 → 底部操作条 */
+.skill-row {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 13px 14px 11px;
+    min-height: 118px;           /* 方块统一高度，网格更整齐 */
+}
+
+.skill-main { flex: 1; min-width: 0; }
+
+.skill-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.skill-name {
+    font-family: var(--font-mono);
+    font-size: var(--fs-sm);
+    color: var(--text-1);
+    user-select: text;
+    word-break: break-all;
+}
+
+.skill-desc {
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    line-height: 1.5;
+    min-height: 32px;            /* 描述区留白，方块不塌 */
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+}
+
+/* 底部操作条：详情按钮 + 开关，与主体用细分割线隔开 */
+.skill-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 9px;
+    border-top: 1px solid var(--bg-2);
+}
+
+/* ---------- 技能详情弹窗（冷色工程感，居中显示） ---------- */
+
+.skill-modal-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(31, 35, 40, 0.42);
+    backdrop-filter: blur(2px);
+    animation: skillModalFade 0.16s var(--ease) both;
+}
+@keyframes skillModalFade { from { opacity: 0; } to { opacity: 1; } }
+.skill-modal {
+    width: 100%;
+    max-width: 720px;
+    max-height: 84vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-1);
+    border: 1px solid #c8d2e0;
+    border-radius: 13px;
+    box-shadow: 0 24px 70px rgba(24, 44, 84, 0.26);
+    animation: skillModalPop 0.2s var(--ease) both;
+}
+@keyframes skillModalPop {
+    from { opacity: 0; transform: scale(0.97) translateY(8px); }
+    to { opacity: 1; transform: none; }
+}
+.skill-modal-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 20px 14px;
+    border-bottom: 1px solid var(--border-1);
+}
+.skill-modal-title {
+    font-family: var(--font-mono);
+    font-size: var(--fs-base);
+    font-weight: 600;
+    color: var(--text-1);
+    word-break: break-all;
+}
+.skill-modal-sub {
+    margin-top: 5px;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+}
+.skill-modal-body {
+    flex: 1;
+    overflow: auto;
+    padding: 18px 22px 28px;
+}
+.skill-detail-loading {
+    padding: 6px 2px;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+}
+.skill-files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 14px;
+}
+.skill-file {
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--bg-2);
+    border: 1px solid var(--border-1);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-2);
+}
+/* ---------- Markdown 正文排版 ---------- */
+
+.md-body {
+    background: var(--bg-1);
+    border: 1px solid var(--border-1);
+    border-radius: 9px;
+    padding: 14px 16px;
+    max-height: 460px;
+    overflow: auto;
+    font-size: var(--fs-sm);
+    line-height: 1.72;
+    color: var(--text-1);
+}
+
+.md-body > *:first-child { margin-top: 0; }
+.md-body > *:last-child { margin-bottom: 0; }
+
+.md-body .md-h {
+    margin: 16px 0 8px;
+    font-size: var(--fs-md, 14px);
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--text-1);
+}
+.md-body h2.md-h {
+    padding-bottom: 5px;
+    border-bottom: 1px solid var(--bg-2);
+    font-size: 15px;
+}
+.md-body h3.md-h { font-size: 14px; }
+.md-body h4.md-h,
+.md-body h5.md-h,
+.md-body h6.md-h { font-size: 13px; color: var(--text-2); }
+
+.md-body .md-p { margin: 0 0 10px; }
+
+.md-body .md-list {
+    margin: 0 0 10px;
+    padding-left: 20px;
+}
+.md-body .md-list li { margin: 3px 0; }
+.md-body .md-list li::marker { color: var(--text-3); }
+
+.md-body .md-quote {
+    margin: 0 0 10px;
+    padding: 6px 12px;
+    border-left: 3px solid #d5ddea;
+    background: var(--bg-2);
+    border-radius: 0 6px 6px 0;
+    color: var(--text-2);
+}
+
+.md-body .md-pre {
+    margin: 0 0 12px;
+    padding: 10px 12px;
+    background: #1f2430;
+    border-radius: 8px;
+    overflow: auto;
+    line-height: 1.55;
+}
+.md-body .md-pre code {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: #e6e9ef;
+    white-space: pre;
+}
+
+.md-body code {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--bg-2);
+    border: 1px solid var(--border-1);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+}
+.md-body .md-pre code {
+    padding: 0;
+    border: 0;
+    background: none;
+}
+
+.md-body a { color: var(--brand); text-decoration: none; }
+.md-body a:hover { text-decoration: underline; }
+
+.md-body hr {
+    margin: 14px 0;
+    border: 0;
+    border-top: 1px solid var(--bg-2);
+}
+
+.md-body .md-table-wrap {
+    margin: 0 0 12px;
+    overflow: auto;
+}
+.md-body .md-table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: var(--fs-xs);
+}
+.md-body .md-table th,
+.md-body .md-table td {
+    padding: 6px 10px;
+    border: 1px solid var(--border-1);
+    text-align: left;
+    vertical-align: top;
+}
+.md-body .md-table th {
+    background: var(--bg-2);
+    font-weight: 600;
+    color: var(--text-2);
+    white-space: nowrap;
+}
+
+/* ---------- TeamAI 未接入时的引导卡片 ---------- */
+
+.teamai-guide {
+    border: 1px solid #f0d9b5;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #fffdf8 0%, #fff9ef 100%);
+    padding: 18px 20px;
+}
+
+.teamai-guide-head {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    margin-bottom: 16px;
+}
+.teamai-guide-icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: #e8a33d;
+    color: #fff;
+    font-weight: 700;
+    font-size: 15px;
+}
+.teamai-guide-title {
+    font-size: var(--fs-md, 13px);
+    font-weight: 600;
+    color: var(--text-1);
+    margin-bottom: 3px;
+}
+.teamai-guide-sub {
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    line-height: 1.6;
+}
+
+.teamai-guide-steps {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 16px;
+}
+.guide-step-title {
+    font-size: var(--fs-xs);
+    color: var(--text-2);
+    margin-bottom: 4px;
+}
+.guide-step-body {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.guide-step-body code {
+    flex: 1;
+    min-width: 0;
+    padding: 7px 10px;
+    border: 1px solid var(--border-1);
+    border-radius: 7px;
+    background: var(--bg-1);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-1);
+    white-space: pre-wrap;
+    word-break: break-all;
+    user-select: text;
+}
+.guide-step-body .btn { flex: 0 0 auto; }
+
+.teamai-guide-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.teamai-guide-actions .btn:disabled { opacity: 0.6; cursor: wait; }
+
+/* ---------- 一键安装的逐步结果 ---------- */
+
+.teamai-install-result { margin-top: 12px; }
+
+.install-running {
+    padding: 8px 0;
+    font-size: var(--fs-xs);
+    color: var(--brand);
+}
+
+.install-summary {
+    margin-bottom: 8px;
+    padding: 7px 10px;
+    border-radius: 6px;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+}
+.install-summary.is-ok {
+    background: rgba(26, 127, 55, 0.08);
+    color: var(--ok);
+    border: 1px solid rgba(26, 127, 55, 0.25);
+}
+.install-summary.is-err {
+    background: rgba(207, 34, 46, 0.07);
+    color: var(--err);
+    border: 1px solid rgba(207, 34, 46, 0.25);
+}
+
+.install-row {
+    display: grid;
+    grid-template-columns: 16px 150px 1fr;
+    gap: 8px;
+    align-items: start;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--bg-2);
+    font-size: var(--fs-xs);
+}
+.install-row:last-child { border-bottom: none; }
+.install-flag { color: var(--ok); font-weight: 700; }
+.install-row.is-err .install-flag { color: var(--err); }
+.install-name { color: var(--text-1); font-weight: 600; }
+.install-detail {
+    color: var(--text-3);
+    font-family: var(--font-mono);
+    word-break: break-all;
+    white-space: pre-wrap;
+}
+
+/* ---------- 一键安装的实时进度条 ---------- */
+
+.teamai-install-progress {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 12px 0 4px;
+}
+.progress-step {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    white-space: nowrap;
+}
+.progress-dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 1px solid var(--border-1);
+    font-size: 11px;
+    font-weight: 700;
+}
+.progress-step.running .progress-dot {
+    border-color: var(--brand);
+    color: var(--brand);
+    animation: ov-pulse 1s ease-in-out infinite;
+}
+.progress-step.ok { color: var(--ok); }
+.progress-step.ok .progress-dot { border-color: var(--ok); color: var(--ok); }
+.progress-step.fail { color: var(--err); }
+.progress-step.fail .progress-dot { border-color: var(--err); color: var(--err); }
+.progress-line { flex: 1; height: 1px; background: var(--border-1); }
+
+@keyframes ov-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }

@@ -1,0 +1,173 @@
+# 控制台 Deployment
+#
+# 关键约束（改动前务必读）：
+#   1. replicas 恒为 1。**不再是 SQLite 的单写者限制**——账本已迁 PostgreSQL；
+#      限制来自进程内状态：回流调度的 running 锁、异步任务看板（jobs.py）都在内存，
+#      多副本会出现「提交任务在 A、轮询打到 B」。放开前先做调度锁与 jobs 落库。
+#   2. strategy 用 Recreate，不用 RollingUpdate。单副本下滚动更新没有意义，
+#      而 Recreate 能保证旧 Pod 完全退出后再起新的（避免两轮回流叠加）。
+#   3. 健康检查打 /api/health（免 token），它只回版本与账号信息，不触发 OV 写入。
+#      数据库连不上时它返回 503 并写明原因（降级模式，不退出进程）。
+#   4. 账本在 PostgreSQL：建表由 initContainer 跑 `scripts/init_db.py`（幂等，每次部署都跑）。
+#      应用启动只校验 schema_version，不自动建表——DDL 不能进请求路径。
+#      若公司账号只有 DML 权限：删掉 initContainers 段，改由 DBA 执行 scripts/schema.pg.sql 一次。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ov-memory-console
+  namespace: memory-console
+  labels:
+    app: ov-memory-console
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app: ov-memory-console
+  template:
+    metadata:
+      labels:
+        app: ov-memory-console
+    spec:
+      terminationGracePeriodSeconds: 45     # 给正在跑的一轮回流收尾（回流本身幂等，被中断也可下轮重来）
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001                      # 让挂载卷上的文件对容器用户可写
+      initContainers:
+        # 建表 / 升级 schema。幂等（全部 CREATE ... IF NOT EXISTS），每次部署跑一遍，
+        # 耗时毫秒级。放在这里而不是应用启动时，是为了让「账号没有 DDL 权限」
+        # 在部署阶段就暴露，而不是上线后才发现 /api/health 一直 503。
+        # 代价：PG 不可达时 Pod 会卡在 Init 阶段反复重试（这是 fail-fast，符合预期）。
+        - name: init-db
+          # tag 必须跟仓库 VERSION 一起改。保持旧 tag 时 IfNotPresent 会让节点
+          # 继续用本地缓存的旧镜像 —— 重建多少次都不会变，表现为「部署了但功能没上」。
+          image: REPLACE_ME/ov-memory-console:0.30.3
+          imagePullPolicy: IfNotPresent
+          command: ["python", "scripts/init_db.py"]
+          env:
+            - name: OV_DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: ov-memory-console
+                  key: db-url
+            - name: TZ
+              value: Asia/Shanghai
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+      containers:
+        - name: console
+          image: REPLACE_ME/ov-memory-console:0.25.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8765
+          env:
+            - name: OV_CONSOLE_CONFIG
+              value: /app/config.json
+            - name: OV_ROOT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ov-memory-console
+                  key: root-key
+            - name: OV_DB_URL
+              valueFrom:
+                secretKeyRef:
+                  name: ov-memory-console
+                  key: db-url
+            # 模型通道：项目判定 / 提炼里程碑 都走这条，缺一个就调用失败。
+            # 容器里没有 ~/.openviking/ov.conf，只能靠环境变量注入（密钥放 Secret）。
+            # optional: true 让没配密钥时 Pod 仍能起来，页面会明确提示缺哪个变量。
+            - name: OV_VLM_API_BASE
+              valueFrom:
+                secretKeyRef:
+                  name: ov-memory-console
+                  key: vlm-api-base
+                  optional: true
+            - name: OV_VLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ov-memory-console
+                  key: vlm-api-key
+                  optional: true
+            - name: OV_VLM_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: ov-memory-console
+                  key: vlm-model
+                  optional: true
+            # 模型端点是内网自签证书时二选一：给企业 CA（首选），或直接关校验。
+            # 都不给时跟随 OV 的开关（OV_TLS_VERIFY / config.json 的 tls_verify），
+            # 因为内网里两者通常在同一套证书后面。
+            # 租户白名单（客户名 → 别名）。容器里 /app/config.json 是只读挂载，
+            # 页面上「保存白名单」写不进去，用这个 Secret 键注入整张表（JSON）。
+            - name: OV_TENANT_TENANTS
+              valueFrom:
+                secretKeyRef:
+                  name: ov-memory-console
+                  key: tenant-tenants
+                  optional: true
+            - name: OV_VLM_TLS_VERIFY
+              valueFrom:
+                secretKeyRef:
+                  name: ov-memory-console
+                  key: vlm-tls-verify
+                  optional: true
+            - name: OV_VLM_CA_FILE
+              valueFrom:
+                secretKeyRef:
+                  name: ov-memory-console
+                  key: vlm-ca-file
+                  optional: true
+            - name: TZ
+              value: Asia/Shanghai
+          volumeMounts:
+            - name: config
+              mountPath: /app/config.json
+              subPath: config.json
+              readOnly: true
+            - name: data
+              mountPath: /app/data
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            # 实测：20 人规模一轮回流约 5 分钟，进程常驻内存 < 150 MiB；
+            # request 给足 200Mi 是为了避免节点内存紧张时被驱逐。
+            requests:
+              cpu: 100m
+              memory: 200Mi
+            limits:
+              cpu: "1"
+              memory: 600Mi
+      volumes:
+        - name: config
+          secret:
+            secretName: ov-memory-console
+            items:
+              - key: config.json
+                path: config.json
+        - name: data
+          persistentVolumeClaim:
+            claimName: ov-memory-console-data

@@ -1,0 +1,17 @@
+# 日志盘：audit.log、提炼快照（data/backups）与冲突记录
+#
+# 账本已在 PostgreSQL，这块盘**不再是状态盘**：丢了不影响业务，只是丢审计与快照。
+# 仍然挂 RWO 卷，是因为审计日志要跨 Pod 重建保留；容量按日志轮转前的量给 1Gi 足够。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ov-memory-console-data
+  namespace: memory-console
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+  # storageClassName 按平台提供的存储类填；不填则用默认 StorageClass
+  # storageClassName: cbs

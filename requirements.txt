@@ -1,0 +1,4 @@
+# 运行时依赖（与 Dockerfile、pyproject.toml 保持一致）
+# psycopg[binary] 带预编译 wheel，容器里不需要 libpq 编译环境
+psycopg[binary]>=3.2,<4
+psycopg_pool>=3.2,<4

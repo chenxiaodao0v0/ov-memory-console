@@ -1,0 +1,168 @@
+/* 页面通用骨架
+ * 由原 pages.css 按注释块整体拆出，便于定位与维护。
+ */
+
+/* 各页面共用面板样式（共享清单 / 团队 / 权限） */
+
+/* ---------- 页头 ---------- */
+.page-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+}
+.page-head-main { min-width: 0; }
+.page-title {
+    margin: 0;
+    font-size: var(--fs-lg);
+    line-height: var(--lh-lg);
+    font-weight: 600;
+    color: var(--text-1);
+}
+.page-desc {
+    margin: 2px 0 0;
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+    color: var(--text-2);
+}
+
+/* ---------- 面板 ---------- */
+.panel {
+    background: var(--bg-panel);
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    padding: 14px 16px;
+    margin-bottom: 12px;
+}
+.panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+}
+.panel-title {
+    font-size: var(--fs-md);
+    line-height: var(--lh-md);
+    font-weight: 600;
+    color: var(--text-1);
+}
+.panel-note {
+    font-size: var(--fs-sm);
+    line-height: var(--lh-sm);
+    color: var(--text-3);
+    margin-top: 6px;
+}
+
+/* ---------- 列表行（通用） ---------- */
+.row {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 9px 0;
+}
+.row + .row::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 1px;
+    background: linear-gradient(to right, transparent, var(--border) 50%, transparent);
+}
+.row-main { flex: 1; min-width: 0; }
+.row-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: var(--fs-md);
+    line-height: var(--lh-md);
+    font-weight: 600;
+    color: var(--text-1);
+}
+.row-sub {
+    font-size: var(--fs-xs);
+    line-height: var(--lh-xs);
+    color: var(--text-3);
+    margin-top: 2px;
+    word-break: break-all;
+}
+.row-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+/* 分歧标注：面板与行内徽章 */
+.divergence-box {
+    margin: 0 0 8px;
+    border: 1px solid var(--warning);
+    border-radius: var(--r-md);
+    background: var(--warning-light);
+    overflow: hidden;
+}
+.divergence-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+}
+.divergence-title { font-size: var(--fs-sm); font-weight: 600; color: var(--warning); }
+.divergence-list { max-height: 220px; overflow: auto; }
+.divergence-row { padding: 7px 12px; }
+.divergence-row + .divergence-row { border-top: 1px dashed var(--border); }
+.divergence-name {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text-1);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+}
+.divergence-name:hover { text-decoration: underline; }
+.divergence-detail { margin-top: 3px; }
+.divergence-vs, .divergence-cond {
+    font-size: var(--fs-xs);
+    line-height: 1.6;
+    color: var(--text-2);
+}
+.divergence-vs { color: var(--warning); }
+
+/* 会话搬运：源会话列表 + 预览侧栏 + 历史表 */
+.transfer-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.transfer-pick { min-width: 0; }
+.transfer-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.transfer-label { font-size: 12px; color: var(--text-dim, #6b7280); }
+.transfer-row .input { min-width: 150px; }
+.transfer-hint { font-size: 12px; color: var(--text-dim, #6b7280); margin-bottom: 8px; }
+.transfer-list { display: flex; flex-direction: column; gap: 2px; max-height: 480px; overflow: auto; }
+.transfer-item { display: flex; gap: 10px; padding: 8px 10px; border-radius: 6px; cursor: pointer; align-items: flex-start; }
+.transfer-item:hover { background: var(--bg-soft, #f6f7f9); }
+.transfer-item.is-empty { opacity: 0.5; cursor: not-allowed; }
+.transfer-item-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.transfer-item-id { font-size: 12px; font-family: ui-monospace, monospace; word-break: break-all; }
+.transfer-item-meta { font-size: 11px; color: var(--text-dim, #6b7280); }
+.transfer-side { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 12px; }
+.transfer-side-title { font-size: 12px; font-weight: 600; color: var(--text-dim, #6b7280); }
+.transfer-preview { border: 1px solid var(--line, #e6e8eb); border-radius: 8px; padding: 10px 12px; }
+.transfer-stats { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 5px; }
+.transfer-stats li { display: flex; justify-content: space-between; font-size: 12px; }
+.transfer-stats b { font-variant-numeric: tabular-nums; }
+.transfer-go { width: 100%; }
+.transfer-warn { font-size: 11px; line-height: 1.6; color: #b45309; background: #fffbeb;
+    border: 1px solid #fde68a; border-radius: 6px; padding: 8px 10px; }
+.transfer-history { margin-top: 20px; border-top: 1px solid var(--line, #e6e8eb); padding-top: 14px; }
+.transfer-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+.transfer-table th, .transfer-table td { text-align: left; padding: 6px 8px;
+    border-bottom: 1px solid var(--line, #e6e8eb); white-space: nowrap; }
+.transfer-table th { color: var(--text-dim, #6b7280); font-weight: 600; }
+.transfer-mono { font-family: ui-monospace, monospace; }
+.transfer-err { color: #b91c1c; font-weight: 700; margin-left: 4px; cursor: help; }
+@media (max-width: 900px) {
+    .transfer-wrap { grid-template-columns: 1fr; }
+    .transfer-side { position: static; }
+}

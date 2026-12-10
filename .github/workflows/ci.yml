@@ -1,0 +1,102 @@
+# 质量控制：单测 + 冒烟 + 静态检查
+#
+# 为什么需要它：之前所有检查都靠人"记得跑"，CI 里只有 mac 打包。
+# 结果「README 有 433 个测试」这句话没人能自动验证，几次生产故障
+# （缺表 / 证书 / 缓存不刷新）也都是改完没跑全量就上了。
+#
+# 触发：
+#   - push 到 develop / main / test
+#   - 任意 PR
+#   - 手动：Actions → CI → Run workflow
+#
+# 四道闸门（任一红即失败）：
+#   1. 单测（含 PostgreSQL service，账本层不是 mock）
+#   2. 前端冒烟（node scripts/smoke-projects.js）
+#   3. 样式类名冲突扫描（跨页面 CSS 撞车会导致整版样式错乱）
+#   4. 文档/代码漂移扫描 + 版本一致性校验
+
+name: CI
+
+on:
+  push:
+    branches: [develop, main, test]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  # 同一分支只保留最新一次，避免连续 push 排队烧 runner
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      # 账本层单测连真库：pgfixture 会自己建 ov_console_test 库并建表。
+      # 用 mock 跑 SQL 等于把方言风险藏起来，这个项目以前吃过亏。
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: ovconsole
+          POSTGRES_PASSWORD: ovconsole
+          POSTGRES_DB: ov_console
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ovconsole"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # pgfixture 从 OV_DB_URL 派生 ov_console_test，不要额外配 OV_TEST_PG_DSN
+      OV_DB_URL: postgresql://ovconsole:ovconsole@127.0.0.1:5432/ov_console
+      PYTHONIOENCODING: utf-8
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install psycopg[binary] psycopg_pool
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # ---------- 闸门 1：单测 ----------
+      - name: Unit tests
+        run: python -m unittest discover -s test -v
+
+      # ---------- 闸门 2：前端冒烟 ----------
+      - name: Frontend smoke
+        run: node scripts/smoke-projects.js
+
+      # ---------- 闸门 3：CSS 类名冲突 ----------
+      - name: CSS scope check
+        run: python scripts/check_css_scopes.py
+
+      # ---------- 闸门 4：文档漂移 + 版本一致性 ----------
+      - name: Doc/code drift scan
+        run: python scripts/doc_code_drift.py
+
+      - name: Version index check
+        run: python src/tools/version_index.py
+
+      # 失败时把日志捞出来，省得去翻 artifact
+      - name: Dump last test log on failure
+        if: failure()
+        run: |
+          tail -n 120 data/sync.log 2>/dev/null || echo "（无 data/sync.log）"
