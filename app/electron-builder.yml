@@ -52,8 +52,11 @@ mac:
       arch: [x64, arm64]
   icon: assets/icon.icns
   artifactName: ov-memory-agent-${version}-${arch}.${ext}
-  # 内网分发先不签名：同事需右键 → 打开（Gatekeeper）。后续补签名/公证后可去掉。
-  identity: null
+  # ad-hoc 签名（"-"）：Apple Silicon 强制 arm64 代码必须有有效签名，
+  # 完全不签名（identity:null）会让 M 芯片报"文件已损坏"直接拒绝运行。
+  # ad-hoc 不是 Apple 官方签名，Gatekeeper 仍提示"未验证开发者"，
+  # 但用户 xattr -cr 清隔离属性后即可打开。正式分发需 Developer ID + 公证。
+  identity: "-"
 
 nsis:
   oneClick: false                 # 给个安装向导，同事能选盘符
