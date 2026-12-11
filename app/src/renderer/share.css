@@ -235,3 +235,223 @@
 @media (prefers-reduced-motion: reduce) {
     .case-drawer-mask, .case-drawer { animation: none; }
 }
+
+/* 草稿确认操作条 */
+.case-drawer-foot {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 18px;
+    border-top: 1px solid var(--border-1);
+    background: var(--bg-1);
+}
+.case-drawer-foot-hint {
+    flex: 1;
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+}
+
+/* ---------- 发布过渡动画 ---------- */
+.publish-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    background: rgba(255, 253, 248, 0.97);
+    backdrop-filter: blur(6px);
+    opacity: 0;
+    transform: scale(1.02);
+    transition: opacity 0.32s var(--ease), transform 0.32s var(--ease);
+}
+.publish-overlay[hidden] { display: none; }
+.publish-overlay.show { opacity: 1; transform: none; }
+
+.publish-stage {
+    position: relative;
+    width: 72px; height: 72px;
+    display: grid; place-items: center;
+}
+.publish-ring {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%;
+    transform: rotate(-90deg);
+}
+.publish-track {
+    fill: none;
+    stroke: #f0e4cc;
+    stroke-width: 3;
+}
+.publish-progress {
+    fill: none;
+    stroke: #d08a10;
+    stroke-width: 3.5;
+    stroke-linecap: round;
+    stroke-dasharray: 195;      /* 2πr ≈ 195 */
+    stroke-dashoffset: 195;
+    animation: pub-sweep 0.9s cubic-bezier(0.5, 0.15, 0.5, 0.85) forwards;
+}
+@keyframes pub-sweep {
+    0%   { stroke-dashoffset: 195; }
+    100% { stroke-dashoffset: 48; }   /* 停在约 3/4，等实际结果 */
+}
+/* 成功后进度环补满 */
+.publish-overlay.done .publish-progress {
+    animation: pub-complete 0.45s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+@keyframes pub-complete {
+    from { stroke-dashoffset: 48; }
+    to   { stroke-dashoffset: 0; }
+}
+/* 勾号绘制 */
+.publish-check {
+    position: absolute;
+    width: 40px; height: 40px;
+    overflow: visible;
+}
+.publish-check path {
+    fill: none;
+    stroke: #1a7f37;
+    stroke-width: 3.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 30;
+    stroke-dashoffset: 30;
+}
+.publish-overlay.done .publish-check path {
+    animation: pub-check 0.4s 0.15s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+@keyframes pub-check { to { stroke-dashoffset: 0; } }
+/* 成功扩散光环 */
+.publish-stage::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 2px solid rgba(26, 127, 55, 0.45);
+    opacity: 0;
+}
+.publish-overlay.done .publish-stage::before {
+    animation: pub-burst 0.8s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+@keyframes pub-burst {
+    0%   { transform: scale(0.7); opacity: 0.8; }
+    100% { transform: scale(1.7); opacity: 0; }
+}
+/* 三个错峰光点 */
+.publish-spark {
+    position: absolute;
+    top: 50%; left: 50%;
+    width: 6px; height: 6px;
+    margin: -3px;
+    border-radius: 50%;
+    background: #d08a10;
+    opacity: 0;
+}
+.publish-overlay.done .publish-spark { animation: pub-spark 0.7s ease-out forwards; }
+.publish-overlay.done .publish-spark.p1 { --dx: 0px;   --dy: -44px; }
+.publish-overlay.done .publish-spark.p2 { --dx: 38px;  --dy: 22px; animation-delay: 0.06s; }
+.publish-overlay.done .publish-spark.p3 { --dx: -38px; --dy: 22px; animation-delay: 0.12s; }
+@keyframes pub-spark {
+    0%   { transform: translate(0, 0) scale(0.6); opacity: 0; }
+    35%  { opacity: 1; }
+    100% { transform: translate(var(--dx), var(--dy)) scale(0.2); opacity: 0; }
+}
+.publish-title {
+    font-size: var(--fs-base);
+    font-weight: 650;
+    color: var(--text-1);
+    opacity: 0;
+    transform: translateY(6px);
+    animation: pub-text-in 0.35s 0.05s var(--ease) forwards;
+}
+.publish-overlay.done .publish-title { color: var(--ok); }
+@keyframes pub-text-in { to { opacity: 1; transform: none; } }
+.publish-sub {
+    font-size: var(--fs-xs);
+    color: var(--text-3);
+    opacity: 0;
+    animation: pub-text-in 0.35s 0.12s var(--ease) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .publish-overlay { transition: none; }
+    .publish-progress, .publish-check path, .publish-stage::before,
+    .publish-spark, .publish-title, .publish-sub { animation: none; }
+    .publish-progress { stroke-dashoffset: 0; }
+    .publish-check path { stroke-dashoffset: 0; }
+    .publish-title, .publish-sub { opacity: 1; }
+}
+
+/* ---------- 重复分享确认 ---------- */
+.dup-confirm-mask {
+    position: fixed;
+    inset: 0;
+    z-index: 8;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    background: rgba(31, 35, 40, 0.42);
+    backdrop-filter: blur(2px);
+    animation: dup-fade 0.2s var(--ease) both;
+}
+.dup-confirm-mask[hidden] { display: none; }
+@keyframes dup-fade { from { opacity: 0; } to { opacity: 1; } }
+.dup-confirm-card {
+    width: 100%;
+    max-width: 380px;
+    padding: 22px 24px 18px;
+    background: var(--bg-1);
+    border: 1px solid #f0dca8;
+    border-radius: 14px;
+    box-shadow: 0 22px 60px rgba(60, 40, 10, 0.22);
+    text-align: center;
+    animation: dup-pop 0.24s var(--ease) both;
+}
+@keyframes dup-pop { from { opacity:0; transform: scale(0.95) translateY(6px); } to { opacity:1; transform:none; } }
+.dup-confirm-icon {
+    width: 40px; height: 40px;
+    margin: 0 auto 12px;
+    border-radius: 50%;
+    display: grid; place-items: center;
+    background: #fdf3dc;
+    color: #9a6700;
+    font-size: 20px; font-weight: 700;
+    border: 1px solid #f0dca8;
+}
+.dup-confirm-title { font-size: var(--fs-base); font-weight: 650; color: var(--text-1); }
+.dup-confirm-body {
+    margin: 10px 0 20px;
+    font-size: var(--fs-sm);
+    line-height: 1.65;
+    color: var(--text-2);
+}
+.dup-confirm-actions { display: flex; gap: 10px; justify-content: center; }
+@media (prefers-reduced-motion: reduce) { .dup-confirm-mask, .dup-confirm-card { animation: none; } }
+
+/* ---------- 列表切换过渡 ---------- */
+.share-list.swap-in .share-row {
+    animation: row-in 0.34s var(--ease) both;
+}
+/* 逐行错峰，最多 10 行 */
+.share-list.swap-in .share-row:nth-child(1) { animation-delay: 0.01s; }
+.share-list.swap-in .share-row:nth-child(2) { animation-delay: 0.03s; }
+.share-list.swap-in .share-row:nth-child(3) { animation-delay: 0.05s; }
+.share-list.swap-in .share-row:nth-child(4) { animation-delay: 0.07s; }
+.share-list.swap-in .share-row:nth-child(5) { animation-delay: 0.09s; }
+.share-list.swap-in .share-row:nth-child(n+6) { animation-delay: 0.11s; }
+@keyframes row-in {
+    from { opacity: 0; transform: translateY(8px) scale(0.99); }
+    to   { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .share-list.swap-in .share-row { animation: none; }
+}
+
+/* 刷新/重新搜索时旧列表轻微淡出，给出加载反馈 */
+.share-list.is-loading { opacity: 0.45; pointer-events: none; }
