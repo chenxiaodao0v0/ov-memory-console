@@ -21,6 +21,7 @@ const gatewaykeys = require("./gatewaykeys");
 const ovkey = require("./ovkey");
 const desired = require("./desired");
 const { createFloatball, registerBallIpc } = require("./floatball");
+const { createJobTracker } = require("./agentjobs");
 const claudeCode = require("./clients/claude-code");
 const codexClient = require("./clients/codex");
 
@@ -41,9 +42,11 @@ const https = require("node:https");
 /* 内置控制台地址：默认指向公司环境，本地联调用 OV_AGENT_CONSOLE_URL 覆盖。
  * 控制台已并入 OV 域名的 /admin 子路径（网关转发，API 仍在控制台根路径），
  * 所以这里带 /admin；所有 API 都是 ${base}/api/... 拼出来的，自动跟着走。 */
-const BUILTIN_CONSOLE_URL = (process.env.OV_AGENT_CONSOLE_URL
-    || "https://intra-dev-openviking-memory.exexm.com/admin")
-    .replace(/\/+$/, "");
+const DEFAULT_CONSOLE_URL = "https://intra-dev-openviking-memory.exexm.com/admin";
+// 本地联调：设了 OV_AGENT_CONSOLE_URL 就强制用它（优先级高于配置文件），
+// 不写回 config，避免把临时地址固化进 userData。
+const ENV_CONSOLE_URL = (process.env.OV_AGENT_CONSOLE_URL || "").replace(/\/+$/, "") || "";
+const BUILTIN_CONSOLE_URL = (ENV_CONSOLE_URL || DEFAULT_CONSOLE_URL).replace(/\/+$/, "");
 
 /* 历史版本把默认地址写进了 userData/config.json 并长期保留。
  * 环境迁移后这些机器升级上来仍会去连旧地址，界面只显示"连接异常"，
@@ -84,8 +87,8 @@ function configPath() {
 /** 配置读写统一走 store（只有一份实现，悬浮球的偏好也在这里）。 */
 function readConfig() {
     const config = store.readConfig();
-    // 地址是内置的：老配置里即使空着，也回退到内置地址
-    if (!config.consoleUrl) config.consoleUrl = BUILTIN_CONSOLE_URL;
+    // 本地联调时 env 优先，且不写回磁盘；否则用配置里的地址，空则回退默认
+    config.consoleUrl = ENV_CONSOLE_URL || config.consoleUrl || DEFAULT_CONSOLE_URL;
     return config;
 }
 
@@ -96,6 +99,8 @@ function readConfig() {
  * 让用户重新绑定——比"连上了但认不出身份"更容易理解。
  */
 function migrateLegacyConsoleUrl() {
+    // env 显式指定地址（本地联调）时不迁移：那是用户主动选的，不是遗留旧地址
+    if (ENV_CONSOLE_URL) return false;
     const config = store.readConfig();
     const url = String(config.consoleUrl || "").replace(/\/+$/, "");
     if (!LEGACY_CONSOLE_URLS.has(url)) return false;
@@ -480,6 +485,8 @@ async function applyIdentitySwitch(identity) {
 let ball = null;
 
 /** 悬浮球与面板要的数据：当前是谁、能切到哪。 */
+let jobTracker = null;   // App 异步任务跟踪器（初始化见 registerIpc 前）
+
 function ballData() {
     const bundle = lastState.bundle || null;
     const options = (bundle && bundle.identity_options) || [];
@@ -492,6 +499,7 @@ function ballData() {
         teams: options.filter((item) => item.team_id).length,
         isTeam: String((bundle && bundle.identity) || "").startsWith("team:"),
         clients: (lastState.clients || []).length,
+        tasks: jobTracker ? jobTracker.snapshot() : [],
         options: options.map((item) => ({
             identity: item.identity,
             label: item.label,
@@ -678,13 +686,19 @@ if (!app.requestSingleInstanceLock()) {
     app.on("second-instance", () => showWindow());
 
     app.whenReady().then(() => {
+        // macOS：显式设置 Dock 图标为记忆代理 logo。
+        // 不设置的话 Dock 会显示一大块默认图形（窗口缩略图/Electron 图标），不好看。
+        if (process.platform === "darwin" && app.dock && app.dock.setIcon) {
+            const dockIcon = nativeImage.createFromPath(iconPath("icon-512.png"));
+            if (!dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
+        }
         store = createStore(app.getPath("userData"));
         // 老机器上可能还存着本机 8765 / 内网 IP 的旧地址，迁到内置的公司控制台
         if (migrateLegacyConsoleUrl()) {
             console.log("[启动] 旧版控制台地址已迁移到", BUILTIN_CONSOLE_URL, "，需要重新绑定身份");
         }
 
-        ipcMain.handle("ov:config:get", () => ({ ...readConfig(), consoleUrl: BUILTIN_CONSOLE_URL }));
+        ipcMain.handle("ov:config:get", () => readConfig());
 
         // 桌面悬浮球：独立小窗口，主窗口关到托盘也能用
         ball = createFloatball({
@@ -705,14 +719,17 @@ if (!app.requestSingleInstanceLock()) {
             if (!gatewayKey) return { ok: false, error: "请填网关钥匙（ovgw_ 开头）" };
             if (!vendorKey) return { ok: false, error: "请填厂商钥匙（sk- 开头）" };
 
-            const result = await postJson(`${BUILTIN_CONSOLE_URL}/api/agent/bind`, { key: gatewayKey });
+            const consoleUrl = readConfig().consoleUrl.replace(/\/+$/, "");
+            const result = await postJson(`${consoleUrl}/api/agent/bind`, { key: gatewayKey });
             const body = result.body || {};
             if (!result.ok) {
                 return { ok: false, error: body.error || result.error || `控制台返回 ${result.status || "无响应"}` };
             }
             if (!body.apply_token) return { ok: false, error: "控制台没有下发令牌" };
 
-            writeConfig({ consoleUrl: BUILTIN_CONSOLE_URL, applyToken: body.apply_token, userId: body.user_id || "" });
+            // env 联调时不把临时地址写回磁盘，保留配置文件里的原值
+            const savedUrl = ENV_CONSOLE_URL ? store.readConfig().consoleUrl || BUILTIN_CONSOLE_URL : consoleUrl;
+            writeConfig({ consoleUrl: savedUrl, applyToken: body.apply_token, userId: body.user_id || "" });
             // 换绑 = 换了一个身份：先清掉上一个身份派生出来的团队钥匙与 OV 用户钥匙，
             // 再按新身份重新拉。否则旧的团队钥匙会残留，切到团队归属时写进客户端
             // 就是一把无效钥匙（DSH 报"API 密钥无效"，实测踩过）。
@@ -747,6 +764,11 @@ if (!app.requestSingleInstanceLock()) {
         registerBallIpc({
             ipcMain, getBall: () => ball, ballData, applyIdentitySwitch,
             showMain: () => showWindow(),
+            getJobResult: (id) => jobTracker && jobTracker.getResult(id),
+            showDraft: (payload) => {
+                const target = win;
+                if (target && !target.isDestroyed()) target.webContents.send("ov:showDraft", payload);
+            },
         });
 
         // 团队钥匙：拉取 / 查看本机代管情况
@@ -778,9 +800,21 @@ if (!app.requestSingleInstanceLock()) {
         ipcMain.handle("ov:state:get", () => lastState);
         ipcMain.handle("ov:update:check", () => checkForUpdates({ manual: true }));
         ipcMain.handle("ov:update:state", () => updateState);
-        require("./teamai").registerIpc(ipcMain);   // 技能页（teamai skill 管理）
+        // App 异步任务跟踪器：状态推给 exebao 悬浮球，结果留给用户点开查看
+        jobTracker = createJobTracker({
+            readConfig,
+            onUpdate: () => { if (ball && typeof ball.pushData === "function") ball.pushData(); },
+        });        require("./teamai").registerIpc(ipcMain);   // 技能页（teamai skill 管理）
         // 案例分享页：用 apply_token 调控制台 /api/agent/share/*
-        require("./share").registerIpc(ipcMain, { readConfig, postJson });
+        require("./share").registerIpc(ipcMain, {
+            readConfig, postJson,
+            onJob: (job) => jobTracker && jobTracker.track(job),
+            getJobResult: (id) => jobTracker && jobTracker.getResult(id),
+            showDraft: (payload) => {
+                const target = win;
+                if (target && !target.isDestroyed()) target.webContents.send("ov:showDraft", payload);
+            },
+        });
         startUpdater();                              // 自动更新（安装版才有）
 
         // 布局切换时同步最小窗口尺寸：侧边栏窄窗会把内容压扁
