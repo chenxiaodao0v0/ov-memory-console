@@ -8,6 +8,9 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("ovBall", {
     getData: () => ipcRenderer.invoke("ov:ball:data"),
+    // 读取已完成任务的结果（提炼草稿），点任务气泡时展示
+    getJobResult: (id) => ipcRenderer.invoke("ov:ball:jobResult", { id }),
+    openDraft: (id) => ipcRenderer.invoke("ov:ball:openDraft", { id }),
     // 桌宠眼神方向（主进程读全局光标）
     getLook: () => ipcRenderer.invoke("ov:ball:look"),
     onData: (handler) => {
