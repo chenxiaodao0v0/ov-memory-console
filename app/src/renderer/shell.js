@@ -183,6 +183,13 @@ function switchView(name, save = true) {
     markActiveNav();
     window.scrollTo({ top: 0, behavior: "smooth" });
 
+    // 悬浮球点「查看草稿」→ 切到案例分享页并弹出草稿抽屉
+    if (window.ovAgent.onDraft) {
+        window.ovAgent.onDraft((payload) => {
+            switchView("share");
+            setTimeout(() => { if (window.OVShare) window.OVShare.showDraft(payload); }, 120);
+        });
+    }
     // 技能页首次进入才拉数据：teamai 的列表要读几十个目录，不该在启动时付这个成本
     if (name === "skills" && window.OVSkills) window.OVSkills.mount();
     if (name === "guide" && window.OVGuide) window.OVGuide.render();
@@ -750,6 +757,18 @@ async function refresh() {
 /* ---------- 启动 ---------- */
 
 window.addEventListener("DOMContentLoaded", async () => {
+    // 启动过渡：先渲染精密仪器环，数据就绪后淡出
+    const boot = $("bootMask"), shell = $("shell");
+    if (window.OVLoader && $("bootLoader")) {
+        $("bootLoader").innerHTML = window.OVLoader.html("正在准备记忆空间", "cool");
+    }
+    if (shell) shell.classList.add("booting");
+    const finishBoot = () => {
+        if (!boot) return;
+        boot.classList.add("leaving");
+        if (shell) shell.classList.remove("booting");
+        setTimeout(() => { boot.hidden = true; }, 500);
+    };
     const info = await window.ovAgent.getInfo();
     state.appInfo = info;
     $("appVersion").textContent = "v" + info.version;
@@ -801,6 +820,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     // 没绑过身份就先绑定；绑过就直接进主界面
     if (!config.applyToken || !config.userId) {
         showBind("");
+        finishBoot();
         $("bindGatewayKey").focus();
         return;
     }
@@ -808,6 +828,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     showMain();
     switchView(state.view, false);
     await refresh();
+    finishBoot();
 
     // 每次打开都刷新一次模型目录（不阻塞主流程，失败会重试）
     await refreshModels({ quiet: true });
