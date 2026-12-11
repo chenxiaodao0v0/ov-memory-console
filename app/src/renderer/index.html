@@ -13,8 +13,21 @@
     <link rel="stylesheet" href="share.css">
     <link rel="stylesheet" href="loader.css">
     <link rel="stylesheet" href="page-head.css">
+    <link rel="stylesheet" href="boot.css">
 </head>
 <body>
+    <!-- 启动过渡：数据就绪后淡出，主界面淡入 -->
+    <div class="boot-mask" id="bootMask" aria-live="polite">
+        <div class="boot-brand">
+            <img src="assets/app.png" alt="">
+            <div>
+                <div class="boot-name">记忆代理</div>
+                <div class="boot-tag">MEMORY AGENT</div>
+            </div>
+        </div>
+        <div class="boot-loader" id="bootLoader"></div>
+        <div class="boot-status" id="bootStatus">正在准备记忆空间…</div>
+    </div>
     <div class="shell" id="shell" data-layout="topbar" data-view="providers">
         <!-- 侧边栏（仅侧边栏布局时显示） -->
         <aside class="sidebar" id="sidebar">
@@ -46,6 +59,16 @@
             <main id="content">
                 <!-- 视图一：供应商 -->
                 <section class="view" id="viewProviders">
+                    <div class="page-head" data-tone="cool">
+                        <div class="page-head-row">
+                            <div>
+                                <span class="page-eyebrow">PROVIDERS</span>
+                                <h2 class="page-title">供应商</h2>
+                                <p class="page-desc">配置各 AI 客户端的记忆代理，开启后自动接管对应供应商。</p>
+                            </div>
+                        </div>
+                        <span class="page-rule" aria-hidden="true"></span>
+                    </div>
                     <section class="hero" id="identityCard">
                         <div class="identity">
                             <div class="identity-avatar" id="identityAvatar">·</div>
@@ -60,7 +83,7 @@
 
                     <section class="block" id="providerCard">
                         <div class="block-head">
-                            <h2 class="block-title">供应商</h2>
+                            <h2 class="block-title">已接入的客户端</h2>
                             <button class="btn btn-sm" id="probeBtn">刷新模型目录</button>
                         </div>
                         <div class="list" id="providerBody"></div>
@@ -98,6 +121,16 @@
         </section>
 
         <section class="view" id="viewIdentity" hidden>
+                    <div class="page-head" data-tone="cool">
+                        <div class="page-head-row">
+                            <div>
+                                <span class="page-eyebrow">IDENTITY</span>
+                                <h2 class="page-title">记忆归属</h2>
+                                <p class="page-desc">切换个人空间或团队空间，已开启的客户端会跟着一起切换。</p>
+                            </div>
+                        </div>
+                        <span class="page-rule" aria-hidden="true"></span>
+                    </div>
                     <article class="profile">
                         <div class="profile-head">
                             <div class="profile-avatar" id="profileAvatar">·</div>
@@ -114,7 +147,7 @@
 
                     <section class="block">
                         <div class="block-head">
-                            <h2 class="block-title">记忆归属</h2>
+                            <h2 class="block-title">我的记忆空间</h2>
                             
                         </div>
                         <div class="list" id="identityOptions"></div>
@@ -129,6 +162,16 @@
 
                 <!-- 视图三：设置 -->
                 <section class="view" id="viewSettings" hidden>
+                    <div class="page-head" data-tone="cool">
+                        <div class="page-head-row">
+                            <div>
+                                <span class="page-eyebrow">SETTINGS</span>
+                                <h2 class="page-title">设置</h2>
+                                <p class="page-desc">界面布局与桌面悬浮球的偏好设置。</p>
+                            </div>
+                        </div>
+                        <span class="page-rule" aria-hidden="true"></span>
+                    </div>
                     <section class="block">
                         <div class="block-head"><h2 class="block-title">界面布局</h2></div>
                         <div class="list">
@@ -177,11 +220,18 @@
                 </section>
             <!-- 视图五：使用说明 -->
     <section class="view" id="viewGuide" hidden>
+                    <div class="page-head" data-tone="cool">
+                        <div class="page-head-row">
+                            <div>
+                                <span class="page-eyebrow">GUIDE</span>
+                                <h2 class="page-title">使用说明</h2>
+                                <p class="page-desc">按步骤把 AI 客户端接入 OpenViking 记忆。</p>
+                            </div>
+                        </div>
+                        <span class="page-rule" aria-hidden="true"></span>
+                    </div>
         <div class="block">
-            <div class="block-head">
-                <h2>使用说明</h2>
-                <p>按下面 7 步操作，即可把 AI 客户端接入 OpenViking 记忆。</p>
-            </div>
+
             <div id="guideSteps"></div>
         </div>
     </section>
@@ -288,9 +338,41 @@
                 <button class="icon-btn" id="caseDrawerClose" title="关闭">✕</button>
             </div>
             <div class="case-drawer-body" id="caseDrawerBody"></div>
+            <!-- 发布成功动画层 -->
+            <div class="publish-overlay" id="publishOverlay" hidden aria-live="polite">
+                <div class="publish-stage">
+                    <svg class="publish-ring" viewBox="0 0 72 72" aria-hidden="true">
+                        <circle class="publish-track" cx="36" cy="36" r="31"/>
+                        <circle class="publish-progress" cx="36" cy="36" r="31"/>
+                    </svg>
+                    <svg class="publish-check" viewBox="0 0 40 40" aria-hidden="true">
+                        <path d="M11 21 L18 28 L29 14"/>
+                    </svg>
+                    <span class="publish-spark p1"></span>
+                    <span class="publish-spark p2"></span>
+                    <span class="publish-spark p3"></span>
+                </div>
+                <div class="publish-title" id="publishTitle">正在分享…</div>
+                <div class="publish-sub" id="publishSub">正在写入全员共享区</div>
+            </div>            <div class="case-drawer-foot" id="caseDrawerFoot" hidden>
+                <span class="case-drawer-foot-hint" id="caseDraftHint"></span>
+                <button class="btn" id="caseDraftCancel">取消</button>
+                <button class="btn btn-primary" id="caseDraftPublish">确认分享</button>
+            </div>
         </aside>
     </div>
-    <script src="loader.js"></script>
+    <!-- 重复分享确认（团队记忆可能已被其他成员分享） -->
+    <div class="dup-confirm-mask" id="dupConfirmMask" hidden>
+        <div class="dup-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="dupConfirmTitle">
+            <div class="dup-confirm-icon">!</div>
+            <div class="dup-confirm-title" id="dupConfirmTitle">这个案例已被分享过</div>
+            <div class="dup-confirm-body" id="dupConfirmBody"></div>
+            <div class="dup-confirm-actions">
+                <button class="btn" id="dupConfirmCancel">取消</button>
+                <button class="btn btn-primary" id="dupConfirmOk">仍然分享</button>
+            </div>
+        </div>
+    </div>    <script src="loader.js"></script>
     <script src="settings.js"></script>
     <script src="markdown.js"></script>
     <script src="skills.js"></script>
