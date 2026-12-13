@@ -22,6 +22,8 @@ const ovkey = require("./ovkey");
 const desired = require("./desired");
 const { createFloatball, registerBallIpc } = require("./floatball");
 const { createJobTracker } = require("./agentjobs");
+const dshSessions = require("./dshsessions");
+const codexSessions = require("./codexsessions");
 const claudeCode = require("./clients/claude-code");
 const codexClient = require("./clients/codex");
 
@@ -772,7 +774,126 @@ if (!app.requestSingleInstanceLock()) {
         });
 
         // 团队钥匙：拉取 / 查看本机代管情况
-        ipcMain.handle("ov:agent:teamkeys", async () => {
+        // 个人用量：控制台按下发令牌反查 user，只回本人数据（App 拿不到管理 key）
+// 会话监控要走三条只读接口，用白名单挡掉任意路径
+const AGENT_GET_PATHS = new Set([
+  "api/agent/usage", "api/agent/sessions", "api/agent/session", "api/agent/load",
+  "api/agent/diagnostics",
+]);
+
+// ---------------- 客户端会话索引（DSH 等本机会话标题） ----------------
+
+const SESSION_SYNC_MS = 10 * 60 * 1000;
+
+/** 扫本机会话（只读标题/项目/时间，不读正文）：DSH + Codex 合并 */
+function scanLocalSessions() {
+  const merged = { sessions: [], scanned: 0, errors: 0, skippedDirect: 0, reused: 0, byClient: {} };
+  const scan = (client, fn) => {
+    try {
+      const result = fn();
+      merged.sessions.push(...(result.sessions || []));
+      merged.scanned += result.scanned || 0;
+      merged.errors += result.errors || 0;
+      merged.skippedDirect += result.skippedDirect || 0;
+      merged.reused += result.reused || 0;
+      merged.byClient[client] = (result.sessions || []).length;
+    } catch (error) {
+      merged.errors += 1;
+      merged.byClient[client] = 0;
+    }
+  };
+  scan("dsh", () => dshSessions.scanDshSessions({ limit: 300, frames: 300, maxAgeDays: 60 }));
+  scan("codex", () => codexSessions.scanCodexSessions({ limit: 300, maxAgeDays: 60 }));
+  return merged;
+}
+
+/** 把本机会话索引上报控制台；失败不打扰用户（下次再试） */
+async function syncSessionIndex() {
+  const config = readConfig();
+  if (!config.consoleUrl || !config.applyToken) {
+    return { ok: false, reason: "not-bound" };
+  }
+  const scan = scanLocalSessions();
+  const rows = scan.sessions.map((item) => ({
+    client: item.client,
+    session_id: item.session_id,
+    title: item.title,
+    title_source: item.title_source,
+    first_prompt: item.first_prompt,
+    cwd: item.cwd,
+    project: item.project,
+    started_at_ms: item.started_at_ms,
+    last_at_ms: item.last_at_ms,
+    turns: item.turns,
+    providers: item.providers || [],
+    interrupted: item.interrupted ? 1 : 0,
+  }));
+  if (!rows.length) return { ok: true, sent: 0, scanned: scan.scanned };
+  const base = String(config.consoleUrl || BUILTIN_CONSOLE_URL).replace(/\/+$/, "");
+  const result = await postJson(`${base}/api/agent/session-index`, {
+    token: config.applyToken,
+    sessions: rows,
+  });
+  return { ok: result.ok, sent: rows.length, scanned: scan.scanned,
+           reused: scan.reused || 0, skippedDirect: scan.skippedDirect || 0,
+           error: result.error || "" };
+}
+
+// 使用向导：凭姓名查自己的网关钥匙（登录页未绑定状态下用）
+ipcMain.handle("ov:key:lookup", async (_event, payload) => {
+  const name = String((payload && payload.name) || "").trim();
+  if (!name) throw new Error("请输入姓名");
+  const config = readConfig();
+  const base = String(config.consoleUrl || BUILTIN_CONSOLE_URL).replace(/\/+$/, "");
+  const result = await requestJson(base + "/",
+      `api/key/lookup?name=${encodeURIComponent(name)}`);
+  if (!result.ok) {
+    const msg = (result.body && result.body.error) || `查询失败（HTTP ${result.status}）`;
+    throw new Error(msg);
+  }
+  return result.body || {};
+});
+
+ipcMain.handle("ov:sessions:dsh", async () => scanLocalSessions());
+ipcMain.handle("ov:sessions:sync", async () => syncSessionIndex());
+
+ipcMain.handle("ov:agent:get", async (_event, payload) => {
+  const config = readConfig();
+  if (!config.consoleUrl || !config.applyToken) {
+    throw new Error("还没绑定控制台：请先在「身份」页完成绑定");
+  }
+  const apiPath = String((payload && payload.path) || "").replace(/^\/+/, "");
+  if (!AGENT_GET_PATHS.has(apiPath)) throw new Error(`不允许的接口：${apiPath}`);
+  const params = new URLSearchParams({ token: config.applyToken });
+  for (const [key, value] of Object.entries((payload && payload.params) || {})) {
+    if (value !== undefined && value !== null && value !== "") params.set(key, String(value));
+  }
+  const base = String(config.consoleUrl || BUILTIN_CONSOLE_URL).replace(/\/+$/, "");
+  const result = await requestJson(base + "/", `${apiPath}?${params.toString()}`);
+  if (!result.ok) {
+    throw new Error((result.body && result.body.error) || `读取失败（HTTP ${result.status}）`);
+  }
+  return result.body || {};
+});
+
+ipcMain.handle("ov:usage:get", async (_event, payload) => {
+  const config = readConfig();
+  if (!config.consoleUrl || !config.applyToken) {
+    throw new Error("还没绑定控制台：请先在「身份」页完成绑定");
+  }
+  const days = Math.max(1, Math.min(Number((payload && payload.days) || 7), 90));
+  const base = String(config.consoleUrl || BUILTIN_CONSOLE_URL).replace(/\/+$/, "");
+  const result = await requestJson(
+    base + "/",
+    `api/agent/usage?token=${encodeURIComponent(config.applyToken)}&days=${days}`,
+  );
+  if (!result.ok) {
+    throw new Error((result.body && result.body.error) || `读取用量失败（HTTP ${result.status}）`);
+  }
+  return result.body || {};
+});
+
+ipcMain.handle("ov:agent:teamkeys", async () => {
             const synced = await syncTeamKeys();
             const creds = store.readCredentials();
             const rows = Object.entries(creds.teamKeys).map(([teamId, item]) => ({
@@ -980,6 +1101,10 @@ if (!app.requestSingleInstanceLock()) {
         });
 
         createTray();
+
+  // 会话标题上报：启动 15 秒后一次，之后每 10 分钟一次（失败静默）
+  setTimeout(() => { syncSessionIndex().catch(() => {}); }, 15 * 1000);
+  setInterval(() => { syncSessionIndex().catch(() => {}); }, SESSION_SYNC_MS);
         createWindow();
         poll();
         pollTimer = setInterval(poll, POLL_MS);
