@@ -30,6 +30,11 @@ contextBridge.exposeInMainWorld("ovAgent", {
 
     // 本机应用信息
     getInfo: () => ipcRenderer.invoke("ov:app:info"),
+    getUsage: (payload) => ipcRenderer.invoke("ov:usage:get", payload),
+    agentGet: (payload) => ipcRenderer.invoke("ov:agent:get", payload),
+    scanDshSessions: () => ipcRenderer.invoke("ov:sessions:dsh"),
+    syncSessionIndex: () => ipcRenderer.invoke("ov:sessions:sync"),
+    lookupKey: (payload) => ipcRenderer.invoke("ov:key:lookup", payload),
     // 布局变化时同步最小窗口尺寸
     setLayoutMode: (payload) => ipcRenderer.invoke("ov:window:layout", payload),
     // 桌面悬浮球
@@ -74,4 +79,12 @@ contextBridge.exposeInMainWorld("ovAgent", {
     shareContent: (payload) => ipcRenderer.invoke("ov:share:content", payload),
     shareOriginal: (payload) => ipcRenderer.invoke("ov:share:original", payload),
     shareDistill: (payload) => ipcRenderer.invoke("ov:share:distill", payload),
+    sharePublish: (payload) => ipcRenderer.invoke("ov:share:publish", payload),
+    shareCheckDuplicate: (payload) => ipcRenderer.invoke("ov:share:checkDuplicate", payload),
+    // 悬浮球点「查看草稿」时，主进程推来的草稿内容
+    onDraft: (handler) => {
+        const listener = (_event, payload) => handler(payload);
+        ipcRenderer.on("ov:showDraft", listener);
+        return () => ipcRenderer.removeListener("ov:showDraft", listener);
+    },
 });
