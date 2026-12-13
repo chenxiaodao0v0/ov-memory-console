@@ -39,6 +39,7 @@ const NAV = [
     { id: "providers", label: "供应商" },
     { id: "skills", label: "技能" },
     { id: "share", label: "案例分享" },
+    { id: "usage", label: "统计" },
     { id: "identity", label: "身份" },
     { id: "guide", label: "使用说明" },
     { id: "settings", label: "设置" },
@@ -82,6 +83,9 @@ window.OVDetail.init({
 });
 
 /** 记忆归属列表与切换（实现在 identity.js）。 */
+if (window.OVUsage) window.OVUsage.init({ esc: (v) => esc(v) });
+if (window.OVWizard) window.OVWizard.init({ switchView });
+
 const identityView = window.OVIdentity.make({
     esc: (v) => esc(v),
     getBundle: () => state.bundle,
@@ -183,7 +187,15 @@ function switchView(name, save = true) {
     markActiveNav();
     window.scrollTo({ top: 0, behavior: "smooth" });
 
+    // 悬浮球点「查看草稿」→ 切到案例分享页并弹出草稿抽屉
+    if (window.ovAgent.onDraft) {
+        window.ovAgent.onDraft((payload) => {
+            switchView("share");
+            setTimeout(() => { if (window.OVShare) window.OVShare.showDraft(payload); }, 120);
+        });
+    }
     // 技能页首次进入才拉数据：teamai 的列表要读几十个目录，不该在启动时付这个成本
+    if (name === "usage" && window.OVUsage) window.OVUsage.render();
     if (name === "skills" && window.OVSkills) window.OVSkills.mount();
     if (name === "guide" && window.OVGuide) window.OVGuide.render();
     if (name === "share" && window.OVShare) window.OVShare.mount();
@@ -253,6 +265,72 @@ async function doBind() {
     } finally {
         $("bindBtn").disabled = false;
         $("bindBtn").textContent = "绑定";
+    }
+}
+
+/* ---------- 使用向导：登录页取 key ---------- */
+
+/** 展开/收起「取钥匙」小面板 */
+function toggleKeyLookup() {
+    const box = $("keyLookupBox");
+    if (!box) return;
+    box.hidden = !box.hidden;
+    if (!box.hidden) {
+        const input = $("keyLookupName");
+        if (input) input.focus();
+    }
+}
+
+/** 输入姓名 → 查询网关钥匙 → 一键填入绑定框 */
+async function doKeyLookup() {
+    const input = $("keyLookupName");
+    const resultBox = $("keyLookupResult");
+    const button = $("keyLookupBtn");
+    const name = String((input && input.value) || "").trim();
+    if (!name) { showLookupResult("请输入中文全名或 user_id", null); return; }
+    if (button) { button.disabled = true; button.textContent = "查询中…"; }
+    try {
+        const data = await window.ovAgent.lookupKey({ name });
+        showLookupResult(`找到 ${data.name}（${data.user_id}）`, data.key);
+    } catch (error) {
+        showLookupResult(error.message || "查询失败", null);
+    } finally {
+        if (button) { button.disabled = false; button.textContent = "查询"; }
+    }
+}
+
+function showLookupResult(message, key) {
+    const box = $("keyLookupResult");
+    if (!box) return;
+    box.hidden = false;
+    if (key) {
+        box.innerHTML = `<div class="lk-result-card">
+                <div class="lk-result-head">
+                    <span class="lk-result-check">✓</span>
+                    <span>${esc(message)}</span>
+                </div>
+                <div class="lk-key-label">你的网关钥匙</div>
+                <div class="key-lookup-key">${esc(key)}</div>
+                <button class="btn btn-block btn-primary" id="keyLookupFill">
+                    一键填入网关钥匙 <span>→</span>
+                </button>
+            </div>`;
+        const fill = $("keyLookupFill");
+        if (fill) {
+            fill.addEventListener("click", () => {
+                const target = $("bindGatewayKey");
+                if (target) {
+                    target.value = key;
+                    target.type = "text";   // 填入后短暂明文，让用户确认
+                }
+                const hint = $("bindHint");
+                if (hint) hint.textContent = "网关钥匙已填入，请填厂商钥匙后点「绑定身份」";
+                const vendor = $("bindVendorKey");
+                if (vendor) vendor.focus();
+            });
+        }
+    } else {
+        box.innerHTML = `<div class="key-lookup-msg is-error">${esc(message)}</div>`;
     }
 }
 
@@ -750,6 +828,18 @@ async function refresh() {
 /* ---------- 启动 ---------- */
 
 window.addEventListener("DOMContentLoaded", async () => {
+    // 启动过渡：先渲染精密仪器环，数据就绪后淡出
+    const boot = $("bootMask"), shell = $("shell");
+    if (window.OVLoader && $("bootLoader")) {
+        $("bootLoader").innerHTML = window.OVLoader.html("正在准备记忆空间", "cool");
+    }
+    if (shell) shell.classList.add("booting");
+    const finishBoot = () => {
+        if (!boot) return;
+        boot.classList.add("leaving");
+        if (shell) shell.classList.remove("booting");
+        setTimeout(() => { boot.hidden = true; }, 500);
+    };
     const info = await window.ovAgent.getInfo();
     state.appInfo = info;
     $("appVersion").textContent = "v" + info.version;
@@ -772,7 +862,21 @@ window.addEventListener("DOMContentLoaded", async () => {
         });
     });
     $("bindBtn").addEventListener("click", doBind);
+$("openKeyLookup").addEventListener("click", toggleKeyLookup);
+$("keyLookupBtn").addEventListener("click", doKeyLookup);
+$("keyLookupName").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") doKeyLookup();
+});
+document.querySelectorAll(".lk-example-btn").forEach((node) => {
+    node.addEventListener("click", () => {
+        $("keyLookupName").value = node.dataset.name || "";
+        $("keyLookupName").focus();
+    });
+});
     $("unbindBtn").addEventListener("click", doUnbind);
+function startWizard() { if (window.OVWizard) window.OVWizard.start(); }
+$("openWizard").addEventListener("click", startWizard);
+$("openWizardSide").addEventListener("click", startWizard);
     $("probeBtn").addEventListener("click", probe);
     $("reapplyClientsBtn").addEventListener("click", reapplyClients);
     $("backBtn").addEventListener("click", closeDetail);
@@ -801,6 +905,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     // 没绑过身份就先绑定；绑过就直接进主界面
     if (!config.applyToken || !config.userId) {
         showBind("");
+        finishBoot();
         $("bindGatewayKey").focus();
         return;
     }
@@ -808,6 +913,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     showMain();
     switchView(state.view, false);
     await refresh();
+    finishBoot();
 
     // 每次打开都刷新一次模型目录（不阻塞主流程，失败会重试）
     await refreshModels({ quiet: true });
