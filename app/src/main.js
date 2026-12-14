@@ -18,6 +18,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const { createStore, maskKey } = require("./store");
 const gatewaykeys = require("./gatewaykeys");
+const transcript = require("./transcript");
 const ovkey = require("./ovkey");
 const desired = require("./desired");
 const { createFloatball, registerBallIpc } = require("./floatball");
@@ -777,8 +778,8 @@ if (!app.requestSingleInstanceLock()) {
         // 个人用量：控制台按下发令牌反查 user，只回本人数据（App 拿不到管理 key）
 // 会话监控要走三条只读接口，用白名单挡掉任意路径
 const AGENT_GET_PATHS = new Set([
-  "api/agent/usage", "api/agent/sessions", "api/agent/session", "api/agent/load",
-  "api/agent/diagnostics",
+  "api/agent/usage", "api/agent/sessions", "api/agent/sessions/clients",
+  "api/agent/session", "api/agent/load", "api/agent/diagnostics",
 ]);
 
 // ---------------- 客户端会话索引（DSH 等本机会话标题） ----------------
@@ -854,6 +855,14 @@ ipcMain.handle("ov:key:lookup", async (_event, payload) => {
   return result.body || {};
 });
 
+// 读本机会话的完整对话（只在 App 里显示，不上传控制台）
+ipcMain.handle("ov:sessions:transcript", async (_event, payload) => {
+  const client = String((payload && payload.client) || "").toLowerCase();
+  const sessionId = String((payload && payload.sessionId) || "");
+  if (!client || !sessionId) throw new Error("缺少 client 或 sessionId");
+  return transcript.readTranscript({ client, sessionId });
+});
+
 ipcMain.handle("ov:sessions:dsh", async () => scanLocalSessions());
 ipcMain.handle("ov:sessions:sync", async () => syncSessionIndex());
 
@@ -885,7 +894,8 @@ ipcMain.handle("ov:usage:get", async (_event, payload) => {
   const base = String(config.consoleUrl || BUILTIN_CONSOLE_URL).replace(/\/+$/, "");
   const result = await requestJson(
     base + "/",
-    `api/agent/usage?token=${encodeURIComponent(config.applyToken)}&days=${days}`,
+    `api/agent/usage?token=${encodeURIComponent(config.applyToken)}&days=${days}`
+      + (payload && payload.refresh ? "&refresh=1" : ""),
   );
   if (!result.ok) {
     throw new Error((result.body && result.body.error) || `读取用量失败（HTTP ${result.status}）`);
