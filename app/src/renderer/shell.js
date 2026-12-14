@@ -304,17 +304,9 @@ function showLookupResult(message, key) {
     if (!box) return;
     box.hidden = false;
     if (key) {
-        box.innerHTML = `<div class="lk-result-card">
-                <div class="lk-result-head">
-                    <span class="lk-result-check">✓</span>
-                    <span>${esc(message)}</span>
-                </div>
-                <div class="lk-key-label">你的网关钥匙</div>
-                <div class="key-lookup-key">${esc(key)}</div>
-                <button class="btn btn-block btn-primary" id="keyLookupFill">
-                    一键填入网关钥匙 <span>→</span>
-                </button>
-            </div>`;
+        box.innerHTML = `<div class="key-lookup-msg">${esc(message)}</div>
+            <div class="key-lookup-key">${esc(key)}</div>
+            <button class="btn btn-small btn-primary" id="keyLookupFill">一键填入网关钥匙</button>`;
         const fill = $("keyLookupFill");
         if (fill) {
             fill.addEventListener("click", () => {
@@ -866,12 +858,6 @@ $("openKeyLookup").addEventListener("click", toggleKeyLookup);
 $("keyLookupBtn").addEventListener("click", doKeyLookup);
 $("keyLookupName").addEventListener("keydown", (event) => {
     if (event.key === "Enter") doKeyLookup();
-});
-document.querySelectorAll(".lk-example-btn").forEach((node) => {
-    node.addEventListener("click", () => {
-        $("keyLookupName").value = node.dataset.name || "";
-        $("keyLookupName").focus();
-    });
 });
     $("unbindBtn").addEventListener("click", doUnbind);
 function startWizard() { if (window.OVWizard) window.OVWizard.start(); }
