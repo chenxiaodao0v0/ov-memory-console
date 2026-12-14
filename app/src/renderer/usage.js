@@ -17,6 +17,10 @@
     let tab = "stats";          // stats = 用量，sessions = 会话
     let sessionDays = 30;       // 会话默认看最近 30 天（只算走网关的会话，比较稀疏）
     let openSession = "";       // 展开中的会话 id
+    // 当前按哪个客户端看会话（空 = 全部）。像 magpie 的客户端切换。
+    let sessionClient = "";
+    let lastSessionsData = null;   // 供客户端切换时重渲染
+    let lastClientsData = null;
 
     function fmtNumber(value) {
         const n = Number(value || 0);
@@ -134,18 +138,8 @@
 
     const STATUS_LABEL = { ok: "正常", slow: "偏慢", error: "异常" };
 
-    const TITLE_SOURCE_LABEL = {
-        user: "你命名的", provider: "自动命名", fallback: "首条消息",
-    };
-
-    function titleSourceBadge(item) {
-        if (!item.client_title) return "";
-        const label = TITLE_SOURCE_LABEL[item.client_title_source] || "本机会话";
-        const CLIENT_LABEL = { dsh: "DSH", codex: "Codex" };
-        const client = CLIENT_LABEL[item.client] || item.client || "";
-        return `<span class="usage-title-badge">${deps.esc(label)}${
-            client ? " · " + deps.esc(client) : ""}</span>`;
-    }
+    // 标题来源徽章（「你命名的 · DSH」）已按使用方要求去掉：
+    // 客户端归属由顶部卡片筛选表达，行内不再重复。
 
     function statusBadge(item) {
         // 只有客户端明确说「最后一个回合没结束」才标中断；关联不上就不猜
@@ -166,7 +160,6 @@
             <div class="usage-session-main">
                 <span class="usage-session-caret" aria-hidden="true">›</span>
                 <span class="usage-session-title">${deps.esc(title)}</span>
-                ${titleSourceBadge(item)}
                 <span class="usage-session-rounds">${item.requests} 轮</span>
                 ${statusBadge(item)}
             </div>
@@ -177,10 +170,56 @@
         </div>`;
     }
 
-    function renderSessions(data) {
+    /** 每个客户端的会话概览：一眼看出哪个客户端在跑、跑得慢不慢 */
+    /** 客户端切换卡：点一张只看这个客户端的会话，再点「全部」恢复 */
+    function clientStrip(clients, totalSessions) {
+        const list = (clients && clients.clients) || [];
+        if (!list.length) return "";
+        const all = `<button class="client-card${sessionClient ? "" : " is-active"}"
+                data-client="" title="看全部客户端">
+            <div class="client-name">全部</div>
+            <div class="client-main">${fmtNumber(totalSessions || 0)} 个会话</div>
+            <div class="client-sub">点客户端卡片可只看它</div>
+        </button>`;
+        const cards = list.map((item) => {
+            const key = item.client || "unknown";
+            return `<button class="client-card${sessionClient === key ? " is-active" : ""}"
+                    data-client="${deps.esc(key)}"
+                    title="只看 ${deps.esc(item.label || key)} 的会话">
+                <div class="client-name">${deps.esc(item.label || item.client)}</div>
+                <div class="client-main">${fmtNumber(item.sessions)} 会话 · ${fmtNumber(item.requests)} 请求</div>
+                <div class="client-sub">
+                    平均 ${fmtDuration(item.avg_duration_ms)}
+                    ${item.slow_requests ? ` · 慢 ${fmtNumber(item.slow_requests)}` : ""}
+                    ${item.errors ? ` · 错 ${fmtNumber(item.errors)}` : ""}
+                </div>
+                <div class="client-sub">输入 ${fmtNumber(item.input_tokens)} · 输出 ${fmtNumber(item.output_tokens)}</div>
+            </button>`;
+        }).join("");
+        return `<div class="client-strip">${all}${cards}</div>`;
+    }
+
+    /** 卡片点击：切换客户端筛选（纯前端，立即生效） */
+    function bindClientStrip(box) {
+        box.querySelectorAll("[data-client]").forEach((node) => {
+            node.addEventListener("click", () => {
+                const key = node.dataset.client || "";
+                sessionClient = sessionClient === key ? "" : key;
+                renderSessions(lastSessionsData, lastClientsData);
+            });
+        });
+    }
+
+    function renderSessions(data, clients) {
         const box = $("sessionsBody");
         if (!box) return;
-        const items = (data && data.sessions) || [];
+        lastSessionsData = data;
+        lastClientsData = clients;
+        const all = (data && data.sessions) || [];
+        // 按客户端筛选（点卡片切换）；筛选后仍保持「最后活动倒序」
+        const items = sessionClient
+            ? all.filter((item) => (item.client || "unknown") === sessionClient)
+            : all;
         const named = items.filter((i) => i.client_title).length;
         const head = `<div class="usage-session-head">
             <span class="usage-session-range">
@@ -188,24 +227,31 @@
                     data-session-days="${days}">${days} 天</button>`).join("")}
             </span>
             <span class="usage-session-count" title="慢阈值 ${fmtDuration(data.slow_threshold_ms)}（近 7 天 p95）">
-                ${items.length} 个会话 · 命名 ${named}/${items.length}</span>
+                ${items.length} 个会话 · 命名 ${named}/${items.length}${sessionClient ? ` · 只看 ${deps.esc(sessionClient)}` : ""}</span>
             <span class="usage-session-actions">
                 <button class="usage-link" data-session-sync>刷新</button>
             </span>
         </div>`;
+        const strip = clientStrip(clients, all.length);
         if (!items.length) {
-            box.innerHTML = head + `<div class="usage-empty">
-                <div class="usage-empty-title">最近 ${sessionDays} 天还没有会话</div>
-                <div class="usage-empty-hint">站里有人用过 AI 工具后，这里会出现会话记录
-                    （数据来自网关请求日志，约 1 分钟延迟）。</div>
+            const filteredOut = sessionClient && all.length > 0;
+            box.innerHTML = head + strip + `<div class="usage-empty">
+                <div class="usage-empty-title">${filteredOut
+                    ? `「${deps.esc(sessionClient)}」最近 ${sessionDays} 天没有会话`
+                    : `最近 ${sessionDays} 天还没有会话`}</div>
+                <div class="usage-empty-hint">${filteredOut
+                    ? "点上面「全部」看其它客户端的会话。"
+                    : "站里有人用过 AI 工具后，这里会出现会话记录（数据来自网关请求日志，约 1 分钟延迟）。"}</div>
             </div>`;
+            bindClientStrip(box);
             return;
         }
         const abnormal = items.filter((item) => item.status === "error").length;
         // 与徽章同口径（会话级：平均耗时 > p95），不要用「有任一慢请求」计数
         const slow = items.filter((item) => item.status === "slow").length;
-        box.innerHTML = head + `
+        box.innerHTML = head + strip + `
             <div class="usage-session-list">${items.map(sessionRow).join("")}</div>`;
+        bindClientStrip(box);
         box.querySelectorAll(".usage-session").forEach((node) => {
             node.addEventListener("click", () => toggleSession(node));
         });
@@ -283,6 +329,63 @@
         return String(value).replace(/["\\]/g, "\\$&");
     }
 
+    // 对话正文：只在本机读、只在本机显示（magpie 的 transcript 同理）
+    const TALK_ROLE_LABEL = { user: "你", assistant: "助手", tool: "工具", system: "系统" };
+    const TALK_KIND_LABEL = { thinking: "思考", tool_call: "工具调用", tool_result: "工具结果" };
+
+    function talkPartHtml(part) {
+        const head = [TALK_ROLE_LABEL[part.role] || part.role || "",
+                      TALK_KIND_LABEL[part.kind] || "",
+                      part.name ? part.name : ""].filter(Boolean).join(" · ");
+        return `<div class="usage-talk-part is-${deps.esc(part.role || "other")}">
+            <div class="usage-talk-head">${deps.esc(head)}</div>
+            <pre class="usage-talk-text">${deps.esc(part.text)}</pre>
+        </div>`;
+    }
+
+    async function loadTranscript(detail, box) {
+        const node = box.querySelector("#usageTalk");
+        const note = box.querySelector("#usageTalkNote");
+        const button = box.querySelector("#usageTalkBtn");
+        if (!node) return;
+        if (!node.hidden) { node.hidden = true; return; }   // 再点一下收起
+        // 互斥：打开对话就先收起明细
+        const detailBody = box.querySelector("#usageDetailBody");
+        const detailToggle = box.querySelector("#usageDetailToggle");
+        if (detailBody && !detailBody.hidden) {
+            detailBody.hidden = true;
+            if (detailToggle) detailToggle.textContent = "展开明细";
+        }
+        const item = ((lastSessionsData && lastSessionsData.sessions) || [])
+            .find((row) => row.session === detail.session);
+        const client = (item && item.client) || "";
+        // 网关 session id 可能不等于本机会话 id（anonymous-*），优先用匹配到的那一个
+        const localId = (item && item.client_session_id) || detail.session;
+        if (!client) {
+            if (note) note.textContent = "这个会话没关联到本机客户端（可能不是本机跑的）";
+            return;
+        }
+        if (button) { button.disabled = true; button.textContent = "读取中…"; }
+        try {
+            const result = await window.ovAgent.readTranscript({ client, sessionId: localId });
+            if (!result.found) {
+                if (note) note.textContent = "本机找不到这个会话文件";
+                return;
+            }
+            node.innerHTML = (result.omitted
+                ? `<div class="usage-talk-cut">前面 ${fmtNumber(result.omitted)} 条省略，只看最近部分</div>`
+                : "")
+                + result.parts.map(talkPartHtml).join("")
+                + (result.cut ? '<div class="usage-talk-cut">正文过长，后面部分未显示</div>' : "");
+            node.hidden = false;
+            if (note) note.textContent = `${fmtNumber(result.parts.length)} 条 · 来自 ${result.file}`;
+        } catch (error) {
+            if (note) note.textContent = `读取失败：${error.message}`;
+        } finally {
+            if (button) { button.disabled = false; button.textContent = "查看对话"; }
+        }
+    }
+
     function renderSessionDetail(detail, node) {
         const box = node || $("sessionDetail");
         if (!box) return;
@@ -306,37 +409,139 @@
             `<li><span class="usage-signal-kind">${deps.esc(item.kind)}</span>
                 ${deps.esc(item.text)}
                 <span class="usage-signal-conf">${deps.esc(item.confidence)}</span></li>`).join("");
-        box.innerHTML = `<div class="usage-detail-inner">
-            <div class="usage-block-head">
-                <span class="usage-block-title">会话明细</span>
-                <span class="usage-block-hint">${detail.totals.requests} 轮 ·
-                    ${detail.totals.errors} 个错误 · 慢 ${detail.totals.slow_requests} 轮</span>
-            </div>
-            <div class="usage-req-list">${rows}</div>
+        // 每模型明细（对齐 magpie 的 Models / Unpriced）：花了 token 但没配价格显示「—」
+        const modelRows = (detail.models || []).map((item) => `
+            <tr>
+                <td class="usage-model-name">${deps.esc(item.model)}</td>
+                <td class="usage-num">${fmtNumber(item.requests)}</td>
+                <td class="usage-num">${fmtNumber(item.input_tokens)}</td>
+                <td class="usage-num">${fmtNumber(item.output_tokens)}</td>
+                <td class="usage-num">${item.cached_tokens ? fmtNumber(item.cached_tokens) : "—"}</td>
+                <td class="usage-num${item.cost === null ? " is-unpriced" : ""}">${item.cost === null
+                    ? `<span title="价格表里没有这个模型，不能算成 0 元">—</span>`
+                    : `¥${Number(item.cost).toFixed(4)}`}</td>
+            </tr>`).join("");
+        const unpriced = Number(detail.unpriced_models || 0);
+        const modelsBlock = modelRows ? `
             <div class="usage-block-head is-spaced">
-                <span class="usage-block-title">为什么慢（推断）</span>
+                <span class="usage-block-title">按模型</span>
+                <span class="usage-block-hint">${(detail.models || []).length} 个模型${unpriced
+                    ? ` · ${unpriced} 个未配价格` : ""}</span>
             </div>
-            <ul class="usage-notes">${signals}</ul>
-            <div class="usage-note-line">归因是推断：网关日志没有首字耗时和网关自身开销，
-                只能给出「高/中/低」置信度。</div>
+            <table class="usage-model-table">
+                <thead><tr><th>模型</th><th>请求</th><th>输入</th><th>输出</th><th>缓存</th><th>成本</th></tr></thead>
+                <tbody>${modelRows}</tbody>
+            </table>` : "";
+        // 上下文占用曲线（magpie 的 Context 行）：每轮一个点，峰值标百分比
+        const ctx = detail.context_series || [];
+        const peak = Number(detail.context_peak || 0);
+        const peakTone = peak >= 0.9 ? "is-danger" : peak >= 0.7 ? "is-warn" : "";
+        const ctxBlock = ctx.length ? `
+            <div class="usage-block-head is-spaced">
+                <span class="usage-block-title">上下文占用</span>
+                <span class="usage-block-hint">峰值 ${(peak * 100).toFixed(0)}% ·
+                    ${fmtNumber(ctx[0].context_window || 0)} 窗口</span>
+            </div>
+            <div class="ctx-chart">
+                ${ctx.map((point) => `<i data-fill="${Math.max(Math.round(point.fill * 100), 1)}"
+                    class="ctx-bar ${peakTone}" title="${deps.esc(point.at.slice(11, 19))} ·
+                        ${fmtNumber(point.context_tokens)} / ${fmtNumber(point.context_window)}"></i>`).join("")}
+            </div>` : "";
+        // 先只给一行摘要：明细默认折叠，点「展开明细」才铺开（避免一屏全是数据）
+        const peakFill = Number(detail.context_peak || 0);
+        const summary = [
+            `${detail.totals.requests} 轮`,
+            detail.totals.errors ? `错误 ${detail.totals.errors}` : "",
+            detail.totals.slow_requests ? `慢 ${detail.totals.slow_requests} 轮` : "",
+            (detail.models || []).length ? `${detail.models.length} 个模型` : "",
+            peakFill ? `上下文峰值 ${(peakFill * 100).toFixed(0)}%` : "",
+        ].filter(Boolean).join(" · ");
+        box.innerHTML = `<div class="usage-detail-inner">
+            <div class="usage-session-head">
+                <span class="usage-block-title">会话明细</span>
+                <span class="usage-session-count">${deps.esc(summary)}</span>
+                <span class="usage-session-actions">
+                    <button class="usage-link" id="usageDetailToggle">展开明细</button>
+                    <button class="usage-link" id="usageTalkBtn">查看对话</button>
+                </span>
+            </div>
+            <div class="usage-detail-body" id="usageDetailBody" hidden>
+                <div class="usage-req-list">${rows}</div>
+                ${modelsBlock}
+                ${ctxBlock}
+                <div class="usage-block-head is-spaced">
+                    <span class="usage-block-title">为什么慢（推断）</span>
+                </div>
+                <ul class="usage-notes">${signals}</ul>
+                <div class="usage-note-line">归因是推断：网关日志没有首字耗时和网关自身开销，
+                    只能给出「高/中/低」置信度。</div>
+            </div>
+            <div class="usage-talk-note" id="usageTalkNote"></div>
+            <div class="usage-talk" id="usageTalk" hidden></div>
         </div>`;
-        // CSP 只允许 CSSOM 改样式：柱条宽度在这里落
-        box.querySelectorAll(".usage-req-bar i").forEach((bar) => {
-            const width = Number(bar.dataset.width || 0);
-            bar.style.width = `${width}%`;
-        });
+        const talkButton = box.querySelector("#usageTalkBtn");
+        if (talkButton) {
+            talkButton.addEventListener("click", async (event) => {
+                event.stopPropagation();
+                await loadTranscript(detail, box);
+            });
+        }
+        const toggle = box.querySelector("#usageDetailToggle");
+        if (toggle) {
+            toggle.addEventListener("click", (event) => {
+                event.stopPropagation();
+                const body = box.querySelector("#usageDetailBody");
+                if (!body) return;
+                // 互斥：明细和对话正文同一时间只展开一个
+                const talk = box.querySelector("#usageTalk");
+                const note = box.querySelector("#usageTalkNote");
+                if (!body.hidden || !talk) { /* 即将展开 */ }
+                if (body.hidden) {
+                    if (talk) talk.hidden = true;
+                    if (note) note.textContent = "";
+                }
+                body.hidden = !body.hidden;
+                toggle.textContent = body.hidden ? "展开明细" : "收起明细";
+                // 展开后再落柱条尺寸（隐藏时算不出高度）
+                if (!body.hidden) {
+                    box.querySelectorAll(".usage-req-bar i").forEach((bar) => {
+                        bar.style.width = `${Number(bar.dataset.width || 0)}%`;
+                    });
+                    box.querySelectorAll(".ctx-bar").forEach((bar) => {
+                        bar.style.height = `${Math.min(Number(bar.dataset.fill || 0), 100)}%`;
+                    });
+                }
+            });
+        }
     }
 
     function renderStats(stats) {
         const box = $("usageBody");
         if (!box) return;
         if (!stats || !stats.has_data) {
-            box.innerHTML = `<div class="usage-empty">
-                <div class="usage-empty-title">还没有统计数据</div>
-                <div class="usage-empty-hint">App 会跟随控制台每 10 分钟采集一次网关请求日志；
-                    刚开始用（或刚装上）时这里会空一段时间。</div>
-            </div>`;
-            return;
+                // 空不能只说「没数据」：要分清「这个账号确实还没请求」和「请求归不到人」
+                const attr = stats.attribution || {};
+                const total = Number(attr.total || 0);
+                const orphan = Number(attr.orphan || 0);
+                const who = stats.user_id ? `「${stats.user_id}」` : "这个账号";
+                const collected = (stats.freshness && stats.freshness.collected_at)
+                    || (stats.attribution && stats.attribution.collected_at) || "";
+                let reason;
+                if (!total) {
+                    reason = "控制台还没采到任何请求日志——先用任意客户端发一次请求，再点「刷新」。";
+                } else if (orphan >= total) {
+                    reason = `采到 ${total} 条请求，但全部归不到人：采集时读不到网关钥匙目录`
+                        + "（root key 权限或 OV 接口不通），请管理员看控制台日志里的「读网关钥匙目录失败」。";
+                } else {
+                    reason = `近 ${stats.days || 7} 天采到 ${total} 条请求，但没有一条属于${who}——`
+                        + "确认客户端用的是本人的网关钥匙；换绑后需要重开客户端会话。";
+                }
+                box.innerHTML = `<div class="usage-empty">
+                    <div class="usage-empty-title">还没有${who}的统计数据</div>
+                    <div class="usage-empty-hint">${reason}</div>
+                    <div class="usage-empty-meta">${collected ? `数据采集到 ${collected.replace("T", " ").slice(0, 16)}` : "控制台尚未采集"} · 每 60 秒自动采集，打开本页也会立即拉一次</div>
+                </div>`;
+                return;
         }
         const totals = stats.totals || {};
         const cache = stats.cache || {};
@@ -376,13 +581,27 @@
                 <ul class="usage-notes">
                     <li>缓存命中率 = <code>cached_tokens / input_tokens</code>（输入已包含缓存部分，与网关口径一致）。</li>
                     <li>首轮请求通常没有缓存，续轮才会命中 —— 所以不把首轮算 0% 显示。</li>
-                    <li>数据来自网关请求日志，由控制台每 10 分钟采集并落本地历史（网关只保留 30 天）。</li>
+                    <li>数据来自网关请求日志，由控制台每 60 秒采集并落本地历史（网关只保留 30 天）；打开本页会自动拉取一次，也可点右上角「刷新」。</li>
                     <li>只显示你自己的请求：用你的 ov 钥匙发出的才算。</li>
                     <li>成本口径：未缓存输入 + 输出 + 缓存写（缓存读是否计费按配置开关）。
                         未配置价格的模型记 0，不猜。</li>
                 </ul>
             </div>`;
         applyChartMetrics(box);
+    }
+
+    /** 「数据更新于 X 前」：让用户知道这个数是什么时候的，不用猜 */
+    function showFreshness(freshness) {
+        const node = $("usageFreshness");
+        if (!node) return;
+        const stamp = Date.parse((freshness && freshness.collected_at) || "");
+        if (!stamp) { node.textContent = ""; return; }
+        const minutes = Math.max(0, Math.round((Date.now() - stamp) / 60000));
+        const interval = Math.round(((freshness && freshness.interval_seconds) || 60) / 60);
+        const ago = minutes < 1 ? "刚刚" : minutes < 60 ? `${minutes} 分钟前` : `${Math.round(minutes / 60)} 小时前`;
+        node.textContent = `数据更新于 ${ago}`;
+        node.title = `控制台每 ${interval} 分钟从网关采集一次；点「刷新」可立即拉取`;
+        node.classList.toggle("is-stale", minutes > Math.max(2, interval * 2));
     }
 
     async function load() {
@@ -393,10 +612,17 @@
         }
         loading = true;
         try {
-            const stats = await window.ovAgent.getUsage({ days });
-            renderStats(stats);
+            // 两段式：先渲染缓存，再后台刷新（打开即出数，不干等网关）
+            const cached = await window.ovAgent.getUsage({ days });
+            renderStats(cached);
             const range = $("usageRange");
             if (range) range.textContent = `近 ${days} 天`;
+            showFreshness(cached.freshness);
+            window.ovAgent.getUsage({ days, refresh: true }).then((fresh) => {
+                if (!fresh || !fresh.totals) return;
+                renderStats(fresh);
+                showFreshness(fresh.freshness);
+            }).catch(() => { /* 后台刷新失败就继续显示缓存 */ });
         } catch (error) {
             if (body) {
                 body.innerHTML = `<div class="usage-error">读取失败：${deps.esc(error.message || error)}</div>`;
@@ -407,6 +633,21 @@
     }
 
     function bindRange() {
+        const refreshBtn = $("usageRefresh");
+        if (refreshBtn && !refreshBtn.dataset.bound) {
+            refreshBtn.addEventListener("click", () => {
+                const original = refreshBtn.textContent;
+                refreshBtn.disabled = true;
+                refreshBtn.textContent = "拉取中…";
+                // 强制刷新：清掉 loading 锁，允许重复拉取
+                loading = false;
+                load().finally(() => {
+                    refreshBtn.textContent = original;
+                    refreshBtn.disabled = false;
+                });
+            });
+            refreshBtn.dataset.bound = "1";
+        }
         document.querySelectorAll("[data-usage-days]").forEach((btn) => {
             btn.addEventListener("click", () => {
                 days = Number(btn.dataset.usageDays) || 7;
@@ -424,10 +665,16 @@
             box.innerHTML = '<div class="usage-loading">正在读取你的会话…</div>';
         }
         try {
-            const data = await window.ovAgent.agentGet({
-                path: "api/agent/sessions", params: { days: sessionDays, limit: 50 },
-            });
-            renderSessions(data);
+            const [data, clients] = await Promise.all([
+                window.ovAgent.agentGet({
+                    path: "api/agent/sessions", params: { days: sessionDays, limit: 50 },
+                }),
+                // 按客户端分解（口径对齐 magpie：会话 = 客户端 + 会话 id；空会话不计）
+                window.ovAgent.agentGet({
+                    path: "api/agent/sessions/clients", params: { days: sessionDays },
+                }).catch(() => ({ clients: [] })),
+            ]);
+            renderSessions(data, clients);
         } catch (error) {
             if (box) box.innerHTML = `<div class="usage-error">读取失败：${deps.esc(error.message || error)}</div>`;
         }
@@ -665,10 +912,17 @@
             box.innerHTML = '<div class="usage-loading">正在读取诊断数据…</div>';
         }
         try {
-            const data = await window.ovAgent.agentGet({
+            // 两段式：先渲染已有数据（毫秒级），再后台拉最新（网关慢也不挡页面）
+            const cached = await window.ovAgent.agentGet({
                 path: "api/agent/diagnostics", params: { days: sessionDays, minutes: 30 },
             });
-            renderDiagnostics(data);
+            renderDiagnostics(cached);
+            window.ovAgent.agentGet({
+                path: "api/agent/diagnostics",
+                params: { days: sessionDays, minutes: 30, refresh: true },
+            }).then((fresh) => {
+                if (fresh && fresh.totals) renderDiagnostics(fresh);
+            }).catch(() => { /* 后台刷新失败就继续显示缓存 */ });
         } catch (error) {
             if (box) box.innerHTML = `<div class="usage-error">读取失败：${deps.esc(error.message || error)}</div>`;
         }
@@ -701,10 +955,26 @@
         });
     }
 
+    let autoTimer = null;
+
+    /** 自动刷新：统计/诊断页停留时每 30 秒清一次缓存并重拉，用户不用切页 */
+    function startAutoRefresh() {
+        if (autoTimer) return;
+        if (typeof setInterval !== "function") return;   // 冒烟用的 vm 沙箱没有定时器
+
+        autoTimer = setInterval(() => {
+            if (document.hidden) return;
+            loading = false;
+            if (tab === "diag") loadDiagnostics().catch(() => {});
+            else if (tab === "stats") load().catch(() => {});
+        }, 30000);
+    }
+
     function mount() {
         bindRange();
         bindTabs();
         switchTab(tab);
+        startAutoRefresh();
     }
 
     window.OVUsage = {
@@ -717,8 +987,8 @@
             applyChartMetrics(root);
         },
         // 给冒烟测试用：会话页签的两个渲染函数
-        renderSessionsForTest(data) {
-            renderSessions(data);
+        renderSessionsForTest(data, clients) {
+            renderSessions(data, clients);
         },
         renderSessionDetailForTest(detail, node) {
             renderSessionDetail(detail, node);
