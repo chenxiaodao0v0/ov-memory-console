@@ -88,7 +88,35 @@ function sessionsDir() {
     return path.join(dshRoot(), "sessions");
 }
 
-/** 列出所有会话文件：<root>/sessions/<编码cwd>/<session-id>/session.v4.jsonl.zstd */
+/* 会话文件名是**带格式版本**的：session.jsonl.zstd（v0）、session.v1..vN.jsonl.zstd。
+ * DSH 自己的代码是 `generation === 0 ? "session.jsonl" : \`session.v${generation}.jsonl\``，
+ * 也就是版本会随 DSH 升级变化。写死 v4 的后果：老版本会话读不到、DSH 升到 v5 后
+ * 全部会话静默消失。所以这里按目录实际存在的文件挑**版本最高**的那个。 */
+const SESSION_FILE_RE = /^session(?:\.v(\d+))?\.jsonl\.zstd$/;
+
+/** 从目录里挑版本最高的会话文件名（v4 > v3 > ... > v0/none），没有就返回 "" */
+function pickSessionFile(dir) {
+    let names;
+    try {
+        names = fs.readdirSync(dir);
+    } catch (error) {
+        return "";
+    }
+    let best = "";
+    let bestVersion = -1;
+    for (const name of names) {
+        const match = SESSION_FILE_RE.exec(name);
+        if (!match) continue;
+        const version = match[1] ? Number(match[1]) : 0;
+        if (version > bestVersion) {
+            best = name;
+            bestVersion = version;
+        }
+    }
+    return best;
+}
+
+/** 列出所有会话文件：<root>/sessions/<编码cwd>/<session-id>/session[.vN].jsonl.zstd */
 function listSessionFiles(limit) {
     const root = sessionsDir();
     const out = [];
@@ -109,13 +137,16 @@ function listSessionFiles(limit) {
         }
         for (const entry of entries) {
             if (!entry.isDirectory()) continue;
-            const file = path.join(dir, entry.name, "session.v4.jsonl.zstd");
+            const dirPath = path.join(dir, entry.name);
+            const name = pickSessionFile(dirPath);
+            if (!name) continue;          // 目录在但没有会话文件（空会话）
+            const file = path.join(dirPath, name);
             try {
                 const stat = fs.statSync(file);
                 out.push({ file, sessionDir: entry.name, workspace: workspace.name,
                            size: stat.size, mtimeMs: stat.mtimeMs });
             } catch (error) {
-                continue;                 // 目录在但没有会话文件（空会话）
+                continue;
             }
         }
     }
@@ -360,4 +391,5 @@ function scanDshSessions(options) {
 }
 
 module.exports = { scanDshSessions, decodeFrames, extractSession, listSessionFiles,
+                   pickSessionFile,
                    collectProviders, isInterrupted, GATEWAY_PROVIDERS };

@@ -146,7 +146,10 @@ function renderNav() {
         + `<span class="nav-label">${esc(item.label)}</span></button>`).join("");
     $("navSide").innerHTML = html;
     $("navTop").innerHTML = html;
-    document.querySelectorAll("[data-view]").forEach((btn) => {
+    // 只绑导航按钮：`[data-view]` 还会命中 #shell 和各个 .view 容器，
+    // 于是点页面任意位置都会冒泡到 #shell 触发一次「切换视图」→ 整页重渲染
+    // （表现为点会话行时下方明细连续闪动）。
+    document.querySelectorAll("#navSide .nav-item, #navTop .nav-item").forEach((btn) => {
         btn.addEventListener("click", () => switchView(btn.dataset.view));
     });
     markActiveNav();
@@ -162,9 +165,14 @@ function viewElement(id) {
     return $("view" + id.charAt(0).toUpperCase() + id.slice(1));
 }
 
+// 已经渲染过的视图：同一视图重复调用时不再重建 DOM
+// （统计页一旦重建，展开的会话明细就会闪动）
+const renderedViews = new Set();
+
 function switchView(name, save = true) {
     if (!NAV.some((item) => item.id === name)) return;
     const changed = state.view !== name;
+    const firstRender = !renderedViews.has(name);
     state.view = name;
     if (save) localStorage.setItem(VIEW_KEY, name);
     $("shell").dataset.view = name;
@@ -194,6 +202,10 @@ function switchView(name, save = true) {
             setTimeout(() => { if (window.OVShare) window.OVShare.showDraft(payload); }, 120);
         });
     }
+    // 同一视图且已渲染过：不重渲染（避免丢掉展开的会话明细）；首次进入仍要渲染
+    if (!changed && !firstRender) return;
+    renderedViews.add(name);
+
     // 技能页首次进入才拉数据：teamai 的列表要读几十个目录，不该在启动时付这个成本
     if (name === "usage" && window.OVUsage) window.OVUsage.render();
     if (name === "skills" && window.OVSkills) window.OVSkills.mount();
