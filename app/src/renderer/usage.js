@@ -19,6 +19,20 @@
     let openSession = "";       // 展开中的会话 id
     // 当前按哪个客户端看会话（空 = 全部）。像 magpie 的客户端切换。
     let sessionClient = "";
+    // 身份视角："" = 本人；"team:<id>" = 团队身份（团队钥匙的请求记在团队名下）
+    // 用 try/catch 包一层：冒烟测试的 vm 沙箱里没有 localStorage
+    const SCOPE_KEY = "ov.usage.scope";
+    const scopeStore = {
+        get() { try { return localStorage.getItem(SCOPE_KEY) || ""; } catch (error) { return ""; } },
+        set(value) {
+            try {
+                if (value) localStorage.setItem(SCOPE_KEY, value);
+                else localStorage.removeItem(SCOPE_KEY);
+            } catch (error) { /* 沙箱里没有 localStorage */ }
+        },
+    };
+    let viewScope = scopeStore.get();
+    let scopeOptions = [];
     let lastSessionsData = null;   // 供客户端切换时重渲染
     let lastClientsData = null;
 
@@ -613,12 +627,12 @@
         loading = true;
         try {
             // 两段式：先渲染缓存，再后台刷新（打开即出数，不干等网关）
-            const cached = await window.ovAgent.getUsage({ days });
+            const cached = await window.ovAgent.getUsage({ days, scope: viewScope });
             renderStats(cached);
             const range = $("usageRange");
             if (range) range.textContent = `近 ${days} 天`;
             showFreshness(cached.freshness);
-            window.ovAgent.getUsage({ days, refresh: true }).then((fresh) => {
+            window.ovAgent.getUsage({ days, refresh: true, scope: viewScope }).then((fresh) => {
                 if (!fresh || !fresh.totals) return;
                 renderStats(fresh);
                 showFreshness(fresh.freshness);
@@ -667,7 +681,8 @@
         try {
             const [data, clients] = await Promise.all([
                 window.ovAgent.agentGet({
-                    path: "api/agent/sessions", params: { days: sessionDays, limit: 50 },
+                    path: "api/agent/sessions",
+                params: { days: sessionDays, limit: 50, scope: viewScope },
                 }),
                 // 按客户端分解（口径对齐 magpie：会话 = 客户端 + 会话 id；空会话不计）
                 window.ovAgent.agentGet({
@@ -914,7 +929,8 @@
         try {
             // 两段式：先渲染已有数据（毫秒级），再后台拉最新（网关慢也不挡页面）
             const cached = await window.ovAgent.agentGet({
-                path: "api/agent/diagnostics", params: { days: sessionDays, minutes: 30 },
+                path: "api/agent/diagnostics",
+                params: { days: sessionDays, minutes: 30, scope: viewScope },
             });
             renderDiagnostics(cached);
             window.ovAgent.agentGet({
@@ -970,9 +986,45 @@
         }, 30000);
     }
 
+    /** 身份视角切换条：只有当他属于某个已配网关身份的团队时才有内容 */
+    async function loadScopes() {
+        const box = $("usageScopes");
+        if (!box) return;
+        try {
+            const data = await window.ovAgent.agentGet({ path: "api/agent/usage/scopes", params: {} });
+            scopeOptions = (data && data.options) || [];
+        } catch (error) {
+            scopeOptions = [];
+        }
+        const teams = scopeOptions.filter((item) => item.kind === "team");
+        if (!teams.length) {
+            box.hidden = true;
+            if (viewScope) { viewScope = ""; scopeStore.set(""); }
+            return;
+        }
+        // 之前选的团队可能已被移出（不再是成员）→ 回落到个人
+        if (viewScope && !scopeOptions.some((item) => item.scope === viewScope)) {
+            viewScope = "";
+            scopeStore.set("");
+        }
+        box.hidden = false;
+        box.innerHTML = scopeOptions.map((item) => `
+            <button class="usage-scope${item.scope === viewScope ? " is-active" : ""}"
+                    data-scope="${deps.esc(item.scope)}">${deps.esc(item.label)}</button>`).join("");
+        box.querySelectorAll("[data-scope]").forEach((node) => {
+            node.addEventListener("click", () => {
+                viewScope = node.dataset.scope || "";
+                scopeStore.set(viewScope);
+                loadScopes();
+                switchTab(tab);              // 切换后重拉当前页签
+            });
+        });
+    }
+
     function mount() {
         bindRange();
         bindTabs();
+        loadScopes();
         switchTab(tab);
         startAutoRefresh();
     }

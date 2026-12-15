@@ -1008,3 +1008,33 @@
     color: var(--text-3, #ababaf);
     text-align: center;
 }
+
+/* 身份视角切换（本人 / 团队身份）：只有所属团队已配网关身份时才出现 */
+.usage-scopes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 10px;
+}
+
+.usage-scope {
+    padding: 4px 10px;
+    border: 1px solid var(--line, rgba(0, 0, 0, 0.12));
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-2, #5b6472);
+    font-size: 12px;
+    line-height: 1.4;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.usage-scope:hover { border-color: var(--text-3, #8a93a3); }
+
+.usage-scope.is-active {
+    border-color: var(--brand, #2f6fed);
+    background: color-mix(in srgb, var(--brand, #2f6fed) 10%, transparent);
+    color: var(--brand, #2f6fed);
+    font-weight: 500;
+}
