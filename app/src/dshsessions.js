@@ -71,6 +71,8 @@ function isInterrupted(records) {
     return last === "turn/start";
 }
 const DEFAULT_FRAMES = 300;
+/** 最多上报多少个 step 结束时间（控制台按它做时间戳指纹匹配） */
+const STEP_ENDS_MAX = 60;
 const DEFAULT_LIMIT = 500;
 const TITLE_PRIORITY = { fallback: 1, provider: 2, user: 3 };
 const PROMPT_MAX = 60;
@@ -88,7 +90,35 @@ function sessionsDir() {
     return path.join(dshRoot(), "sessions");
 }
 
-/** 列出所有会话文件：<root>/sessions/<编码cwd>/<session-id>/session.v4.jsonl.zstd */
+/* 会话文件名是**带格式版本**的：session.jsonl.zstd（v0）、session.v1..vN.jsonl.zstd。
+ * DSH 自己的代码是 `generation === 0 ? "session.jsonl" : \`session.v${generation}.jsonl\``，
+ * 也就是版本会随 DSH 升级变化。写死 v4 的后果：老版本会话读不到、DSH 升到 v5 后
+ * 全部会话静默消失。所以这里按目录实际存在的文件挑**版本最高**的那个。 */
+const SESSION_FILE_RE = /^session(?:\.v(\d+))?\.jsonl\.zstd$/;
+
+/** 从目录里挑版本最高的会话文件名（v4 > v3 > ... > v0/none），没有就返回 "" */
+function pickSessionFile(dir) {
+    let names;
+    try {
+        names = fs.readdirSync(dir);
+    } catch (error) {
+        return "";
+    }
+    let best = "";
+    let bestVersion = -1;
+    for (const name of names) {
+        const match = SESSION_FILE_RE.exec(name);
+        if (!match) continue;
+        const version = match[1] ? Number(match[1]) : 0;
+        if (version > bestVersion) {
+            best = name;
+            bestVersion = version;
+        }
+    }
+    return best;
+}
+
+/** 列出所有会话文件：<root>/sessions/<编码cwd>/<session-id>/session[.vN].jsonl.zstd */
 function listSessionFiles(limit) {
     const root = sessionsDir();
     const out = [];
@@ -109,13 +139,16 @@ function listSessionFiles(limit) {
         }
         for (const entry of entries) {
             if (!entry.isDirectory()) continue;
-            const file = path.join(dir, entry.name, "session.v4.jsonl.zstd");
+            const dirPath = path.join(dir, entry.name);
+            const name = pickSessionFile(dirPath);
+            if (!name) continue;          // 目录在但没有会话文件（空会话）
+            const file = path.join(dirPath, name);
             try {
                 const stat = fs.statSync(file);
                 out.push({ file, sessionDir: entry.name, workspace: workspace.name,
                            size: stat.size, mtimeMs: stat.mtimeMs });
             } catch (error) {
-                continue;                 // 目录在但没有会话文件（空会话）
+                continue;
             }
         }
     }
@@ -218,6 +251,9 @@ function extractSession(text, meta) {
     let firstPrompt = "";
     let turns = 0;
     let lastMs = 0;
+    // 时间戳指纹：每个 step 的结束时间（= 网关请求时间，实测偏差 < 0.5 秒）
+    const stepEnds = [];
+    let steps = 0;
 
     for (const line of text.split("\n")) {
         if (!line) continue;
@@ -230,6 +266,10 @@ function extractSession(text, meta) {
         if (!record || typeof record !== "object") continue;
         records.push(record);
         if (record.time && record.time > lastMs) lastMs = record.time;
+        if (record.type === "step/end" && record.time && stepEnds.length < STEP_ENDS_MAX) {
+            stepEnds.push(Number(record.time));
+        }
+        if (record.type === "step/start") steps += 1;
 
         if (record.type === "session" && !header) {
             header = record;
@@ -288,6 +328,8 @@ function extractSession(text, meta) {
         started_at_ms: createdMs,
         last_at_ms: lastMs || Math.round(meta.mtimeMs),
         turns,
+        steps,
+        step_ends: stepEnds,
         providers,
         // 走了网关才纳入统计（混合会话也算：它确实用过网关）
         via_gateway: providers.some((name) => GATEWAY_PROVIDERS.includes(name)),
@@ -317,7 +359,10 @@ function scanDshSessions(options) {
         if (sessions.length >= limit) break;
         const key = item.file;
         const hit = cache[key];
-        if (hit && hit.size === item.size && hit.mtimeMs === item.mtimeMs && hit.session) {
+        // 缓存条目必须带 step_ends（时间戳指纹）——旧缓存没有这个字段，
+        // 直接复用会让指纹匹配永远失败（部署 0.95.0 后「会话全空」就是它）
+        if (hit && hit.size === item.size && hit.mtimeMs === item.mtimeMs && hit.session
+                && Array.isArray(hit.session.step_ends)) {
             if (hit.session.via_gateway || opts.includeAll) {
                 sessions.push(hit.session);
                 nextCache[key] = hit;
@@ -360,4 +405,5 @@ function scanDshSessions(options) {
 }
 
 module.exports = { scanDshSessions, decodeFrames, extractSession, listSessionFiles,
+                   pickSessionFile,
                    collectProviders, isInterrupted, GATEWAY_PROVIDERS };
