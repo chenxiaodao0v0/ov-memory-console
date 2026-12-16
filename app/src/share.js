@@ -13,6 +13,7 @@ const CONSOLE_PATHS = {
     content: "/api/agent/share/content",
     original: "/api/agent/share/original",
     distill: "/api/agent/share/distill",
+    publish: "/api/agent/share/publish",
 };
 
 function request(base, path, { method = "GET", token, body } = {}) {
@@ -74,6 +75,24 @@ function createShareService({ readConfig, postJson }) {
             return request(base, `${CONSOLE_PATHS.cases}?${query}`, { token });
         },
 
+        /** 检测案例是否已被同团队其他人分享过（不执行分享） */
+        async checkDuplicate({ uri }) {
+            const { base, token } = current();
+            if (!token) return { ok: false, error: "还没绑定身份" };
+            return request(base, CONSOLE_PATHS.original, {
+                method: "POST", token,
+                body: { token, uris: [uri], check_only: true },
+            });
+        },
+        /** 确认分享提炼草稿 */
+        async publish({ title, content, caseUri }) {
+            const { base, token } = current();
+            if (!token) return { ok: false, error: "还没绑定身份" };
+            return request(base, CONSOLE_PATHS.publish, {
+                method: "POST", token,
+                body: { token, title, content, case_uri: caseUri },
+            });
+        },
         /** 案例详情：正文 + 关联经验名 */
         async getContent({ uri }) {
             const { base, token } = current();
@@ -104,12 +123,28 @@ function createShareService({ readConfig, postJson }) {
     };
 }
 
-function registerIpc(ipcMain, { readConfig, postJson }) {
+function registerIpc(ipcMain, { readConfig, postJson, onJob, getJobResult }) {
     const service = createShareService({ readConfig, postJson });
+    // 异步任务：服务端返回 job_id 后交给 tracker 跟踪，进度走 exebao 悬浮球
+    const trackJob = (result) => {
+        if (result && result.ok && result.body && result.body.id && typeof onJob === "function") {
+            onJob(result.body);
+        }
+        return result;
+    };
     ipcMain.handle("ov:share:cases", (_event, payload) => service.listCases(payload || {}));
     ipcMain.handle("ov:share:content", (_event, payload) => service.getContent(payload || {}));
-    ipcMain.handle("ov:share:original", (_event, payload) => service.shareOriginal(payload || {}));
-    ipcMain.handle("ov:share:distill", (_event, payload) => service.distill(payload || {}));
+    ipcMain.handle("ov:share:checkDuplicate", (_event, payload) => service.checkDuplicate(payload || {}));
+    ipcMain.handle("ov:share:publish", (_event, payload) => service.publish(payload || {}));
+    ipcMain.handle("ov:share:original", (_event, payload) =>
+        service.shareOriginal(payload || {}).then(trackJob));
+    ipcMain.handle("ov:share:distill", (_event, payload) =>
+        service.distill(payload || {}).then(trackJob));
+    // 已完成任务的结果（提炼草稿）供点开查看
+    ipcMain.handle("ov:share:jobResult", (_event, payload) => {
+        const id = payload && payload.id;
+        return { ok: true, result: typeof getJobResult === "function" ? getJobResult(id) : null };
+    });
 }
 
 module.exports = { createShareService, registerIpc };

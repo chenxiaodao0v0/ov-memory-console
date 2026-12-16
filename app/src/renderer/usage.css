@@ -650,6 +650,12 @@
     border: 1px solid rgba(50, 133, 116, 0.5);
     border-top: 1px dashed var(--border, #e4e4e7);
     border-radius: 0 0 10px 10px;
+}
+
+/* 只给「刚点开」的那一次（is-new），不挂在基类上：
+   列表刷新会保留并重新插入同一个节点，基类上的动画会重新触发 →
+   明细区反复淡入/位移，看起来就是红框位置在闪 */
+.usage-session-detail.is-new {
     animation: usageDetailIn 0.18s ease both;
 }
 
@@ -821,6 +827,18 @@
     text-align: center;
     font-size: 13px;
     color: var(--text-3, #ababaf);
+}
+
+/* 会话明细加载占位：只占标题行（高度与加载后的折叠态一致），不再画额外骨架条 */
+.usage-session-count.is-skeleton { color: var(--text-3, #ababaf); }
+
+.usage-skeleton-link {
+    display: inline-block;
+    width: 56px;
+    height: 14px;
+    margin-left: 8px;
+    border-radius: 6px;
+    background: rgba(120, 120, 128, 0.16);
 }
 
 .usage-empty-meta {
@@ -1008,3 +1026,34 @@
     color: var(--text-3, #ababaf);
     text-align: center;
 }
+
+/* 身份视角切换（本人 / 团队身份）：只有所属团队已配网关身份时才出现 */
+.usage-scopes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 10px;
+}
+
+.usage-scope {
+    padding: 4px 10px;
+    border: 1px solid var(--line, rgba(0, 0, 0, 0.12));
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-2, #5b6472);
+    font-size: 12px;
+    line-height: 1.4;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.usage-scope:hover { border-color: var(--text-3, #8a93a3); }
+
+.usage-scope.is-active {
+    border-color: var(--brand, #2f6fed);
+    background: color-mix(in srgb, var(--brand, #2f6fed) 10%, transparent);
+    color: var(--brand, #2f6fed);
+    font-weight: 500;
+}
+

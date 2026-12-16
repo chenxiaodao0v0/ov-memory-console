@@ -19,8 +19,29 @@
     let openSession = "";       // 展开中的会话 id
     // 当前按哪个客户端看会话（空 = 全部）。像 magpie 的客户端切换。
     let sessionClient = "";
+    // 身份视角："" = 本人；"team:<id>" = 团队身份（团队钥匙的请求记在团队名下）
+    // 用 try/catch 包一层：冒烟测试的 vm 沙箱里没有 localStorage
+    const SCOPE_KEY = "ov.usage.scope";
+    const scopeStore = {
+        get() { try { return localStorage.getItem(SCOPE_KEY) || ""; } catch (error) { return ""; } },
+        set(value) {
+            try {
+                if (value) localStorage.setItem(SCOPE_KEY, value);
+                else localStorage.removeItem(SCOPE_KEY);
+            } catch (error) { /* 沙箱里没有 localStorage */ }
+        },
+    };
+    // 服务端把个人视角的 scope 值给成 "personal"；前端内部统一成 ""（空=本人），
+    // 否则「个人」会被当成非空 scope 传给后端，触发团队视角的过滤/提示。
+    const normalizeScope = (value) => {
+        const raw = String(value || "").trim();
+        return raw === "personal" ? "" : raw;
+    };
+    let viewScope = normalizeScope(scopeStore.get());
+    let scopeOptions = [];
     let lastSessionsData = null;   // 供客户端切换时重渲染
     let lastClientsData = null;
+    let tabsBound = false;         // 页签只绑一次：mount() 每次切视图都会调用
 
     function fmtNumber(value) {
         const n = Number(value || 0);
@@ -170,10 +191,43 @@
         </div>`;
     }
 
-    /** 每个客户端的会话概览：一眼看出哪个客户端在跑、跑得慢不慢 */
-    /** 客户端切换卡：点一张只看这个客户端的会话，再点「全部」恢复 */
-    function clientStrip(clients, totalSessions) {
-        const list = (clients && clients.clients) || [];
+    const CLIENT_LABEL = {
+        dsh: "DSH", codex: "Codex", claude: "Claude Code", "claude-code": "Claude Code",
+        workbuddy: "WorkBuddy", trae: "Trae", unknown: "未识别",
+        anonymous: "未带会话 id",
+    };
+
+    /**
+     * 客户端切换卡：**从合并后的会话列表**统计，而不是另调一次接口。
+     *
+     * 为什么：团队视角下列表只保留「能对上本机文件」的会话，而
+     * /api/agent/sessions/clients 返回的是团队身份的全部会话——两边口径不一致，
+     * 就会出现「全部 2 个会话」但卡片写「unknown 7 会话」这种自相矛盾。
+     */
+    function clientStrip(items) {
+        const groups = new Map();
+        for (const item of items || []) {
+            const key = item.client || "unknown";
+            const group = groups.get(key) || {
+                client: key, sessions: 0, requests: 0, duration_ms: 0,
+                slow_requests: 0, errors: 0, input_tokens: 0, output_tokens: 0,
+            };
+            const requests = Number(item.requests || 0);
+            group.sessions += 1;
+            group.requests += requests;
+            group.duration_ms += Number(item.avg_duration_ms || 0) * requests;
+            group.slow_requests += Number(item.slow_requests || 0);
+            group.errors += Number(item.errors || 0);
+            group.input_tokens += Number(item.input_tokens || 0);
+            group.output_tokens += Number(item.output_tokens || 0);
+            groups.set(key, group);
+        }
+        const list = [...groups.values()].map((group) => ({
+            ...group,
+            avg_duration_ms: group.requests ? group.duration_ms / group.requests : 0,
+        }));
+        list.sort((a, b) => b.requests - a.requests);
+        const totalSessions = (items || []).length;
         if (!list.length) return "";
         const all = `<button class="client-card${sessionClient ? "" : " is-active"}"
                 data-client="" title="看全部客户端">
@@ -185,9 +239,10 @@
             const key = item.client || "unknown";
             return `<button class="client-card${sessionClient === key ? " is-active" : ""}"
                     data-client="${deps.esc(key)}"
-                    title="只看 ${deps.esc(item.label || key)} 的会话">
-                <div class="client-name">${deps.esc(item.label || item.client)}</div>
-                <div class="client-main">${fmtNumber(item.sessions)} 会话 · ${fmtNumber(item.requests)} 请求</div>
+                    title="只看 ${deps.esc(CLIENT_LABEL[key] || item.label || key)} 的会话">
+                <div class="client-name">${deps.esc(CLIENT_LABEL[item.client] || item.label || item.client)}</div>
+                <div class="client-main">${fmtNumber(item.sessions)} 会话${
+                    item.requests ? ` · ${fmtNumber(item.requests)} 请求` : ""}</div>
                 <div class="client-sub">
                     平均 ${fmtDuration(item.avg_duration_ms)}
                     ${item.slow_requests ? ` · 慢 ${fmtNumber(item.slow_requests)}` : ""}
@@ -216,23 +271,39 @@
         lastSessionsData = data;
         lastClientsData = clients;
         const all = (data && data.sessions) || [];
+        // 后台刷新 / 30 秒自动刷新会重渲染整个列表。已展开的明细如果被 innerHTML
+        // 带走再重建，就会「骨架屏 → 内容」闪一下（实测点开 300ms 后就被闪一次）。
+        // 这里先把当前明细节点摘下来，渲染完原样放回，不重新请求、不再出骨架屏。
+        const existingDetail = box.querySelector(".usage-session-detail");
+        const keepDetail = existingDetail && openSession
+            && existingDetail.dataset.for === openSession ? existingDetail : null;
+        if (existingDetail) existingDetail.remove();
         // 按客户端筛选（点卡片切换）；筛选后仍保持「最后活动倒序」
         const items = sessionClient
             ? all.filter((item) => (item.client || "unknown") === sessionClient)
             : all;
         const named = items.filter((i) => i.client_title).length;
+        // 团队视角只列「能对上本机会话」的行（这样每条都能打开正文）；
+        // 被挡掉的必须说清楚，否则会被当成「统计漏数据」
+        const filtered = Number((data && data.filtered) || 0);
+        const indexTotal = Number((data && data.index && data.index.total) || 0);
+        const filteredHint = viewScope
+            ? (filtered
+                ? ` · 另有 ${filtered} 条团队会话本机没有对应文件（别的同事的），已隐藏`
+                : "") + ` · 本机索引 ${indexTotal} 条`
+            : "";
         const head = `<div class="usage-session-head">
             <span class="usage-session-range">
                 ${[7, 30, 90].map((days) => `<button class="usage-range-btn${days === sessionDays ? " is-active" : ""}"
                     data-session-days="${days}">${days} 天</button>`).join("")}
             </span>
             <span class="usage-session-count" title="慢阈值 ${fmtDuration(data.slow_threshold_ms)}（近 7 天 p95）">
-                ${items.length} 个会话 · 命名 ${named}/${items.length}${sessionClient ? ` · 只看 ${deps.esc(sessionClient)}` : ""}</span>
+                ${items.length} 个会话 · 命名 ${named}/${items.length}${sessionClient ? ` · 只看 ${deps.esc(sessionClient)}` : ""}${filteredHint}</span>
             <span class="usage-session-actions">
                 <button class="usage-link" data-session-sync>刷新</button>
             </span>
         </div>`;
-        const strip = clientStrip(clients, all.length);
+        const strip = clientStrip(all);
         if (!items.length) {
             const filteredOut = sessionClient && all.length > 0;
             box.innerHTML = head + strip + `<div class="usage-empty">
@@ -244,6 +315,8 @@
                     : "站里有人用过 AI 工具后，这里会出现会话记录（数据来自网关请求日志，约 1 分钟延迟）。"}</div>
             </div>`;
             bindClientStrip(box);
+            if (keepDetail) keepDetail.remove();
+            openSession = "";
             return;
         }
         const abnormal = items.filter((item) => item.status === "error").length;
@@ -269,11 +342,21 @@
                 syncSessionTitles(syncButton);
             });
         }
-        // 刷新后保持原来展开的那条
+        // 刷新后保持原来展开的那条：明细节点还在就原样放回（不重拉、不出骨架屏）
         if (openSession) {
             const row = box.querySelector(`.usage-session[data-session="${cssEscape(openSession)}"]`);
-            if (row) expandSession(row);
-            else openSession = "";
+            if (row) {
+                row.classList.add("is-open");
+                if (keepDetail) {
+                    keepDetail.classList.remove("is-new");   // 重插不重播入场动画
+                    row.insertAdjacentElement("afterend", keepDetail);
+                } else {
+                    expandSession(row);
+                }
+            } else {
+                if (keepDetail) keepDetail.remove();
+                openSession = "";
+            }
         }
     }
 
@@ -300,7 +383,7 @@
     function toggleSession(row) {
         const id = row.dataset.session;
         if (openSession === id) { closeSessionDetail(); return; }
-        closeSessionDetail();
+        closeSessionDetail();          // 切换时移除旧明细，避免两条并存
         expandSession(row);
     }
 
@@ -312,15 +395,71 @@
         openSession = "";
     }
 
+    /**
+     * 换内容时让容器高度**平滑过渡**。
+     *
+     * 之前「正在读取…」的占位和真正明细的高度差很多，一加载就跳一下，很生硬。
+     * 这里用 Web Animations 把 height 从旧值补间到新值（180ms），结束再交还 auto。
+     */
+    function setHtmlAnimated(box, html) {
+        const measure = () => (typeof box.getBoundingClientRect === "function"
+            ? box.getBoundingClientRect().height : 0);
+        const from = measure();
+        box.innerHTML = html;
+        // 测试桩 / 老内核没有 WAAPI：直接渲染，不做补间
+        if (typeof box.animate !== "function") return;
+        const to = measure();
+        if (!from || !to || Math.abs(to - from) < 2) return;
+        box.style.height = `${from}px`;
+        box.style.overflow = "hidden";
+        let cleared = false;
+        const done = () => {
+            if (cleared) return;
+            cleared = true;
+            box.style.height = "";
+            box.style.overflow = "";
+        };
+        try {
+            const anim = box.animate(
+                [{ height: `${from}px` }, { height: `${to}px` }],
+                { duration: 180, easing: "cubic-bezier(0.2, 0, 0.2, 1)" });
+            anim.addEventListener("finish", done);
+            anim.addEventListener("cancel", done);
+        } catch (error) {
+            done();                       // 老内核不支持 WAAPI：直接到位
+        }
+        // 兜底：动画事件偶尔不触发（元素被替换/隐藏），超时也清掉内联样式
+        setTimeout(done, 260);
+    }
+
+    /**
+     * 加载占位：只保留标题行占位，**高度必须等于加载完成后的折叠态**（实测 57px）。
+     * 之前多画了 3 条骨架条（117px），加载完成后缩到 57px，容器明显塌一下。
+     */
+    function detailSkeleton() {
+        return `<div class="usage-detail-inner">
+            <div class="usage-session-head">
+                <span class="usage-block-title">会话明细</span>
+                <span class="usage-session-count is-skeleton">正在读取…</span>
+                <span class="usage-session-actions">
+                    <span class="usage-skeleton-link"></span>
+                    <span class="usage-skeleton-link"></span>
+                </span>
+            </div>
+        </div>`;
+    }
+
     function expandSession(row) {
         const id = row.dataset.session;
         openSession = id;
         row.classList.add("is-open");
         const holder = document.createElement("div");
-        holder.className = "usage-session-detail";
+        holder.className = "usage-session-detail is-new";
         holder.dataset.for = id;
-        holder.innerHTML = '<div class="usage-loading">正在读取会话明细…</div>';
+        holder.innerHTML = detailSkeleton();
         row.insertAdjacentElement("afterend", holder);
+        // 入场动画只跑一次；之后列表刷新保留节点重插时不再触发（否则会反复闪）
+        setTimeout(() => holder.classList.remove("is-new"), 220);
         loadSessionDetail(id, holder);
     }
 
@@ -456,7 +595,7 @@
             (detail.models || []).length ? `${detail.models.length} 个模型` : "",
             peakFill ? `上下文峰值 ${(peakFill * 100).toFixed(0)}%` : "",
         ].filter(Boolean).join(" · ");
-        box.innerHTML = `<div class="usage-detail-inner">
+        setHtmlAnimated(box, `<div class="usage-detail-inner">
             <div class="usage-session-head">
                 <span class="usage-block-title">会话明细</span>
                 <span class="usage-session-count">${deps.esc(summary)}</span>
@@ -478,7 +617,7 @@
             </div>
             <div class="usage-talk-note" id="usageTalkNote"></div>
             <div class="usage-talk" id="usageTalk" hidden></div>
-        </div>`;
+        </div>`);
         const talkButton = box.querySelector("#usageTalkBtn");
         if (talkButton) {
             talkButton.addEventListener("click", async (event) => {
@@ -581,7 +720,7 @@
                 <ul class="usage-notes">
                     <li>缓存命中率 = <code>cached_tokens / input_tokens</code>（输入已包含缓存部分，与网关口径一致）。</li>
                     <li>首轮请求通常没有缓存，续轮才会命中 —— 所以不把首轮算 0% 显示。</li>
-                    <li>数据来自网关请求日志，由控制台每 60 秒采集并落本地历史（网关只保留 30 天）；打开本页会自动拉取一次，也可点右上角「刷新」。</li>
+                    <li>数据来自网关请求日志，由控制台定时采集并落本地历史（网关只保留 30 天）；更早的会话来自 OpenViking 的会话录音。打开本页会自动拉取一次。</li>
                     <li>只显示你自己的请求：用你的 ov 钥匙发出的才算。</li>
                     <li>成本口径：未缓存输入 + 输出 + 缓存写（缓存读是否计费按配置开关）。
                         未配置价格的模型记 0，不猜。</li>
@@ -613,12 +752,12 @@
         loading = true;
         try {
             // 两段式：先渲染缓存，再后台刷新（打开即出数，不干等网关）
-            const cached = await window.ovAgent.getUsage({ days });
+            const cached = await window.ovAgent.getUsage({ days, scope: viewScope });
             renderStats(cached);
             const range = $("usageRange");
             if (range) range.textContent = `近 ${days} 天`;
             showFreshness(cached.freshness);
-            window.ovAgent.getUsage({ days, refresh: true }).then((fresh) => {
+            window.ovAgent.getUsage({ days, refresh: true, scope: viewScope }).then((fresh) => {
                 if (!fresh || !fresh.totals) return;
                 renderStats(fresh);
                 showFreshness(fresh.freshness);
@@ -659,6 +798,25 @@
         });
     }
 
+    /** 后台补一次最新（触发一次网关采集），新会话不用等 60 秒采集间隔 */
+    async function refreshSessionsInBackground() {
+        try {
+            const [fresh, clients] = await Promise.all([
+                window.ovAgent.agentGet({
+                    path: "api/agent/sessions",
+                    params: { days: sessionDays, limit: 50, scope: viewScope, refresh: true },
+                }),
+                window.ovAgent.agentGet({
+                    path: "api/agent/sessions/clients",
+                    params: { days: sessionDays, scope: viewScope, refresh: true },
+                }),
+            ]);
+            if (fresh) renderSessions(fresh, clients || lastClientsData);
+        } catch (error) {
+            /* 后台刷新失败就继续显示缓存 */
+        }
+    }
+
     async function loadSessions() {
         const box = $("sessionsBody");
         if (box && !box.innerHTML.trim()) {
@@ -667,7 +825,8 @@
         try {
             const [data, clients] = await Promise.all([
                 window.ovAgent.agentGet({
-                    path: "api/agent/sessions", params: { days: sessionDays, limit: 50 },
+                    path: "api/agent/sessions",
+                params: { days: sessionDays, limit: 50, scope: viewScope },
                 }),
                 // 按客户端分解（口径对齐 magpie：会话 = 客户端 + 会话 id；空会话不计）
                 window.ovAgent.agentGet({
@@ -675,6 +834,8 @@
                 }).catch(() => ({ clients: [] })),
             ]);
             renderSessions(data, clients);
+            // 后台再采一次（refresh=1）：新会话最多等一次采集就能出现，不用手动刷新
+            refreshSessionsInBackground();
         } catch (error) {
             if (box) box.innerHTML = `<div class="usage-error">读取失败：${deps.esc(error.message || error)}</div>`;
         }
@@ -685,7 +846,8 @@
         if (!holder) return;
         try {
             const detail = await window.ovAgent.agentGet({
-                path: "api/agent/session", params: { id: sessionId },
+                // 团队视角必须带 scope：否则服务端按个人身份查不到这条会话（404）
+            path: "api/agent/session", params: { id: sessionId, scope: viewScope },
             });
             renderSessionDetail(detail, holder);
         } catch (error) {
@@ -854,6 +1016,14 @@
                     ${item.interrupted ? "中断" : `错误 ${item.errors}`}</span>
             </div>`).join("");
 
+        // 并行会话（领导关心）：同一分钟有几条会话在跑；没有就退回请求级在途
+        const conc = data.concurrency || {};
+        const hasConc = Number.isFinite(Number(conc.peak)) && Number(conc.sessions_considered) > 0;
+        const peakValue = hasConc ? conc.peak : Number(totals.peak_inflight || 0);
+        const peakTitle = hasConc ? "并行会话峰值" : "并发峰值";
+        const peakSub = hasConc
+            ? `近 ${conc.hours || 24} 小时 · 平均 ${conc.average} 条`
+            : (totals.peak_minute ? String(totals.peak_minute) : `近 ${data.days} 天`);
         const humanTotal = Number(totals.human_requests || 0);
         const agentTotal = Number(totals.agent_requests || 0);
         const auxTotal = Number(totals.aux_requests || 0);
@@ -865,7 +1035,7 @@
                 ${card("用户发起", fmtNumber(totals.human_requests || 0), span)}
                 ${card("自动续接", fmtNumber(totals.agent_requests || 0),
                        perPrompt ? `每次发起平均续接 ${perPrompt} 次` : span)}
-                ${card("并发峰值", fmtNumber(totals.peak_inflight || 0), peakHint)}
+                ${card(peakTitle, fmtNumber(peakValue), peakSub)}
                 ${card("异常", fmtNumber(totals.abnormal || 0), span)}
             </div>
             <div class="usage-block">
@@ -900,7 +1070,8 @@
                     <span class="usage-block-title">异常</span>
                 </div>
                 ${abnormalRows}
-            </div>` : ""}`;
+            </div>` : ""}
+            `;
         applyBars(box);
         applyLoadChart(box);
         applyLatencyChart(box);
@@ -914,7 +1085,8 @@
         try {
             // 两段式：先渲染已有数据（毫秒级），再后台拉最新（网关慢也不挡页面）
             const cached = await window.ovAgent.agentGet({
-                path: "api/agent/diagnostics", params: { days: sessionDays, minutes: 30 },
+                path: "api/agent/diagnostics",
+                params: { days: sessionDays, minutes: 30, scope: viewScope },
             });
             renderDiagnostics(cached);
             window.ovAgent.agentGet({
@@ -950,6 +1122,10 @@
     }
 
     function bindTabs() {
+        // 切到「统计」会再次 mount()。不幂等的话每进一次多绑一份，
+        // 之后点一下页签触发 N 次 loadSessions → 会话列表和展开的明细连续闪。
+        if (tabsBound) return;
+        tabsBound = true;
         document.querySelectorAll("[data-usage-tab]").forEach((node) => {
             node.addEventListener("click", () => switchTab(node.dataset.usageTab));
         });
@@ -966,13 +1142,50 @@
             if (document.hidden) return;
             loading = false;
             if (tab === "diag") loadDiagnostics().catch(() => {});
+            else if (tab === "sessions") loadSessions().catch(() => {});
             else if (tab === "stats") load().catch(() => {});
         }, 30000);
+    }
+
+    /** 身份视角切换条：只有当他属于某个已配网关身份的团队时才有内容 */
+    async function loadScopes() {
+        const box = $("usageScopes");
+        if (!box) return;
+        try {
+            const data = await window.ovAgent.agentGet({ path: "api/agent/usage/scopes", params: {} });
+            scopeOptions = (data && data.options) || [];
+        } catch (error) {
+            scopeOptions = [];
+        }
+        const teams = scopeOptions.filter((item) => item.kind === "team");
+        if (!teams.length) {
+            box.hidden = true;
+            if (viewScope) { viewScope = ""; scopeStore.set(""); }
+            return;
+        }
+        // 之前选的团队可能已被移出（不再是成员）→ 回落到个人
+        if (viewScope && !scopeOptions.some((item) => normalizeScope(item.scope) === viewScope)) {
+            viewScope = "";
+            scopeStore.set("");
+        }
+        box.hidden = false;
+        box.innerHTML = scopeOptions.map((item) => `
+            <button class="usage-scope${normalizeScope(item.scope) === viewScope ? " is-active" : ""}"
+                    data-scope="${deps.esc(item.scope)}">${deps.esc(item.label)}</button>`).join("");
+        box.querySelectorAll("[data-scope]").forEach((node) => {
+            node.addEventListener("click", () => {
+                viewScope = normalizeScope(node.dataset.scope);
+                scopeStore.set(viewScope);
+                loadScopes();
+                switchTab(tab);              // 切换后重拉当前页签
+            });
+        });
     }
 
     function mount() {
         bindRange();
         bindTabs();
+        loadScopes();
         switchTab(tab);
         startAutoRefresh();
     }

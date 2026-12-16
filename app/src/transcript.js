@@ -12,6 +12,7 @@ const path = require("path");
 
 const dsh = require("./dshsessions");
 const codex = require("./codexsessions");
+const claude = require("./claudesessions");
 
 // 与 magpie 的 transcriptMax 对齐：一次最多读 40 万字符，超出标记 cut
 const MAX_CHARS = 400_000;
@@ -131,6 +132,49 @@ function codexParts(text, box) {
     }
 }
 
+/** Claude Code 记录 → parts（user / assistant / 工具调用与结果） */
+function claudeParts(text, box) {
+    for (const line of text.split("\n")) {
+        if (!line) continue;
+        if (box.size >= MAX_CHARS) { box.cut = true; return; }
+        let record;
+        try {
+            record = JSON.parse(line);
+        } catch (error) {
+            continue;
+        }
+        if (!record || record.isSidechain) continue;
+        const message = record.message || {};
+        const at = record.timestamp ? Date.parse(record.timestamp) : 0;
+        const content = message.content;
+        if (record.type === "user") {
+            const parts = Array.isArray(content) ? content : [];
+            const toolResults = parts.filter((part) => part && part.type === "tool_result");
+            if (toolResults.length) {
+                for (const part of toolResults) {
+                    pushPart(box, { role: "tool", kind: "tool_result",
+                                    text: textOfContent(part.content), at });
+                }
+                continue;
+            }
+            pushPart(box, { role: "user", kind: "text", text: textOfContent(content), at });
+        } else if (record.type === "assistant") {
+            const parts = Array.isArray(content) ? content : [];
+            for (const part of parts) {
+                if (!part) continue;
+                if (part.type === "text") {
+                    pushPart(box, { role: "assistant", kind: "text", text: part.text || "", at, model: message.model });
+                } else if (part.type === "thinking") {
+                    pushPart(box, { role: "assistant", kind: "thinking", text: part.thinking || "", at });
+                } else if (part.type === "tool_use") {
+                    pushPart(box, { role: "tool", kind: "tool_call", name: String(part.name || ""),
+                                    text: typeof part.input === "string" ? part.input : JSON.stringify(part.input || {}), at });
+                }
+            }
+        }
+    }
+}
+
 /** DSH 会话文件：目录名就是 session id，找它不用读文件 */
 function findDshFile(sessionId) {
     const target = String(sessionId || "");
@@ -148,6 +192,16 @@ function findCodexFile(sessionId) {
     for (const item of codex.listRolloutFiles(0) || []) {
         const file = typeof item === "string" ? item : item.file;
         if (file && path.basename(file).includes(target)) return file;
+    }
+    return "";
+}
+
+/** Claude Code 会话文件：<projects>/<编码cwd>/<sessionId>.jsonl */
+function findClaudeFile(sessionId) {
+    const target = String(sessionId || "");
+    if (!target) return "";
+    for (const item of claude.listSessionFiles(0) || []) {
+        if (item.sessionId === target) return item.file;
     }
     return "";
 }
@@ -174,6 +228,10 @@ function readTranscript(payload) {
         file = findCodexFile(sessionId);
         if (!file) return { found: false, client, parts: [], cut: false, file: "" };
         codexParts(fs.readFileSync(file, "utf8"), box);
+    } else if (client === "claude") {
+        file = findClaudeFile(sessionId);
+        if (!file) return { found: false, client, parts: [], cut: false, file: "" };
+        claudeParts(fs.readFileSync(file, "utf8"), box);
     } else {
         return { found: false, client, parts: [], cut: false, file: "" };
     }
