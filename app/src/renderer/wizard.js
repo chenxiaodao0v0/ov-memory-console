@@ -33,9 +33,15 @@
         },
         {
             view: "usage", target: "#viewUsage .usage-tabs",
-            title: "统计：用量、会话、诊断",
-            body: "三个页签：用量看请求数与成本；会话看每次对话的名字和耗时；" +
-                  "诊断看负载、响应耗时、最慢的会话和异常。",
+            title: "统计：网关用量与诊断",
+            body: "只统计经过 OpenViking 网关的请求：用量看请求数、缓存命中与成本；" +
+                  "诊断看负载、并行会话峰值（同一分钟在途的会话数）、响应耗时、慢会话和异常。",
+        },
+        {
+            view: "sessions", target: "#viewSessions .page-head",
+            title: "会话：本机全量会话",
+            body: "直接读本机 Agent 的会话文件：模型、token、成本（magpie 同源价目表）；" +
+                  "按工作区目录分组，支持搜索 / 选择 / 回收站 / 本机对话正文。没走网关的会话也在这里。",
         },
         {
             view: "identity", target: "#viewIdentity .page-head",

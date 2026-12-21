@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld("ovAgent", {
     agentGet: (payload) => ipcRenderer.invoke("ov:agent:get", payload),
     scanDshSessions: () => ipcRenderer.invoke("ov:sessions:dsh"),
     syncSessionIndex: () => ipcRenderer.invoke("ov:sessions:sync"),
+    listLocalSessions: () => ipcRenderer.invoke("ov:sessions:catalog"),
     readTranscript: (payload) => ipcRenderer.invoke("ov:sessions:transcript", payload),
     lookupKey: (payload) => ipcRenderer.invoke("ov:key:lookup", payload),
     // 布局变化时同步最小窗口尺寸

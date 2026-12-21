@@ -14,6 +14,20 @@
     --ph-accent-soft: rgba(200, 137, 20, 0.14);
 }
 
+/* 标题行：左侧 eyebrow+标题，右侧可放操作按钮 */
+.page-head-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 14px;
+}
+.page-head-actions {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 8px;
+    padding-bottom: 2px;
+}
+
 .page-eyebrow {
     display: block;
     font-family: var(--font-mono);

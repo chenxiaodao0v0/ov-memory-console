@@ -10,6 +10,11 @@ name: Build macOS Installer
 
 on:
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "要构建的分支/提交（默认当前分支；同步脚本会告诉你该填哪个）"
+        required: false
+        default: ""
   push:
     tags:
       - "v*"
@@ -20,6 +25,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # 手动触发时可以指定 ref；否则用触发本次运行的分支/tag。
+          # 历史坑：mac 包曾从过期分支构建，缺了 src/agentjobs.js，
+          # 打开就报 Cannot find module './agentjobs'。
+          ref: ${{ inputs.ref || github.ref }}
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -54,6 +64,15 @@ jobs:
       - name: Build macOS app (x64 + arm64)
         working-directory: app
         run: npm run build:mac
+
+      # 打包产物完整性：asar 里有 src/main.js 却缺它 require 的模块时直接失败，
+      # 别等到同事装上才发现（历史上 mac 0.5.0 就缺过 agentjobs.js）。
+      - name: Verify bundle integrity (asar requires)
+        run: |
+          set -e
+          ASAR=$(find app/dist -name app.asar | head -1)
+          echo "检查 $ASAR"
+          node app/scripts/check-asar.js "$ASAR"
 
       - name: List artifacts
         run: ls -lh app/dist/*.dmg 2>/dev/null || true
