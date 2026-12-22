@@ -62,13 +62,19 @@ function initPet3D() {
             onError: (err) => {
                 console.error("[Exebao] 3D 渲染失败，回退 2D:", err);
                 $("ball").dataset.petError = String(err && err.message || err).slice(0, 120);
-                pet3d = null; applyPetState();
+                // 关键：WebGL 失败后 ready promise 仍可能 resolve，
+                // 必须标记失败，阻止 ready.then 把 2D idle 层隐藏掉（否则显示空白）。
+                pet3d = null;
+                if (PET.idle) PET.idle.hidden = false;
+                if (PET.canvas) PET.canvas.hidden = true;
+                applyPetState();
             },
             onBlink: () => { /* 眨眼由 renderer 内部驱动 */ },
             onFrame: (canvas) => {
                 if (!canvas || !PET.canvas) return;
                 // 3D 首帧到达：显示 canvas，隐藏 2D idle 层
                 if (PET.canvas.hidden) {
+                    if ($("ball").dataset.petError) return;   // WebGL 已失败，不切 3D
                     console.log("[Exebao] 3D 首帧渲染成功");
                     $("ball").dataset.pet3d = "on";
                     PET.canvas.hidden = false;
@@ -93,7 +99,14 @@ function initPet3D() {
         // 用 renderer 暴露的 ready promise 作为明确的"模型已加载"信号来显示 canvas。
         console.log("[Exebao] document.hidden =", document.hidden, "| ready =", typeof (pet3d && pet3d.ready));
         if (pet3d && pet3d.ready && typeof pet3d.ready.then === "function") {
-            pet3d.ready.then(() => {
+            const instance = pet3d;   // 捕获本次实例，防止被 onError 置 null 后误判
+            instance.ready.then(() => {
+                // WebGL 创建失败的机器（如 Mac 虚拟机）：ready 只等 GLB 解析，
+                // 即使失败也会 resolve。此时 onError 已把 pet3d 置 null——绝不能隐藏 2D。
+                if (pet3d !== instance || $("ball").dataset.petError) {
+                    console.warn("[Exebao] 3D 已判定失败，忽略 ready 回调，保持 2D 显示");
+                    return;
+                }
                 petReady = true;
                 console.log("[Exebao] 3D ready 完成，显示 canvas");
                 $("ball").dataset.pet3d = "on";
@@ -173,7 +186,8 @@ function directionOf(dx, dy) {
     if (Math.hypot(dx, dy) < 8) return "center";
     const vertical = dy < -8 ? "top" : dy > 8 ? "down" : "";
     const horizontal = dx < -8 ? "left" : dx > 8 ? "right" : "";
-    return (vertical && horizontal ? vertical + "-" + horizontal : vertical || horizontal);
+    // 文件名是水平在前：left-top.png / right-down.png（不是 top-left）
+    return (vertical && horizontal ? horizontal + "-" + vertical : horizontal || vertical);
 }
 
 function startLook() {
@@ -218,12 +232,12 @@ function startBusy(durationMs) {
 function startSuperBusy() {
     clearInterval(superBusyTimer);
     let on = false;
+    setPetState("busy");   // 立即进入忙碌，不等 3 秒后的第一次 toggle
     superBusyTimer = setInterval(() => {
         on = !on;
         setPetState(on ? "superbusy" : "busy");
     }, 3000);
-}
-function stopSuperBusy() {
+}function stopSuperBusy() {
     clearInterval(superBusyTimer);
     superBusyTimer = null;
 }
@@ -283,6 +297,14 @@ function bindBall() {
         setPetState("idle");
         window.ovBall.dragEnd();
     });
+
+    const taskEl = $("petTask");
+    if (taskEl) {
+        // 气泡在 wrap 内部：mousedown 会冒泡触发球的 press/drag→togglePanel，
+        // 所以三个事件都要拦，点气泡只查看任务，不弹归属面板
+        ["mousedown", "click", "contextmenu"].forEach((evt) =>
+            taskEl.addEventListener(evt, (e) => { e.stopPropagation(); if (evt === "click") onTaskClick(); }));
+    }
 
     wrap.addEventListener("contextmenu", (event) => {
         event.preventDefault();
@@ -373,6 +395,93 @@ async function doSwitch(identity) {
     }
 }
 
+/* ---------- 异步任务通知（exebao 驱动） ----------
+ * data.tasks 由主进程推来：分享原件 / 提炼等后台任务。
+ * 有在跑的任务 → 桌宠 busy（多任务或长任务 superbusy），气泡显示进度；
+ * 刚完成 → 气泡显示结果，点头像查看提炼草稿。
+ */
+
+const TASK_LABEL = {
+    share_original: "案例共享",
+    compose: "案例提炼",
+};
+
+let shownTaskId = "";
+let taskHideTimer = null;   // 完成任务标签静默消失的定时器
+const shownDoneIds = new Set();   // 已展示过的完成任务，不重复弹标签
+
+function taskText(job) {
+    const name = TASK_LABEL[job.kind] || "任务";
+    if (job.status === "running") {
+        return job.total > 1
+            ? `${name} ${job.done}/${job.total}`
+            : `${name}中…`;
+    }
+    if (job.status === "failed") return `${name}失败`;
+    return job.kind === "compose" ? "草稿已就绪 · 点击查看" : `${name}完成`;
+}
+
+function applyTasks(tasks) {
+    const el = $("petTask");
+    if (!el) return;
+    const list = Array.isArray(tasks) ? tasks : [];
+    const running = list.filter((j) => j.status === "running");
+    // 显示在跑的；否则显示最近完成的（按 finishedAt 倒序，compose 草稿优先）
+    const finished = list.filter((j) =>
+        (j.status === "done" || j.status === "failed") && !shownDoneIds.has(j.id))
+        .sort((a, b) => (b.finishedAt || 0) - (a.finishedAt || 0));
+    const shown = running[0] || finished.find((j) => j.kind === "compose") || finished[0] || null;
+    if (shown && shown.status !== "running") shownDoneIds.add(shown.id);
+
+    // 桌宠状态：有任务在跑就忙，多任务/提炼用 superbusy 循环
+    if (running.length) {
+        const heavy = running.length > 1 || running.some((j) => j.kind === "compose");
+        if (heavy) { if (petState !== "superbusy") startSuperBusy(); }
+        else { stopSuperBusy(); if (petState !== "busy") setPetState("busy"); }
+    } else {
+        stopSuperBusy();
+        if (petState === "busy" || petState === "superbusy") setPetState("idle");
+    }
+
+    clearTimeout(taskHideTimer);
+    if (!shown) {
+        el.hidden = true;
+        shownTaskId = "";
+        return;
+    }
+    el.hidden = false;
+    el.dataset.status = shown.status;
+    el.dataset.id = shown.id;
+    $("petTaskText").textContent = taskText(shown);
+    shownTaskId = shown.id;
+    // 完成任务：显示 4 秒后静默淡出（运行中不隐藏）
+    if (!running.length && (shown.status === "done" || shown.status === "failed")) {
+        taskHideTimer = setTimeout(() => {
+            el.classList.add("fade-out");
+            setTimeout(() => { el.hidden = true; el.classList.remove("fade-out"); shownTaskId = ""; }, 400);
+        }, 4000);
+    }
+}
+
+/** 点任务气泡：读结果；compose 草稿弹窗展示，其它回主面板 */
+async function onTaskClick() {
+    const el = $("petTask");
+    if (!el || !shownTaskId) return;
+    try {
+        const r = await window.ovBall.getJobResult(shownTaskId);
+        const result = r && r.result;
+        if (!result) { window.ovBall.openMain(); return; }
+        if (result.error) { window.ovBall.openMain(); return; }
+        if (result.result && result.result.content) {
+            window.ovBall.openDraft(shownTaskId);   // 打开主窗口展示草稿
+        } else {
+            window.ovBall.openMain();
+        }
+    } catch (error) {
+        window.ovBall.openMain();
+    }
+}
+
 /* ---------- 启动 ---------- */
 
 window.addEventListener("DOMContentLoaded", async () => {
@@ -395,7 +504,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 
     window.ovBall.onData((next) => {
         data = next || data;
-        if (MODE === "ball") renderBall();
+        if (MODE === "ball") { renderBall(); applyTasks(data.tasks); }
         else renderPanel();
     });
 

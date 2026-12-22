@@ -40,6 +40,7 @@ const NAV = [
     { id: "skills", label: "技能" },
     { id: "share", label: "案例分享" },
     { id: "usage", label: "统计" },
+    { id: "sessions", label: "会话" },
     { id: "identity", label: "身份" },
     { id: "guide", label: "使用说明" },
     { id: "settings", label: "设置" },
@@ -131,6 +132,7 @@ const NAV_ICON = {
     share: '<path d="M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7"/><path d="M12 3v13M8 7l4-4 4 4"/>',
     identity: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/>',
     guide: '<path d="M4 5a2 2 0 012-2h12v18H6a2 2 0 01-2-2z"/><path d="M8 7h8M8 11h8M8 15h5"/>',
+    sessions: '<path d="M4 5h16v11H9l-4 3V5z"/><path d="M8 9h8M8 12h5"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
 };
 
@@ -146,7 +148,10 @@ function renderNav() {
         + `<span class="nav-label">${esc(item.label)}</span></button>`).join("");
     $("navSide").innerHTML = html;
     $("navTop").innerHTML = html;
-    document.querySelectorAll("[data-view]").forEach((btn) => {
+    // 只绑导航按钮：`[data-view]` 还会命中 #shell 和各个 .view 容器，
+    // 于是点页面任意位置都会冒泡到 #shell 触发一次「切换视图」→ 整页重渲染
+    // （表现为点会话行时下方明细连续闪动）。
+    document.querySelectorAll("#navSide .nav-item, #navTop .nav-item").forEach((btn) => {
         btn.addEventListener("click", () => switchView(btn.dataset.view));
     });
     markActiveNav();
@@ -162,9 +167,14 @@ function viewElement(id) {
     return $("view" + id.charAt(0).toUpperCase() + id.slice(1));
 }
 
+// 已经渲染过的视图：同一视图重复调用时不再重建 DOM
+// （统计页一旦重建，展开的会话明细就会闪动）
+const renderedViews = new Set();
+
 function switchView(name, save = true) {
     if (!NAV.some((item) => item.id === name)) return;
     const changed = state.view !== name;
+    const firstRender = !renderedViews.has(name);
     state.view = name;
     if (save) localStorage.setItem(VIEW_KEY, name);
     $("shell").dataset.view = name;
@@ -194,8 +204,13 @@ function switchView(name, save = true) {
             setTimeout(() => { if (window.OVShare) window.OVShare.showDraft(payload); }, 120);
         });
     }
+    // 同一视图且已渲染过：不重渲染（避免丢掉展开的会话明细）；首次进入仍要渲染
+    if (!changed && !firstRender) return;
+    renderedViews.add(name);
+
     // 技能页首次进入才拉数据：teamai 的列表要读几十个目录，不该在启动时付这个成本
     if (name === "usage" && window.OVUsage) window.OVUsage.render();
+    if (name === "sessions" && window.OVLocalSessions) window.OVLocalSessions.render();
     if (name === "skills" && window.OVSkills) window.OVSkills.mount();
     if (name === "guide" && window.OVGuide) window.OVGuide.render();
     if (name === "share" && window.OVShare) window.OVShare.mount();

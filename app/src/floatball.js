@@ -16,8 +16,8 @@
 const path = require("node:path");
 const { BrowserWindow, Menu, screen } = require("electron");
 
-const BALL_W = 152;
-const BALL_H = 168;
+const BALL_W = 210;
+const BALL_H = 200;
 const PANEL_W = 258;
 const PANEL_H = 340;
 const DRAG_TICK_MS = 16;
@@ -371,8 +371,10 @@ function createFloatball(options) {
  * deps: { ipcMain, getBall, setBall, ballData, applyIdentitySwitch, showMain }
  */
 function registerBallIpc(deps) {
-    const { ipcMain, getBall, ballData, applyIdentitySwitch, showMain } = deps;
+    const { ipcMain, getBall, ballData, applyIdentitySwitch, showMain, getJobResult, showDraft } = deps;
     ipcMain.handle("ov:ball:data", () => ballData());
+    ipcMain.handle("ov:ball:jobResult", (_event, payload) =>
+        ({ ok: true, result: typeof getJobResult === "function" ? getJobResult(payload && payload.id) : null }));
     // 桌宠眼神：返回光标相对宠物中心的像素偏移 [dx, dy]。
     // 3D renderer 的 setPointer 内部按屏幕坐标算朝向（Math.hypot>=8 才转），
     // 2D fallback 再按同样的偏移换算成 8 向 look/*.png。
@@ -397,6 +399,18 @@ function registerBallIpc(deps) {
     ipcMain.on("ov:ball:closePanel", () => { const b = getBall(); if (b) b.hidePanel(); });
     ipcMain.on("ov:ball:contextMenu", () => { const b = getBall(); if (b) b.showContextMenu(); });
     ipcMain.on("ov:ball:openMain", () => showMain());
+    ipcMain.handle("ov:ball:openDraft", async (_event, payload) => {
+        showMain();
+        const id = payload && payload.id;
+        const box = typeof getJobResult === "function" ? getJobResult(id) : null;
+        const result = box && box.result;
+        if (result && (result.content || (result.result && result.result.content))) {
+            const d = result.result || result;
+            showDraft({ name: d.title || d.name || "案例草稿", content: d.content || "",
+                        case_uri: d.case_uri || "" });
+        }
+        return { ok: true };
+    });
     ipcMain.handle("ov:ball:switch", async (_event, payload) => {
         const identity = String((payload && payload.identity) || "").trim();
         if (!identity) return { ok: false, error: "缺少 identity" };

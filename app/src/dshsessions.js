@@ -71,6 +71,13 @@ function isInterrupted(records) {
     return last === "turn/start";
 }
 const DEFAULT_FRAMES = 300;
+/** 读到文件尾/整文件时的帧上限（约 2 万帧，足够任何真实会话） */
+const FULL_FRAMES = 100000;
+/** 最多上报多少个指纹时间戳（assistant/message 时间，控制台按它匹配网关会话）。
+ *  500：长会话单文件可达 238+ 个网关 step，60 个只覆盖前 25%，团队归属会漏。 */
+const STEP_ENDS_MAX = 500;
+/** 缓存/指纹语义版本：ov_steps 与逐 step provider 加入后旧缓存必须重扫 */
+const STAMP_KIND = "model-call-ov";
 const DEFAULT_LIMIT = 500;
 const TITLE_PRIORITY = { fallback: 1, provider: 2, user: 3 };
 const PROMPT_MAX = 60;
@@ -88,7 +95,35 @@ function sessionsDir() {
     return path.join(dshRoot(), "sessions");
 }
 
-/** 列出所有会话文件：<root>/sessions/<编码cwd>/<session-id>/session.v4.jsonl.zstd */
+/* 会话文件名是**带格式版本**的：session.jsonl.zstd（v0）、session.v1..vN.jsonl.zstd。
+ * DSH 自己的代码是 `generation === 0 ? "session.jsonl" : \`session.v${generation}.jsonl\``，
+ * 也就是版本会随 DSH 升级变化。写死 v4 的后果：老版本会话读不到、DSH 升到 v5 后
+ * 全部会话静默消失。所以这里按目录实际存在的文件挑**版本最高**的那个。 */
+const SESSION_FILE_RE = /^session(?:\.v(\d+))?\.jsonl\.zstd$/;
+
+/** 从目录里挑版本最高的会话文件名（v4 > v3 > ... > v0/none），没有就返回 "" */
+function pickSessionFile(dir) {
+    let names;
+    try {
+        names = fs.readdirSync(dir);
+    } catch (error) {
+        return "";
+    }
+    let best = "";
+    let bestVersion = -1;
+    for (const name of names) {
+        const match = SESSION_FILE_RE.exec(name);
+        if (!match) continue;
+        const version = match[1] ? Number(match[1]) : 0;
+        if (version > bestVersion) {
+            best = name;
+            bestVersion = version;
+        }
+    }
+    return best;
+}
+
+/** 列出所有会话文件：<root>/sessions/<编码cwd>/<session-id>/session[.vN].jsonl.zstd */
 function listSessionFiles(limit) {
     const root = sessionsDir();
     const out = [];
@@ -109,13 +144,16 @@ function listSessionFiles(limit) {
         }
         for (const entry of entries) {
             if (!entry.isDirectory()) continue;
-            const file = path.join(dir, entry.name, "session.v4.jsonl.zstd");
+            const dirPath = path.join(dir, entry.name);
+            const name = pickSessionFile(dirPath);
+            if (!name) continue;          // 目录在但没有会话文件（空会话）
+            const file = path.join(dirPath, name);
             try {
                 const stat = fs.statSync(file);
                 out.push({ file, sessionDir: entry.name, workspace: workspace.name,
                            size: stat.size, mtimeMs: stat.mtimeMs });
             } catch (error) {
-                continue;                 // 目录在但没有会话文件（空会话）
+                continue;
             }
         }
     }
@@ -218,6 +256,25 @@ function extractSession(text, meta) {
     let firstPrompt = "";
     let turns = 0;
     let lastMs = 0;
+    // 指纹：每个 step 的「模型返回时间」。正常 step 用 assistant/message
+    // （≈ 网关请求时间）；被用户中断、没产出 assistant/message 的 step 退回
+    // step/end（否则中断那次请求对不上）。正常 step 不能用 step/end：带工具
+    // 调用的 step 要等工具跑完才 end，比网关请求晚几十秒。
+    const stepOrder = [];
+    const stepSeen = new Set();
+    const stepAssistant = new Map();
+    const stepEnd = new Map();
+    // 网关归属指纹：每个 step 的 provider + 起止时间（只记走网关的 step）
+    const stepStart = new Map();
+    const stepProvider = new Map();
+    let curProvider = "";
+    let openStep = "";
+    const trackStep = (key) => {
+        if (!stepSeen.has(key)) {
+            stepSeen.add(key);
+            stepOrder.push(key);
+        }
+    };
 
     for (const line of text.split("\n")) {
         if (!line) continue;
@@ -230,6 +287,34 @@ function extractSession(text, meta) {
         if (!record || typeof record !== "object") continue;
         records.push(record);
         if (record.time && record.time > lastMs) lastMs = record.time;
+        const stepData = record.data;
+        if (record.type === "request/header") {
+            const config = record.data && record.data.header && record.data.header.config;
+            if (config && config.provider) {
+                curProvider = String(config.provider);
+                // 该 step 的 request/header 在 step/start 之后、assistant/message 之前
+                if (openStep && !stepProvider.has(openStep)) stepProvider.set(openStep, curProvider);
+            }
+        } else if (record.type === "model/selection" && stepData && stepData.provider) {
+            // 下一轮切换 provider（在 request/header 之前出现）
+            curProvider = String(stepData.provider);
+        }
+        if (stepData && typeof stepData.turn === "number" && typeof stepData.step === "number") {
+            const key = `${stepData.turn}:${stepData.step}`;
+            if (record.type === "assistant/message" && record.time) {
+                if (!stepAssistant.has(key)) stepAssistant.set(key, Number(record.time));
+                if (!stepProvider.has(key)) stepProvider.set(key, curProvider);
+                trackStep(key);
+            } else if (record.type === "step/end" && record.time) {
+                stepEnd.set(key, Number(record.time));
+                if (!stepProvider.has(key)) stepProvider.set(key, curProvider);
+                trackStep(key);
+            } else if (record.type === "step/start") {
+                trackStep(key);
+                if (!stepStart.has(key) && record.time) stepStart.set(key, Number(record.time));
+                openStep = key;
+            }
+        }
 
         if (record.type === "session" && !header) {
             header = record;
@@ -258,6 +343,23 @@ function extractSession(text, meta) {
             }
         }
     }
+
+    // 每个 step 一个指纹：assistant/message 时间（正常）或 step/end 时间（被中断的 step）
+    const stepEnds = [];
+    // 网关归属指纹：只收 provider=openviking 的 step，[开始, 结束] 一对
+    // （结束时间 = 模型返回时间；没有 assistant/message 的中断 step 用 step/end）
+    const ovSteps = [];
+    for (const key of stepOrder) {
+        const stamp = stepAssistant.get(key) || stepEnd.get(key);
+        if (stamp && stepEnds.length < STEP_ENDS_MAX) stepEnds.push(stamp);
+        const provider = stepProvider.get(key) || "";
+        const start = stepStart.get(key);
+        if (stamp && start && stamp > start && GATEWAY_PROVIDERS.includes(provider)
+                && ovSteps.length < STEP_ENDS_MAX) {
+            ovSteps.push([start, stamp]);
+        }
+    }
+    const steps = stepOrder.length;
 
     let title = "";
     let titleSource = "";
@@ -288,6 +390,14 @@ function extractSession(text, meta) {
         started_at_ms: createdMs,
         last_at_ms: lastMs || Math.round(meta.mtimeMs),
         turns,
+        steps,
+        step_ends: stepEnds,
+        // 网关归属指纹：只含 provider=openviking 的 step 起止（控制台用它把
+        // 团队钥匙的请求归属回本人：结束±1s + 耗时±5s 一对一匹配）
+        ov_steps: ovSteps,
+        // 指纹语义版本：缓存里没有这个标记（旧缓存只算 assistant/message、无中断
+        // step 兜底，缺窗口去稀释，也没有 ov_steps）就重扫
+        stamp_kind: STAMP_KIND,
         providers,
         // 走了网关才纳入统计（混合会话也算：它确实用过网关）
         via_gateway: providers.some((name) => GATEWAY_PROVIDERS.includes(name)),
@@ -317,33 +427,72 @@ function scanDshSessions(options) {
         if (sessions.length >= limit) break;
         const key = item.file;
         const hit = cache[key];
-        if (hit && hit.size === item.size && hit.mtimeMs === item.mtimeMs && hit.session) {
+        // 缓存条目必须带网关指纹（ov_steps）与新语义版本；旧缓存缺 ov_steps
+        // （团队视角无法归属）或指纹截断过，直接复用会让归属漏数 → 强制重扫
+        if (hit && hit.size === item.size && hit.mtimeMs === item.mtimeMs && hit.session
+                && Array.isArray(hit.session.step_ends)
+                && Array.isArray(hit.session.ov_steps)
+                && hit.session.stamp_kind === STAMP_KIND) {
             if (hit.session.via_gateway || opts.includeAll) {
                 sessions.push(hit.session);
                 nextCache[key] = hit;
                 reused += 1;
             } else {
+                // 直连会话也要留在下一版缓存里：不写回的话每次「全命中」后缓存
+                // 只剩网关会话，下一轮要把上百个直连文件重读一遍（实测 17 秒）
+                nextCache[key] = hit;
                 skippedDirect += 1;
             }
             continue;
         }
         try {
             let extracted = null;
+            let headBytes = 0;
             for (const chunk of READ_CHUNKS) {
                 const buffer = readHead(item.file, Math.min(chunk, item.size));
-                const { text, frames: decoded } = decodeFrames(buffer, frames);
+                headBytes = Math.max(headBytes, buffer.length);
+                // 读到文件尾时不再受 frames 上限约束：网关会话的归属指纹要完整
+                // （实测 2MB 的 807ac11f 有 1108 帧 / 238 个网关 step，300 帧只覆盖 70 个）
+                const atEnd = buffer.length >= item.size;
+                const { text, frames: decoded } = decodeFrames(buffer, atEnd ? FULL_FRAMES : frames);
                 if (!decoded) continue;
                 extracted = extractSession(text, item);
-                // 已经拿到标题和首条消息，就不用再读更大的块
-                if (extracted.title && extracted.first_prompt) break;
-                if (buffer.length >= item.size) break;
+                // 标题和首条消息拿到还不够：网关会话要凑满 STEP_ENDS_MAX 对指纹
+                const scanned = atEnd || decoded < frames;
+                const enough = extracted.title && extracted.first_prompt && scanned
+                    && (!extracted.via_gateway
+                        || atEnd || extracted.ov_steps.length >= STEP_ENDS_MAX);
+                if (enough) break;
+                if (atEnd) break;
             }
             if (!extracted) {
                 errors += 1;
                 continue;
             }
+            // 只读 4MB 可能看不全：① 网关 step 在后面（长会话先直连、后切网关）；
+            // ② 文件更大，ov_steps 没凑满。走网关或「还没确认不是网关」都要整读
+            // 一次 —— 否则长会话会被误判成直连（实测 22 个网关会话因此漏掉）。
+            if (extracted && headBytes < item.size
+                    && (!extracted.via_gateway || extracted.ov_steps.length < STEP_ENDS_MAX)) {
+                try {
+                    const whole = fs.readFileSync(item.file);
+                    const { text, frames: decoded } = decodeFrames(whole, FULL_FRAMES);
+                    if (decoded) {
+                        const full = extractSession(text, item);
+                        if (full) extracted = full;
+                    }
+                } catch (error) { /* 整读失败就用已有的部分 */ }
+            }
             // 缓存里存全部（含直连会话），但只上报走了网关的
-            extracted.interrupted = isInterrupted(readTailRecords(item.file, TAIL_BYTES));
+            const tail = readTailRecords(item.file, TAIL_BYTES);
+            extracted.interrupted = isInterrupted(tail);
+            // last_at_ms 用尾部记录修正：只读头部的 lastMs 对长会话是旧的，
+            // 会影响「开始/结束时间」展示与几何匹配
+            for (const record of tail) {
+                if (record && record.time && record.time > extracted.last_at_ms) {
+                    extracted.last_at_ms = Number(record.time);
+                }
+            }
             nextCache[key] = { size: item.size, mtimeMs: item.mtimeMs, session: extracted };
             if (extracted.via_gateway || opts.includeAll) {
                 sessions.push(extracted);
@@ -360,4 +509,5 @@ function scanDshSessions(options) {
 }
 
 module.exports = { scanDshSessions, decodeFrames, extractSession, listSessionFiles,
-                   collectProviders, isInterrupted, GATEWAY_PROVIDERS };
+                   pickSessionFile,
+                   collectProviders, isInterrupted, GATEWAY_PROVIDERS, STAMP_KIND };

@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="loader.css">
     <link rel="stylesheet" href="page-head.css">
     <link rel="stylesheet" href="usage.css">
+    <link rel="stylesheet" href="sessions.css">
     <link rel="stylesheet" href="boot.css">
 </head>
 <body>
@@ -66,16 +67,16 @@
             <main id="content">
                 <!-- 视图一：供应商 -->
                     <section class="view" id="viewUsage" data-view="usage" hidden>
-        <div class="usage-tabs" role="tablist">
+        <!-- 身份视角：本人 / 团队身份（团队钥匙的用量记在团队名下） -->
+    <div class="usage-scopes" id="usageScopes" hidden></div>
+    <div class="usage-tabs" role="tablist">
             <button class="usage-tab is-active" data-usage-tab="stats"
                     role="tab">用量</button>
-            <button class="usage-tab" data-usage-tab="sessions"
-                    role="tab">会话</button>
             <button class="usage-tab" data-usage-tab="diag"
                     role="tab">诊断</button>
         </div>
         <div class="usage-head">
-            <span class="usage-title">我的用量</span>
+            <span class="usage-title" title="只统计经过 OpenViking 网关的请求">网关用量</span>
             <span class="usage-range-hint" id="usageRange">近 7 天</span>
             <span class="usage-range">
                 <button data-usage-days="7" class="is-active">7 天</button>
@@ -85,7 +86,6 @@
             <button class="usage-refresh" id="usageRefresh" title="立即从网关拉取最新数据">⟳ 刷新</button>
         </div>
         <div id="usageBody"><div class="usage-loading">正在读取你的用量…</div></div>
-        <div id="sessionsBody" hidden></div>
         <div id="diagBody" hidden></div>
     </section>
 
@@ -291,6 +291,19 @@
             <div class="share-pager" id="sharePager"></div>
         </div>
     </section>
+    <section class="view" id="viewSessions" data-view="sessions" hidden>
+        <div class="page-head" data-tone="cool">
+            <div class="page-head-row">
+                <div>
+                    <span class="page-eyebrow">SESSIONS</span>
+                    <h2 class="page-title">会话</h2>
+                    <p class="page-desc">本机所有 Agent 会话：按工作区目录分组，带标题 / 模型 / token；没经过网关的会话也在这里。</p>
+                </div>
+            </div>
+            <span class="page-rule" aria-hidden="true"></span>
+        </div>
+        <div class="ls-page" id="lsRoot"></div>
+    </section>
     </main>
         </div>
     </div>
@@ -443,6 +456,7 @@
     <script src="settings.js"></script>
     <script src="markdown.js"></script>
     <script src="usage.js"></script>
+<script src="sessions.js"></script>
     <script src="skills.js"></script>
     <script src="detail.js"></script>
     <script src="identity.js"></script>
