@@ -1,0 +1,602 @@
+/* 「统计 → 记忆」：记忆指标组件（仅作用于 #memoryBody 内的 .mem-*，不影响用量/诊断页）
+ *
+ * 设计口径：沿用 App 的浅色企业风（白卡 + 细边 + 品牌蓝/青绿/紫强调），
+ * 用「卡片顶部色条 + 标题前色点 + 指标胶囊」区分六个维度；检索质量做成带色条的
+ * 指标格 + 查询类型胶囊；表格加表头底色/悬停/召回率胶囊；CSP 下无内联样式，
+ * 柱宽/柱高/居中由 memory-metrics.js 的 applyChart 走 CSSOM。
+ */
+
+/* ---------------- 六张概览卡 ---------------- */
+.mem-cards {
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.mem-cards .usage-card {
+    --mem-accent: #2b6cf6;
+    position: relative;
+    overflow: hidden;
+    padding: 15px 16px 14px;
+    border: 1px solid #e7ebf2;
+    border-radius: 14px;
+    background: linear-gradient(180deg, #ffffff 0%, #fbfcff 100%);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+    transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.mem-cards .usage-card::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 3px;
+    background: linear-gradient(90deg, var(--mem-accent), transparent 92%);
+    opacity: 0.9;
+}
+
+.mem-cards .usage-card:nth-child(1) { --mem-accent: #2b6cf6; }
+.mem-cards .usage-card:nth-child(2) { --mem-accent: #0d9488; }
+.mem-cards .usage-card:nth-child(3) { --mem-accent: #d97706; }
+.mem-cards .usage-card:nth-child(4) { --mem-accent: #16a34a; }
+.mem-cards .usage-card:nth-child(5) { --mem-accent: #7c3aed; }
+.mem-cards .usage-card:nth-child(6) { --mem-accent: #64748b; }
+
+.mem-cards .usage-card:hover {
+    transform: translateY(-1px);
+    border-color: #dbe3ef;
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.07);
+}
+
+.mem-cards .usage-card-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    color: #7b8794;
+    letter-spacing: 0.01em;
+}
+
+.mem-cards .usage-card-label::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 2px;
+    background: var(--mem-accent);
+    opacity: 0.9;
+}
+
+.mem-cards .usage-card-value {
+    margin-top: 8px;
+    font-size: 24px;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: #111827;
+    font-variant-numeric: tabular-nums;
+}
+
+.mem-cards .usage-card-hint {
+    margin-top: 6px;
+    font-size: 11px;
+    line-height: 1.45;
+    color: #8b95a5;
+}
+
+/* ---------------- 区块容器 / 标题 ---------------- */
+.mem-block {
+    --mem-accent: #2b6cf6;
+    margin-bottom: 16px;
+    padding: 16px 18px 18px;
+    border: 1px solid #e7ebf2;
+    border-radius: 16px;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.mem-block--chart { --mem-accent: #2b6cf6; }
+.mem-block--kind { --mem-accent: #0d9488; }
+.mem-block--model { --mem-accent: #7c3aed; }
+.mem-block--retrieval { --mem-accent: #4f46e5; }
+.mem-block--notes { --mem-accent: #64748b; }
+.mem-block--empty { --mem-accent: #94a3b8; }
+
+.mem-block--notes {
+    background: linear-gradient(180deg, #fbfcff 0%, #f9fafc 100%);
+}
+
+.mem-block .usage-block-head {
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px 10px;
+    margin-bottom: 14px;
+    padding-bottom: 11px;
+    border-bottom: 1px solid #f0f2f6;
+}
+
+.mem-block .usage-block-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #1f2937;
+    letter-spacing: 0.01em;
+}
+
+.mem-block .usage-block-title::before {
+    content: "";
+    width: 3px;
+    height: 14px;
+    border-radius: 2px;
+    background: var(--mem-accent);
+}
+
+.mem-block .usage-block-hint {
+    margin-left: auto;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #f5f7fb;
+    color: #7b8794;
+    font-size: 10.5px;
+    line-height: 1.55;
+}
+
+/* ---------------- 每日首轮召回率柱图 ---------------- */
+.mem-chart {
+    align-items: flex-end;
+    padding: 12px 10px 8px;
+    border: 1px solid #edf0f5;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #f8faff 0%, #ffffff 78%);
+}
+
+.mem-chart .usage-bar-col {
+    gap: 6px;
+}
+
+.mem-chart .usage-bar-count {
+    color: #3b6fe8;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+
+.mem-chart .usage-bar-track {
+    height: 96px;
+    border-radius: 7px 7px 0 0;
+    background: rgba(43, 108, 246, 0.06);
+    overflow: hidden;
+}
+
+.mem-chart .usage-bar-fill {
+    border-radius: 7px 7px 0 0;
+    background: linear-gradient(180deg, #6b9bff 0%, #2b6cf6 100%);
+    box-shadow: 0 2px 6px rgba(43, 108, 246, 0.22);
+}
+
+.mem-chart .usage-bar-col:hover .usage-bar-fill {
+    filter: brightness(1.06);
+}
+
+.mem-chart .usage-bar-day {
+    color: #7b8794;
+    font-size: 10px;
+    letter-spacing: 0.01em;
+}
+
+/* ---------------- 表格（按类型 / 按模型） ---------------- */
+.mem-table-wrap {
+    margin: 0;
+    border: 1px solid #edf0f5;
+    border-radius: 12px;
+    overflow-x: auto;
+    background: #ffffff;
+}
+
+.mem-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.mem-table th {
+    padding: 9px 12px;
+    background: #f8fafc;
+    color: #7b8794;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-align: right;
+    white-space: nowrap;
+    border-bottom: 1px solid #edf0f5;
+}
+
+.mem-table th:first-child,
+.mem-table td:first-child {
+    padding-left: 14px;
+    text-align: left;
+}
+
+.mem-table th:last-child,
+.mem-table td:last-child {
+    padding-right: 14px;
+}
+
+.mem-table td {
+    padding: 10px 12px;
+    color: #1f2937;
+    text-align: right;
+    white-space: nowrap;
+    vertical-align: middle;
+    border-bottom: 1px solid #f1f3f7;
+}
+
+.mem-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.mem-table tbody tr {
+    transition: background 0.12s ease;
+}
+
+.mem-table tbody tr:hover {
+    background: #fafbff;
+}
+
+.mem-table .mem-num {
+    font-weight: 500;
+    color: #1f2937;
+}
+
+.mem-table .mem-unit {
+    color: #8b95a5;
+    font-size: 11px;
+}
+
+.mem-table .mem-muted {
+    color: #b0b8c4;
+}
+
+.mem-kind-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.4;
+}
+
+.mem-kind-chip::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 0.85;
+}
+
+.mem-kind-chip--user { color: #2b6cf6; background: rgba(43, 108, 246, 0.08); }
+.mem-kind-chip--continuation { color: #64748b; background: #f1f5f9; }
+.mem-kind-chip--auxiliary { color: #9a7b4f; background: #f8f4ec; }
+.mem-kind-chip--other { color: #64748b; background: #f1f5f9; }
+
+.mem-model-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #1f2937;
+    font-weight: 500;
+}
+
+.mem-model-name::before {
+    content: "";
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 2px;
+    background: #a5b4fc;
+}
+
+.mem-rate {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 56px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.4;
+}
+
+.mem-rate.is-good { color: #15803d; background: #ecfdf3; }
+.mem-rate.is-mid { color: #1d4ed8; background: #eef4ff; }
+.mem-rate.is-low { color: #b45309; background: #fff7ed; }
+.mem-rate.is-zero,
+.mem-rate.is-muted { color: #94a3b8; background: #f1f5f9; }
+
+/* ---------------- 检索质量指标格 ---------------- */
+.mem-kv {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(146px, 1fr));
+    gap: 9px;
+}
+
+.mem-kv-item {
+    --tile: #64748b;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 10px 12px 11px 14px;
+    overflow: hidden;
+    border: 1px solid #edf0f5;
+    border-radius: 11px;
+    background: linear-gradient(180deg, #fbfcff 0%, #f8fafc 100%);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mem-kv-item::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 10px;
+    bottom: 10px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--tile);
+    opacity: 0.75;
+}
+
+.mem-kv-item:hover {
+    border-color: #dbe3ef;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+}
+
+.mem-kv-item--hit {
+    --tile: #16a34a;
+    border-color: #e3f3ea;
+    background: linear-gradient(180deg, #f7fefb 0%, #f3fbf6 100%);
+}
+
+.mem-kv-item--zero {
+    --tile: #d97706;
+    border-color: #f4ecdd;
+    background: linear-gradient(180deg, #fffdf8 0%, #fffaf2 100%);
+}
+
+.mem-kv-item--score {
+    --tile: #7c3aed;
+    border-color: #eeeafb;
+    background: linear-gradient(180deg, #fbfaff 0%, #f8f6ff 100%);
+}
+
+.mem-kv-item--latency {
+    --tile: #2563eb;
+}
+
+.mem-kv-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 10.5px;
+    color: #7b8794;
+    letter-spacing: 0.01em;
+}
+
+.mem-kv-value {
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.25;
+    color: #111827;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- 查询类型（可读胶囊） ---------------- */
+.mem-types {
+    margin-top: 12px;
+    padding: 12px 14px 11px;
+    border: 1px solid #edf0f5;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #f8faff 0%, #f6f8fc 100%);
+}
+
+.mem-types-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin-bottom: 9px;
+}
+
+.mem-types-head .mem-kv-label {
+    color: #5b6675;
+    font-weight: 600;
+    font-size: 11px;
+}
+
+.mem-types-hint {
+    font-size: 10.5px;
+    color: #94a3b8;
+}
+
+.mem-type-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+}
+
+.mem-type-pill {
+    --type-dot: #94a3b8;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border: 1px solid #e6eaf2;
+    border-radius: 999px;
+    background: #ffffff;
+    color: #3f4a5a;
+    font-size: 11.5px;
+    line-height: 1.25;
+    box-shadow: 0 1px 1px rgba(15, 23, 42, 0.03);
+    cursor: default;
+    transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.mem-type-pill:hover {
+    border-color: #cfd9ea;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+
+.mem-type-pill b {
+    margin-left: 1px;
+    color: #111827;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.mem-type-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--type-dot);
+}
+
+.mem-type-pill--unknown { --type-dot: #94a3b8; }
+.mem-type-pill--skill { --type-dot: #7c3aed; }
+.mem-type-pill--memory { --type-dot: #2b6cf6; }
+.mem-type-pill--resource { --type-dot: #0d9488; }
+.mem-type-pill--other { --type-dot: #94a3b8; }
+
+.mem-types .mem-note {
+    margin-top: 8px;
+}
+
+/* ---------------- 说明 / 空态 / 不可用 ---------------- */
+.mem-note {
+    margin-top: 10px;
+    font-size: 11px;
+    line-height: 1.65;
+    color: #8b95a5;
+}
+
+.mem-note + .mem-note {
+    margin-top: 4px;
+}
+
+.mem-note code,
+.mem-block--notes .usage-notes code {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(36, 36, 38, 0.05);
+    font-size: 10.5px;
+}
+
+.mem-note b,
+.mem-block--notes .usage-notes b {
+    color: #4b5563;
+    font-weight: 600;
+}
+
+.mem-block--notes .usage-notes {
+    margin: 0;
+    padding-left: 18px;
+    font-size: 11.5px;
+    line-height: 1.9;
+    color: #5b6675;
+}
+
+.mem-block--notes .usage-notes li {
+    margin-bottom: 2px;
+}
+
+.mem-block--notes .usage-notes li::marker {
+    color: #94a3b8;
+}
+
+.mem-unavailable {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 14px;
+    border: 1px dashed #dbe3ef;
+    border-radius: 12px;
+    background: #fafbfc;
+    color: #64748b;
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+.mem-unavailable-dot {
+    flex: 0 0 auto;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #cbd5e1;
+}
+
+.mem-empty {
+    padding: 26px 16px;
+    border: 1px dashed #dbe3ef;
+    border-radius: 12px;
+    background: #fafbfc;
+    color: #7b8794;
+    font-size: 12.5px;
+    line-height: 1.8;
+}
+
+/* ---------------- 窄屏 ---------------- */
+@media (max-width: 560px) {
+    .mem-cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .mem-cards .usage-card {
+        padding: 13px 13px 12px;
+    }
+
+    .mem-cards .usage-card-value {
+        font-size: 21px;
+    }
+
+    .mem-block {
+        padding: 14px;
+        border-radius: 14px;
+    }
+
+    .mem-block .usage-block-hint {
+        margin-left: 0;
+    }
+
+    .mem-kv {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .mem-table th,
+    .mem-table td {
+        padding-left: 8px;
+        padding-right: 8px;
+    }
+
+    .mem-table th:first-child,
+    .mem-table td:first-child {
+        padding-left: 10px;
+    }
+
+    .mem-table th:last-child,
+    .mem-table td:last-child {
+        padding-right: 10px;
+    }
+
+    .mem-model-name {
+        max-width: 140px;
+    }
+}

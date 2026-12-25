@@ -1,0 +1,296 @@
+/* 「统计 → 用量 → 响应速度」块：TPS / TTFT / 有效请求 + 按模型表（CSP 无内联 style） */
+
+.speed-block {
+    --speed-accent: #2b6cf6;
+    padding: 16px 18px 18px;
+    border: 1px solid #e7ebf2;
+    border-radius: 16px;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.speed-block .usage-block-head {
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px 10px;
+    margin-bottom: 14px;
+    padding-bottom: 11px;
+    border-bottom: 1px solid #f0f2f6;
+}
+
+.speed-block .usage-block-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #1f2937;
+    letter-spacing: 0.01em;
+}
+
+.speed-block .usage-block-title::before {
+    content: "";
+    width: 3px;
+    height: 14px;
+    border-radius: 2px;
+    background: var(--speed-accent);
+}
+
+.speed-block .usage-block-hint {
+    margin-left: auto;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #f5f7fb;
+    color: #7b8794;
+    font-size: 10.5px;
+    line-height: 1.55;
+}
+
+.speed-tiles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.speed-tile {
+    --tile-accent: #2b6cf6;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 13px 14px 12px 15px;
+    overflow: hidden;
+    border: 1px solid #edf0f5;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #fbfcff 0%, #f8fafc 100%);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.speed-tile::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 12px;
+    bottom: 12px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: var(--tile-accent);
+    opacity: 0.8;
+}
+
+.speed-tile:hover {
+    border-color: #dbe3ef;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+}
+
+.speed-tile--tps {
+    --tile-accent: #2b6cf6;
+    border-color: #e4ecfc;
+    background: linear-gradient(180deg, #f8faff 0%, #f3f7ff 100%);
+}
+
+.speed-tile--ttft {
+    --tile-accent: #d97706;
+    border-color: #f4ecdf;
+    background: linear-gradient(180deg, #fffdf9 0%, #fffbf5 100%);
+}
+
+.speed-tile--sample {
+    --tile-accent: #0d9488;
+    border-color: #e2f2ef;
+    background: linear-gradient(180deg, #f8fefc 0%, #f3fbf9 100%);
+}
+
+.speed-label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    color: #7b8794;
+    letter-spacing: 0.01em;
+}
+
+.speed-value {
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: #111827;
+    font-variant-numeric: tabular-nums;
+}
+
+.speed-value.is-muted {
+    color: #94a3b8;
+    font-weight: 500;
+}
+
+.speed-value-unit {
+    font-size: 12px;
+    font-weight: 500;
+    color: #8b95a5;
+    letter-spacing: 0;
+}
+
+.speed-unit {
+    font-size: 12px;
+    font-weight: 500;
+    color: #7b8794;
+    letter-spacing: 0;
+}
+
+.speed-sub {
+    font-size: 11px;
+    line-height: 1.5;
+    color: #8b95a5;
+}
+
+/* 按模型 */
+.speed-model-head {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin: 14px 0 7px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #5b6675;
+}
+
+.speed-model-hint {
+    font-size: 10.5px;
+    font-weight: 400;
+    color: #94a3b8;
+}
+
+.speed-table-wrap {
+    border: 1px solid #edf0f5;
+    border-radius: 12px;
+    overflow-x: auto;
+    background: #ffffff;
+}
+
+.speed-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+.speed-table th {
+    padding: 9px 12px;
+    background: #f8fafc;
+    color: #7b8794;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-align: right;
+    white-space: nowrap;
+    border-bottom: 1px solid #edf0f5;
+}
+
+.speed-table th:first-child,
+.speed-table td:first-child {
+    padding-left: 14px;
+    text-align: left;
+}
+
+.speed-table th:last-child,
+.speed-table td:last-child {
+    padding-right: 14px;
+}
+
+.speed-table td {
+    padding: 10px 12px;
+    color: #1f2937;
+    text-align: right;
+    white-space: nowrap;
+    border-bottom: 1px solid #f1f3f7;
+}
+
+.speed-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.speed-table tbody tr {
+    transition: background 0.12s ease;
+}
+
+.speed-table tbody tr:hover {
+    background: #fafbff;
+}
+
+.speed-model {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #1f2937;
+    font-weight: 500;
+}
+
+.speed-dot {
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 2px;
+    background: #93b4fb;
+}
+
+.speed-tps-cell {
+    color: #1d4ed8 !important;
+    font-weight: 600;
+}
+
+/* 说明 */
+.speed-note {
+    margin-top: 10px;
+    font-size: 11px;
+    line-height: 1.7;
+    color: #8b95a5;
+}
+
+.speed-note + .speed-note {
+    margin-top: 6px;
+}
+
+.speed-note--warn {
+    padding: 8px 10px;
+    border: 1px solid #f4ecdf;
+    border-radius: 9px;
+    background: #fffbf5;
+    color: #8a6a3f;
+}
+
+@media (max-width: 620px) {
+    .speed-block {
+        padding: 14px;
+        border-radius: 14px;
+    }
+
+    .speed-block .usage-block-hint {
+        margin-left: 0;
+    }
+
+    .speed-tiles {
+        grid-template-columns: 1fr;
+    }
+
+    .speed-table th,
+    .speed-table td {
+        padding-left: 8px;
+        padding-right: 8px;
+    }
+
+    .speed-table th:first-child,
+    .speed-table td:first-child {
+        padding-left: 10px;
+    }
+
+    .speed-table th:last-child,
+    .speed-table td:last-child {
+        padding-right: 10px;
+    }
+}

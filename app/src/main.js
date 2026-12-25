@@ -12,10 +12,10 @@
  *   - 不代理 AI 请求（请求直连 OpenViking 网关，我们不站在链路上）
  */
 
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, shell,
+        net } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
-const http = require("node:http");
 const { createStore, maskKey } = require("./store");
 const gatewaykeys = require("./gatewaykeys");
 const transcript = require("./transcript");
@@ -25,6 +25,9 @@ const { createFloatball, registerBallIpc } = require("./floatball");
 const { createJobTracker } = require("./agentjobs");
 const dshSessions = require("./dshsessions");
 const codexSessions = require("./codexsessions");
+const claudeSessions = require("./claudesessions");
+const { scanCatalog } = require("./sessioncatalog");
+const { Worker } = require("node:worker_threads");
 const claudeCode = require("./clients/claude-code");
 const codexClient = require("./clients/codex");
 
@@ -40,7 +43,6 @@ const CLIENTS = [claudeCode, codexClient, dshClient, workbuddyClient, traeClient
 function clientModule(id) {
     return CLIENTS.find((item) => item.id === id) || null;
 }
-const https = require("node:https");
 
 /* 内置控制台地址：默认指向公司环境，本地联调用 OV_AGENT_CONSOLE_URL 覆盖。
  * 控制台已并入 OV 域名的 /admin 子路径（网关转发，API 仍在控制台根路径），
@@ -117,36 +119,100 @@ function writeConfig(payload) {
 
 /* ---------- 访问控制台 ---------- */
 
-function requestJson(baseUrl, apiPath) {
-    return new Promise((resolve) => {
-        let url;
-        try {
-            url = new URL(apiPath, baseUrl.endsWith("/") ? baseUrl : baseUrl + "/");
-        } catch (error) {
-            resolve({ ok: false, status: 0, error: `控制台地址不合法：${baseUrl}` });
-            return;
-        }
-        const client = url.protocol === "https:" ? https : http;
-        const request = client.request(
-            { method: "GET", hostname: url.hostname, port: url.port, path: url.pathname + url.search,
-              timeout: REQUEST_TIMEOUT_MS, headers: { Accept: "application/json" } },
-            (response) => {
-                let body = "";
-                response.setEncoding("utf8");
-                response.on("data", (chunk) => { body += chunk; });
-                response.on("end", () => {
-                    let parsed = null;
-                    try { parsed = JSON.parse(body); } catch (error) { parsed = null; }
-                    resolve({ ok: response.statusCode === 200, status: response.statusCode,
-                              body: parsed, raw: parsed ? "" : body.slice(0, 300) });
-                });
-            });
-        request.on("timeout", () => { request.destroy(new Error("请求超时")); });
-        request.on("error", (error) => {
-            resolve({ ok: false, status: 0, error: `${error.code || error.message}` });
-        });
-        request.end();
+/**
+ * 把请求结果翻成可排障的错误文案。
+ *
+ * HTTP 0 = 连 HTTP 响应都没拿到（DNS / 连接被拒 / 证书 / 超时），
+ * 只显示「HTTP 0」等于没说，所以这里必须带上真实 error 码和请求地址。
+ */
+function requestFailureText(result, base, what) {
+  const detail = (result.body && result.body.error) || result.error || `HTTP ${result.status}`;
+  if (result.status === 0) {
+    const hint = /CERT|SSL|TLS/i.test(String(detail))
+      ? "证书校验失败（内网自签证书请把控制台地址换成 http 或配 NODE_EXTRA_CA_CERTS）"
+      : /ENOTFOUND|EAI_AGAIN/i.test(String(detail))
+        ? "域名解析失败（检查网络 / 控制台地址是否写错）"
+        : /ECONNREFUSED/i.test(String(detail))
+          ? "连接被拒绝（控制台没起，或端口不对）"
+          : /ETIMEDOUT|timeout/i.test(String(detail))
+            ? "连接超时（网络不通或控制台无响应）"
+            : "连不上控制台";
+    return `${what}失败：${hint}｜${detail}｜地址 ${base}`;
+  }
+  return `${what}失败（HTTP ${result.status}）：${detail}`;
+}
+
+/**
+ * 统一走 Electron 的 net（Chromium 网络栈）：认**系统证书库**与**系统代理**。
+ *
+ * 为什么不用 node:http(s)：它只认 Node 自带的 CA 列表，公司内网证书（或装着
+ * TLS 拦截代理的机器）会直接 TLS 失败，表现就是 status 0 —— 连响应都拿不到，
+ * 前端只能显示「读取失败（HTTP 0）」。Chromium 栈没这个问题。
+ */
+function netRequest(options) {
+  const { method, url, headers, body, timeout } = options || {};
+  return new Promise((resolve) => {
+    let target;
+    try {
+      target = new URL(url);
+    } catch (error) {
+      resolve({ ok: false, status: 0, error: `地址不合法：${url}` });
+      return;
+    }
+    let settled = false;
+    let timer = null;
+    const done = (value) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve(value);
+    };
+    let request;
+    try {
+      request = net.request({ method: method || "GET", url: target.toString(),
+                              useSessionCookies: false, redirect: "follow" });
+    } catch (error) {
+      resolve({ ok: false, status: 0, error: error.message || String(error) });
+      return;
+    }
+    request.on("response", (response) => {
+      let text = "";
+      response.on("data", (chunk) => { text += chunk.toString(); });
+      response.on("end", () => {
+        let parsed = null;
+        try { parsed = JSON.parse(text); } catch (error) { parsed = null; }
+        done({ ok: response.statusCode === 200, status: response.statusCode,
+               body: parsed, raw: parsed ? "" : text.slice(0, 300),
+               error: parsed && parsed.error ? parsed.error : "" });
+      });
+      response.on("error", (error) => {
+        done({ ok: false, status: 0, error: error.message || "响应中断" });
+      });
     });
+    request.on("error", (error) => {
+      done({ ok: false, status: 0, error: error.message || String(error) });
+    });
+    for (const [key, value] of Object.entries(headers || {})) {
+      try { request.setHeader(key, value); } catch (error) { /* 非法头忽略 */ }
+    }
+    timer = setTimeout(() => {
+      try { request.abort(); } catch (error) { /* 已结束 */ }
+      done({ ok: false, status: 0, error: `ETIMEDOUT 请求超时（${timeout || REQUEST_TIMEOUT_MS}ms）` });
+    }, Math.max(1000, Number(timeout) || REQUEST_TIMEOUT_MS));
+    if (body) request.write(body);
+    request.end();
+  });
+}
+
+function requestJson(baseUrl, apiPath) {
+  let url;
+  try {
+    url = new URL(apiPath, baseUrl.endsWith("/") ? baseUrl : baseUrl + "/");
+  } catch (error) {
+    return Promise.resolve({ ok: false, status: 0, error: `控制台地址不合法：${baseUrl}` });
+  }
+  return netRequest({ method: "GET", url: url.toString(),
+                      headers: { Accept: "application/json" } });
 }
 
 /* ---------- 团队钥匙与校验 ---------- */
@@ -186,6 +252,12 @@ function iconPath(name) {
 }
 
 function trayImage(connected) {
+    if (process.platform === "darwin") {
+        // macOS 菜单栏按图片**实际像素**显示：直接给 256px 的 icon.png 会占满一大块。
+        // 用 16pt 专用小图（tray.png 16px + 同目录 tray@2x.png 32px，自动组成 1x/2x）。
+        const image = nativeImage.createFromPath(iconPath(connected ? "tray.png" : "tray-idle.png"));
+        return image.isEmpty() ? nativeImage.createEmpty() : image;
+    }
     const file = connected ? "icon.png" : "icon-idle.png";
     const image = nativeImage.createFromPath(iconPath(file));
     return image.isEmpty() ? nativeImage.createEmpty() : image;
@@ -626,61 +698,22 @@ async function probeModels() {
 
 /** POST 一个 JSON 到控制台（App 用自己的下发令牌鉴权）。 */
 function postJson(url, payload) {
-    return new Promise((resolve) => {
-        let target;
-        try { target = new URL(url); }
-        catch (error) { resolve({ ok: false, status: 0, error: "地址不合法" }); return; }
-        const body = Buffer.from(JSON.stringify(payload || {}), "utf8");
-        const client = target.protocol === "https:" ? https : http;
-        const request = client.request(
-            { method: "POST", hostname: target.hostname, port: target.port,
-              path: target.pathname + target.search, timeout: REQUEST_TIMEOUT_MS,
-              headers: { Accept: "application/json", "Content-Type": "application/json",
-                         "Content-Length": body.length } },
-            (response) => {
-                let text = "";
-                response.setEncoding("utf8");
-                response.on("data", (chunk) => { text += chunk; });
-                response.on("end", () => {
-                    let parsed = null;
-                    try { parsed = JSON.parse(text); } catch (error) { parsed = null; }
-                    resolve({ ok: response.statusCode === 200, status: response.statusCode,
-                              body: parsed, error: parsed && parsed.error ? parsed.error : "" });
-                });
-            });
-        request.on("timeout", () => request.destroy(new Error("请求超时")));
-        request.on("error", (error) => resolve({ ok: false, status: 0, error: `${error.code || error.message}` }));
-        request.write(body);
-        request.end();
-    });
+  const body = Buffer.from(JSON.stringify(payload || {}), "utf8");
+  // 不要手动设 Content-Length：Chromium 自己会算，手动设会报
+  // net::ERR_INVALID_ARGUMENT（这是从 node:http 迁过来最容易踩的坑）。
+  return netRequest({ method: "POST", url,
+                      headers: { Accept: "application/json",
+                                 "Content-Type": "application/json" },
+                      body });
 }
 
 /** 用 Authorization: Bearer 请求一个绝对地址（网关的模型路由只认这个头）。 */
 function requestJsonAbsolute(url, bearer) {
-    return new Promise((resolve) => {
-        let target;
-        try { target = new URL(url); }
-        catch (error) { resolve({ ok: false, status: 0, error: "地址不合法" }); return; }
-        const client = target.protocol === "https:" ? https : http;
-        const request = client.request(
-            { method: "GET", hostname: target.hostname, port: target.port,
-              path: target.pathname + target.search, timeout: REQUEST_TIMEOUT_MS,
-              headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` } },
-            (response) => {
-                let body = "";
-                response.setEncoding("utf8");
-                response.on("data", (chunk) => { body += chunk; });
-                response.on("end", () => {
-                    let parsed = null;
-                    try { parsed = JSON.parse(body); } catch (error) { parsed = null; }
-                    resolve({ ok: response.statusCode === 200, status: response.statusCode, body: parsed });
-                });
-            });
-        request.on("timeout", () => request.destroy(new Error("请求超时")));
-        request.on("error", (error) => resolve({ ok: false, status: 0, error: `${error.code || error.message}` }));
-        request.end();
-    });
+  return netRequest({ method: "GET", url,
+                      headers: { Accept: "application/json",
+                                 Authorization: `Bearer ${bearer}` } });
 }
+
 /* ---------- 启动 ---------- */
 
 if (!app.requestSingleInstanceLock()) {
@@ -780,6 +813,8 @@ if (!app.requestSingleInstanceLock()) {
 const AGENT_GET_PATHS = new Set([
   "api/agent/usage", "api/agent/sessions", "api/agent/sessions/clients",
   "api/agent/session", "api/agent/load", "api/agent/diagnostics",
+  "api/agent/usage/scopes",          // 可切换的身份视角（个人 / 团队）
+  "api/agent/memory-metrics",        // 记忆指标（召回率 / 检索质量 / 准确性代理）
 ]);
 
 // ---------------- 客户端会话索引（DSH 等本机会话标题） ----------------
@@ -787,7 +822,18 @@ const AGENT_GET_PATHS = new Set([
 const SESSION_SYNC_MS = 10 * 60 * 1000;
 
 /** 扫本机会话（只读标题/项目/时间，不读正文）：DSH + Codex 合并 */
-function scanLocalSessions() {
+/** 扫描要用的网关主机：用来判定 Claude Code 是不是走我们的网关 */
+function gatewayHostsForScan() {
+  const hosts = [];
+  const bundle = lastState && lastState.bundle;
+  if (bundle && bundle.gateway_url) hosts.push(String(bundle.gateway_url));
+  const config = readConfig();
+  if (config && config.consoleUrl) hosts.push(String(config.consoleUrl));
+  return hosts;
+}
+
+/** 进程内同步扫描（worker 不可用时的兜底，会阻塞主进程） */
+function scanLocalSessionsInProcess() {
   const merged = { sessions: [], scanned: 0, errors: 0, skippedDirect: 0, reused: 0, byClient: {} };
   const scan = (client, fn) => {
     try {
@@ -803,9 +849,91 @@ function scanLocalSessions() {
       merged.byClient[client] = 0;
     }
   };
+  const gatewayHosts = gatewayHostsForScan();
   scan("dsh", () => dshSessions.scanDshSessions({ limit: 300, frames: 300, maxAgeDays: 60 }));
   scan("codex", () => codexSessions.scanCodexSessions({ limit: 300, maxAgeDays: 60 }));
+  scan("claude", () => claudeSessions.scanClaudeSessions({ limit: 300, maxAgeDays: 60, gatewayHosts }));
   return merged;
+}
+
+/** 扫描超时：超过就退回进程内扫描（宁可卡一下，也不要没数据） */
+const SCAN_WORKER_TIMEOUT_MS = 90 * 1000;
+
+/**
+ * 扫本机会话索引。
+ *
+ * 放到 worker_threads 里跑：DSH 是 zstd 多帧 + 几十 MB 文件，冷扫实测 6 秒，
+ * 留在主进程会让窗口卡死。worker 出错/超时则退回进程内同步扫描。
+ */
+function scanLocalSessions() {
+  const options = { limit: 300, frames: 300, maxAgeDays: 60, gatewayHosts: gatewayHostsForScan() };
+  return new Promise((resolve) => {
+    let settled = false;
+    let worker = null;
+    let timer = null;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      try { if (worker) worker.terminate(); } catch (error) { /* 已退出 */ }
+      resolve(value);
+    };
+    try {
+      worker = new Worker(path.join(__dirname, "sessionwork.js"), { workerData: options });
+    } catch (error) {
+      finish(scanLocalSessionsInProcess());
+      return;
+    }
+    timer = setTimeout(() => finish(scanLocalSessionsInProcess()), SCAN_WORKER_TIMEOUT_MS);
+    worker.once("message", (result) => finish(result || scanLocalSessionsInProcess()));
+    worker.once("error", () => finish(scanLocalSessionsInProcess()));
+    worker.once("exit", (code) => {
+      if (!settled) finish(scanLocalSessionsInProcess());
+    });
+  });
+}
+
+/**
+ * 扫本机全部根会话（magpie 式「会话」页）。
+ *
+ * 冷扫要全量解码 DSH（约 25 秒），放 worker 里；并发调用复用同一次扫描。
+ * 结果按文件 (size, mtimeMs) 缓存在 userData/session-catalog-cache.json。
+ */
+let catalogInflight = null;
+function scanLocalCatalog() {
+    if (catalogInflight) return catalogInflight;
+    const options = { cacheFile: path.join(app.getPath("userData"), "session-catalog-cache.json") };
+    catalogInflight = new Promise((resolve) => {
+        let worker = null;
+        let timer = null;
+        let settled = false;
+        const done = (value) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            try { if (worker) worker.terminate(); } catch (error) { /* 已退出 */ }
+            resolve(value);
+        };
+        const fallback = (reason) => {
+            if (settled) return;
+            try {
+                done(scanCatalog(options));
+            } catch (error) {
+                done({ error: reason || String((error && error.message) || error), sessions: [], counts: {} });
+            }
+        };
+        try {
+            worker = new Worker(path.join(__dirname, "catalogwork.js"), { workerData: options });
+        } catch (error) {
+            fallback();
+            return;
+        }
+        timer = setTimeout(() => done({ error: "扫描超时", sessions: [], counts: {} }), 180 * 1000);
+        worker.once("message", (result) => done(result || { error: "扫描无结果", sessions: [], counts: {} }));
+        worker.once("error", () => fallback());
+        worker.once("exit", (code) => { if (!settled) fallback(`扫描进程退出（${code}）`); });
+    }).finally(() => { catalogInflight = null; });
+    return catalogInflight;
 }
 
 /** 把本机会话索引上报控制台；失败不打扰用户（下次再试） */
@@ -814,7 +942,7 @@ async function syncSessionIndex() {
   if (!config.consoleUrl || !config.applyToken) {
     return { ok: false, reason: "not-bound" };
   }
-  const scan = scanLocalSessions();
+  const scan = await scanLocalSessions();
   const rows = scan.sessions.map((item) => ({
     client: item.client,
     session_id: item.session_id,
@@ -826,6 +954,12 @@ async function syncSessionIndex() {
     started_at_ms: item.started_at_ms,
     last_at_ms: item.last_at_ms,
     turns: item.turns,
+    // 时间戳指纹：step 结束时间（毫秒），控制台用它精确匹配网关会话
+    steps: item.steps || 0,
+    step_ends: item.step_ends || [],
+    // 网关归属指纹：只含走网关的 step 起止，团队视角用它把请求归属回本人
+    ov_steps: item.ov_steps || [],
+    fp_version: 1,
     providers: item.providers || [],
     interrupted: item.interrupted ? 1 : 0,
   }));
@@ -865,6 +999,7 @@ ipcMain.handle("ov:sessions:transcript", async (_event, payload) => {
 
 ipcMain.handle("ov:sessions:dsh", async () => scanLocalSessions());
 ipcMain.handle("ov:sessions:sync", async () => syncSessionIndex());
+ipcMain.handle("ov:sessions:catalog", async () => scanLocalCatalog());
 
 ipcMain.handle("ov:agent:get", async (_event, payload) => {
   const config = readConfig();
@@ -880,7 +1015,7 @@ ipcMain.handle("ov:agent:get", async (_event, payload) => {
   const base = String(config.consoleUrl || BUILTIN_CONSOLE_URL).replace(/\/+$/, "");
   const result = await requestJson(base + "/", `${apiPath}?${params.toString()}`);
   if (!result.ok) {
-    throw new Error((result.body && result.body.error) || `读取失败（HTTP ${result.status}）`);
+    throw new Error(requestFailureText(result, base, "读取"));
   }
   return result.body || {};
 });
@@ -891,14 +1026,16 @@ ipcMain.handle("ov:usage:get", async (_event, payload) => {
     throw new Error("还没绑定控制台：请先在「身份」页完成绑定");
   }
   const days = Math.max(1, Math.min(Number((payload && payload.days) || 7), 90));
+  const scope = String((payload && payload.scope) || "");
   const base = String(config.consoleUrl || BUILTIN_CONSOLE_URL).replace(/\/+$/, "");
   const result = await requestJson(
     base + "/",
     `api/agent/usage?token=${encodeURIComponent(config.applyToken)}&days=${days}`
-      + (payload && payload.refresh ? "&refresh=1" : ""),
+      + (payload && payload.refresh ? "&refresh=1" : "")
+      + (scope ? `&scope=${encodeURIComponent(scope)}` : ""),
   );
   if (!result.ok) {
-    throw new Error((result.body && result.body.error) || `读取用量失败（HTTP ${result.status}）`);
+    throw new Error(requestFailureText(result, base, "读取用量"));
   }
   return result.body || {};
 });
@@ -1114,6 +1251,8 @@ ipcMain.handle("ov:agent:teamkeys", async () => {
 
   // 会话标题上报：启动 15 秒后一次，之后每 10 分钟一次（失败静默）
   setTimeout(() => { syncSessionIndex().catch(() => {}); }, 15 * 1000);
+  // 会话页预扫：启动 8 秒后在 worker 里建缓存，首次点开「会话」不用等 25 秒
+  setTimeout(() => { scanLocalCatalog().catch(() => {}); }, 8 * 1000);
   setInterval(() => { syncSessionIndex().catch(() => {}); }, SESSION_SYNC_MS);
         createWindow();
         poll();

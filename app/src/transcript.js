@@ -8,10 +8,13 @@
  */
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
+const zlib = require("zlib");
 
 const dsh = require("./dshsessions");
 const codex = require("./codexsessions");
+const claude = require("./claudesessions");
 
 // 与 magpie 的 transcriptMax 对齐：一次最多读 40 万字符，超出标记 cut
 const MAX_CHARS = 400_000;
@@ -131,6 +134,49 @@ function codexParts(text, box) {
     }
 }
 
+/** Claude Code 记录 → parts（user / assistant / 工具调用与结果） */
+function claudeParts(text, box) {
+    for (const line of text.split("\n")) {
+        if (!line) continue;
+        if (box.size >= MAX_CHARS) { box.cut = true; return; }
+        let record;
+        try {
+            record = JSON.parse(line);
+        } catch (error) {
+            continue;
+        }
+        if (!record || record.isSidechain) continue;
+        const message = record.message || {};
+        const at = record.timestamp ? Date.parse(record.timestamp) : 0;
+        const content = message.content;
+        if (record.type === "user") {
+            const parts = Array.isArray(content) ? content : [];
+            const toolResults = parts.filter((part) => part && part.type === "tool_result");
+            if (toolResults.length) {
+                for (const part of toolResults) {
+                    pushPart(box, { role: "tool", kind: "tool_result",
+                                    text: textOfContent(part.content), at });
+                }
+                continue;
+            }
+            pushPart(box, { role: "user", kind: "text", text: textOfContent(content), at });
+        } else if (record.type === "assistant") {
+            const parts = Array.isArray(content) ? content : [];
+            for (const part of parts) {
+                if (!part) continue;
+                if (part.type === "text") {
+                    pushPart(box, { role: "assistant", kind: "text", text: part.text || "", at, model: message.model });
+                } else if (part.type === "thinking") {
+                    pushPart(box, { role: "assistant", kind: "thinking", text: part.thinking || "", at });
+                } else if (part.type === "tool_use") {
+                    pushPart(box, { role: "tool", kind: "tool_call", name: String(part.name || ""),
+                                    text: typeof part.input === "string" ? part.input : JSON.stringify(part.input || {}), at });
+                }
+            }
+        }
+    }
+}
+
 /** DSH 会话文件：目录名就是 session id，找它不用读文件 */
 function findDshFile(sessionId) {
     const target = String(sessionId || "");
@@ -141,13 +187,83 @@ function findDshFile(sessionId) {
     return "";
 }
 
-/** Codex 会话文件：文件名带 session id（rollout-<date>-<id>.jsonl） */
+/** Codex 会话文件：文件名带 session id（rollout-<date>-<id>.jsonl[.zst]） */
 function findCodexFile(sessionId) {
     const target = String(sessionId || "");
     if (!target) return "";
-    for (const item of codex.listRolloutFiles(0) || []) {
-        const file = typeof item === "string" ? item : item.file;
-        if (file && path.basename(file).includes(target)) return file;
+    const root = path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "sessions");
+    const walk = (dir) => {
+        let entries;
+        try {
+            entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch (error) {
+            return "";
+        }
+        for (const entry of entries) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) {
+                const hit = walk(full);
+                if (hit) return hit;
+                continue;
+            }
+            if (entry.name.includes(target) && (entry.name.endsWith(".jsonl") || entry.name.endsWith(".jsonl.zst"))) return full;
+        }
+        return "";
+    };
+    return walk(root);
+}
+
+/** WorkBuddy 会话文件：~/.workbuddy/projects/<编码cwd>/<sessionId>.jsonl */
+function findWorkbuddyFile(sessionId) {
+    const target = String(sessionId || "");
+    if (!target) return "";
+    const root = path.join(process.env.WORKBUDDY_HOME || path.join(os.homedir(), ".workbuddy"), "projects");
+    let dirs;
+    try {
+        dirs = fs.readdirSync(root, { withFileTypes: true });
+    } catch (error) {
+        return "";
+    }
+    for (const dir of dirs) {
+        if (!dir.isDirectory()) continue;
+        const file = path.join(root, dir.name, `${target}.jsonl`);
+        try {
+            if (fs.statSync(file).size) return file;
+        } catch (error) { /* 继续找 */ }
+    }
+    return "";
+}
+
+/** WorkBuddy 记录 → parts（user/assistant 文本消息） */
+function workbuddyParts(text, box) {
+    const strip = (value) => String(value || "")
+        .replace(/<system-reminder[\s\S]*?<\/system-reminder>/gi, "")
+        .replace(/<identity_context[\s\S]*?<\/identity_context>/gi, "")
+        .trim();
+    for (const line of text.split("\n")) {
+        if (!line) continue;
+        if (box.size >= MAX_CHARS) { box.cut = true; return; }
+        let record;
+        try {
+            record = JSON.parse(line);
+        } catch (error) {
+            continue;
+        }
+        if (!record || record.type !== "message") continue;
+        const role = record.role === "user" ? "user" : record.role === "assistant" ? "assistant" : "";
+        if (!role) continue;
+        const value = strip(textOfContent(record.content));
+        if (!value) continue;
+        pushPart(box, { role, kind: "text", text: value, at: Number(record.timestamp || 0) });
+    }
+}
+
+/** Claude Code 会话文件：<projects>/<编码cwd>/<sessionId>.jsonl */
+function findClaudeFile(sessionId) {
+    const target = String(sessionId || "");
+    if (!target) return "";
+    for (const item of claude.listSessionFiles(0) || []) {
+        if (item.sessionId === target) return item.file;
     }
     return "";
 }
@@ -173,7 +289,17 @@ function readTranscript(payload) {
     } else if (client === "codex") {
         file = findCodexFile(sessionId);
         if (!file) return { found: false, client, parts: [], cut: false, file: "" };
-        codexParts(fs.readFileSync(file, "utf8"), box);
+        const raw = fs.readFileSync(file);
+        const text = file.endsWith(".zst") ? zlib.zstdDecompressSync(raw).toString("utf8") : raw.toString("utf8");
+        codexParts(text, box);
+    } else if (client === "workbuddy") {
+        file = findWorkbuddyFile(sessionId);
+        if (!file) return { found: false, client, parts: [], cut: false, file: "" };
+        workbuddyParts(fs.readFileSync(file, "utf8"), box);
+    } else if (client === "claude") {
+        file = findClaudeFile(sessionId);
+        if (!file) return { found: false, client, parts: [], cut: false, file: "" };
+        claudeParts(fs.readFileSync(file, "utf8"), box);
     } else {
         return { found: false, client, parts: [], cut: false, file: "" };
     }
